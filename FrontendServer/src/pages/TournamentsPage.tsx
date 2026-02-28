@@ -151,7 +151,7 @@ export default function TournamentsPage() {
                 </span>
               </div>
 
-              <div className="mt-4 flex flex-col sm:flex-row gap-2">
+              <div className="mt-4 flex flex-row gap-2">
                 {!t.userTeam ? (
                   <>
                     <button type="button" className="inline-flex items-center justify-center gap-2 h-10 px-4 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 flex-1">

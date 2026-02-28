@@ -8,6 +8,7 @@ import TournamentFinishedPage from '@/pages/TournamentFinishedPage'
 import TournamentParticipationPage from '@/pages/TournamentParticipationPage'
 import TopParticipantsPage from '@/pages/TopParticipantsPage'
 import ProofViewPage from '@/pages/ProofViewPage'
+import ProfilePage from '@/pages/ProfilePage'
 
 export default function App() {
   return (
@@ -22,6 +23,7 @@ export default function App() {
         <Route path="/tournaments/:id/participate" element={<TournamentParticipationPage />} />
         <Route path="/top" element={<TopParticipantsPage />} />
         <Route path="/results/:resultId/proof" element={<ProofViewPage />} />
+        <Route path="/profile" element={<ProfilePage />} />
         <Route path="/" element={<Navigate to="/tournaments" replace />} />
       </Routes>
     </BrowserRouter>

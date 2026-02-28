@@ -11,7 +11,7 @@ export default function BottomNav() {
   ]
 
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-neutral-200 sm:hidden">
+    <nav className="fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-neutral-200 lg:hidden">
       <div className="flex">
         {links.map(({ to, label, icon: Icon }) => {
           const active = pathname.startsWith(to)
