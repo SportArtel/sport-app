@@ -62,6 +62,8 @@ model User {
   notifications    Notification[]
   ratingSnapshots  RatingSnapshot[]
   auditLogs        AuditLog[]
+  oauthIdentities  OauthIdentity[]
+  refreshTokens    RefreshToken[]
 
   @@unique([email], name: "users_email_active_unique", map: "users_email_active_unique")
   @@index([deletedAt])
@@ -282,6 +284,41 @@ model AuditLog {
 
   @@index([tableName, recordId])
   @@map("audit_logs")
+}
+
+// ---------------------------------------------------------------------------
+// Auth: OAuth identities & refresh tokens
+// ---------------------------------------------------------------------------
+
+model OauthIdentity {
+  id             Int      @id @default(autoincrement())
+  userId         Int      @map("user_id")
+  provider       String   @db.VarChar(50)
+  providerUserId String   @map("provider_user_id") @db.VarChar(255)
+  email          String?  @db.VarChar(255)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerUserId])
+  @@index([userId])
+  @@map("oauth_identities")
+}
+
+model RefreshToken {
+  id        Int       @id @default(autoincrement())
+  userId    Int       @map("user_id")
+  tokenHash String    @unique @map("token_hash") @db.VarChar(64)
+  issuedAt  DateTime  @default(now()) @map("issued_at") @db.Timestamptz
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz
+  userAgent String?   @map("user_agent") @db.Text
+  ip        String?   @db.VarChar(45)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
 }
 
 // ---------------------------------------------------------------------------
