@@ -1,0 +1,306 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum TournamentStatus {
+  pending
+  active
+  finished
+  archived
+}
+
+enum ResultStatus {
+  pending
+  approved
+  rejected
+}
+
+enum ReportStatus {
+  new
+  resolved
+  rejected
+}
+
+enum AuditOperation {
+  INSERT
+  UPDATE
+  DELETE
+}
+
+// ---------------------------------------------------------------------------
+// Users
+// ---------------------------------------------------------------------------
+
+model User {
+  id           Int       @id @default(autoincrement())
+  email        String    @db.VarChar(255)
+  passwordHash String    @map("password_hash") @db.VarChar(255)
+  fullName     String    @map("full_name") @db.VarChar(255)
+  city         String?   @db.VarChar(100)
+  age          Int?
+  avatarUrl    String?   @map("avatar_url") @db.Text
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt    DateTime? @map("deleted_at") @db.Timestamptz
+
+  // Relations
+  roles            UserRole[]
+  participants     Participant[]
+  results          Result[]
+  likes            Like[]
+  reports          Report[]          @relation("ReportedBy")
+  moderatedReports Report[]          @relation("ModeratedBy")
+  notifications    Notification[]
+  ratingSnapshots  RatingSnapshot[]
+  auditLogs        AuditLog[]
+
+  @@unique([email], name: "users_email_active_unique", map: "users_email_active_unique")
+  @@index([deletedAt])
+  @@map("users")
+}
+
+// ---------------------------------------------------------------------------
+// Roles
+// ---------------------------------------------------------------------------
+
+model Role {
+  id          Int      @id @default(autoincrement()) @db.SmallInt
+  name        String   @unique @db.VarChar(50)
+  description String?  @db.Text
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  userRoles UserRole[]
+
+  @@map("roles")
+}
+
+model UserRole {
+  userId     Int      @map("user_id")
+  roleId     Int      @map("role_id")
+  assignedAt DateTime @default(now()) @map("assigned_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@id([userId, roleId])
+  @@index([roleId])
+  @@map("user_roles")
+}
+
+// ---------------------------------------------------------------------------
+// Teams
+// ---------------------------------------------------------------------------
+
+model Team {
+  id        Int       @id @default(autoincrement()) @db.SmallInt
+  name      String    @unique @db.VarChar(100)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz
+
+  tournamentTeams TournamentTeam[]
+  participants    Participant[]
+  results         Result[]
+  ratingSnapshots RatingSnapshot[]
+
+  @@map("teams")
+}
+
+// ---------------------------------------------------------------------------
+// Tournaments
+// ---------------------------------------------------------------------------
+
+model Tournament {
+  id        Int               @id @default(autoincrement())
+  name      String            @db.VarChar(200)
+  startDate DateTime          @map("start_date") @db.Date
+  endDate   DateTime?         @map("end_date") @db.Date
+  status    TournamentStatus  @default(pending)
+  createdAt DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime          @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt DateTime?         @map("deleted_at") @db.Timestamptz
+
+  tournamentTeams TournamentTeam[]
+  participants    Participant[]
+  results         Result[]
+  ratingSnapshots RatingSnapshot[]
+
+  @@index([status, startDate])
+  @@index([deletedAt])
+  @@map("tournaments")
+}
+
+model TournamentTeam {
+  tournamentId Int @map("tournament_id")
+  teamId       Int @map("team_id")
+  orderNum     Int @default(1) @map("order_num")
+
+  tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  team       Team       @relation(fields: [teamId], references: [id], onDelete: Restrict)
+
+  @@id([tournamentId, teamId])
+  @@index([teamId])
+  @@map("tournament_teams")
+}
+
+// ---------------------------------------------------------------------------
+// Participants
+// ---------------------------------------------------------------------------
+
+model Participant {
+  id           Int       @id @default(autoincrement())
+  userId       Int       @map("user_id")
+  teamId       Int       @map("team_id")
+  tournamentId Int       @map("tournament_id")
+  joinedAt     DateTime  @default(now()) @map("joined_at") @db.Timestamptz
+  leftAt       DateTime? @map("left_at") @db.Timestamptz
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  team       Team       @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, tournamentId])
+  @@index([tournamentId])
+  @@index([teamId])
+  @@index([userId])
+  @@map("participants")
+}
+
+// ---------------------------------------------------------------------------
+// Results
+// ---------------------------------------------------------------------------
+
+model Result {
+  id           Int          @id @default(autoincrement())
+  userId       Int          @map("user_id")
+  tournamentId Int          @map("tournament_id")
+  teamId       Int          @map("team_id")
+  score        Int
+  videoUrl     String       @map("video_url") @db.Text
+  status       ResultStatus @default(pending)
+  comment      String?      @db.Text
+  retries      Int          @default(0)
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt    DateTime?    @map("deleted_at") @db.Timestamptz
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  team       Team       @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  likes      Like[]
+  reports    Report[]
+
+  @@unique([userId, tournamentId])
+  @@index([tournamentId, score(sort: Desc)])
+  @@index([status])
+  @@index([deletedAt])
+  @@map("results")
+}
+
+// ---------------------------------------------------------------------------
+// Likes
+// ---------------------------------------------------------------------------
+
+model Like {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  resultId  Int      @map("result_id")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  result Result @relation(fields: [resultId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, resultId])
+  @@index([resultId])
+  @@map("likes")
+}
+
+// ---------------------------------------------------------------------------
+// Reports
+// ---------------------------------------------------------------------------
+
+model Report {
+  id          Int          @id @default(autoincrement())
+  userId      Int?         @map("user_id")
+  resultId    Int          @map("result_id")
+  reason      String       @db.Text
+  status      ReportStatus @default(new)
+  moderatorId Int?         @map("moderator_id")
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz
+
+  user      User?  @relation("ReportedBy", fields: [userId], references: [id], onDelete: SetNull)
+  result    Result @relation(fields: [resultId], references: [id], onDelete: Cascade)
+  moderator User?  @relation("ModeratedBy", fields: [moderatorId], references: [id], onDelete: SetNull)
+
+  @@index([resultId])
+  @@index([status])
+  @@map("reports")
+}
+
+// ---------------------------------------------------------------------------
+// Notifications
+// ---------------------------------------------------------------------------
+
+model Notification {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  type      String   @db.VarChar(50)
+  entityId  Int?     @map("entity_id")
+  message   String?  @db.Text
+  isRead    Boolean  @default(false) @map("is_read")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+// ---------------------------------------------------------------------------
+// Audit logs
+// ---------------------------------------------------------------------------
+
+model AuditLog {
+  id         Int            @id @default(autoincrement())
+  tableName  String         @map("table_name") @db.VarChar(50)
+  recordId   Int            @map("record_id")
+  operation  AuditOperation
+  dataOld    Json?          @map("data_old")
+  dataNew    Json?          @map("data_new")
+  changedBy  Int?           @map("changed_by")
+  changedAt  DateTime       @default(now()) @map("changed_at") @db.Timestamptz
+
+  user User? @relation(fields: [changedBy], references: [id], onDelete: SetNull)
+
+  @@index([tableName, recordId])
+  @@map("audit_logs")
+}
+
+// ---------------------------------------------------------------------------
+// Rating snapshots
+// ---------------------------------------------------------------------------
+
+model RatingSnapshot {
+  id           Int      @id @default(autoincrement())
+  userId       Int?     @map("user_id")
+  teamId       Int?     @map("team_id")
+  tournamentId Int?     @map("tournament_id")
+  score        Int
+  snapshotAt   DateTime @default(now()) @map("snapshot_at") @db.Timestamptz
+
+  user       User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  team       Team?       @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  tournament Tournament? @relation(fields: [tournamentId], references: [id], onDelete: SetNull)
+
+  @@index([userId, snapshotAt])
+  @@index([teamId, snapshotAt])
+  @@map("rating_snapshots")
+}
