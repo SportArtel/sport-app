@@ -11,29 +11,47 @@ datasource db {
 // Enums
 // ---------------------------------------------------------------------------
 
-enum TournamentStatus {
-  pending
+enum UserStatus {
   active
-  finished
-  archived
+  banned
+  deleted
 }
 
-enum ResultStatus {
-  pending
-  approved
-  rejected
+enum TournamentStatus {
+  draft
+  registration_open
+  registration_closed
+  active
+  finished
+}
+
+enum ScoringMethod {
+  SUM
+  AVERAGE
+}
+
+enum VoteType {
+  LIKE
+  DISLIKE
 }
 
 enum ReportStatus {
-  new
+  pending
+  reviewed
   resolved
-  rejected
 }
 
-enum AuditOperation {
-  INSERT
-  UPDATE
-  DELETE
+enum AchievementType {
+  GOLD
+  SILVER
+  BRONZE
+  TEAM_CUP
+}
+
+enum OutboxStatus {
+  pending
+  delivered
+  failed
 }
 
 // ---------------------------------------------------------------------------
@@ -41,49 +59,41 @@ enum AuditOperation {
 // ---------------------------------------------------------------------------
 
 model User {
-  id           Int       @id @default(autoincrement())
-  email        String    @db.VarChar(255)
-  passwordHash String    @map("password_hash") @db.VarChar(255)
-  fullName     String    @map("full_name") @db.VarChar(255)
-  city         String?   @db.VarChar(100)
-  age          Int?
-  avatarUrl    String?   @map("avatar_url") @db.Text
-  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz
-  deletedAt    DateTime? @map("deleted_at") @db.Timestamptz
+  id           Int        @id @default(autoincrement())
+  email        String     @db.VarChar(255)
+  passwordHash String     @map("password_hash") @db.VarChar(255)
+  fullName     String     @map("full_name") @db.VarChar(255)
+  avatarUrl    String?    @map("avatar_url") @db.Text
+  rating       Int?
+  status       UserStatus @default(active)
+  banReason    String?    @map("ban_reason") @db.Text
+  bannedAt     DateTime?  @map("banned_at") @db.Timestamptz
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt    DateTime?  @map("deleted_at") @db.Timestamptz
 
-  // Relations
   roles            UserRole[]
-  participants     Participant[]
+  participations   Participation[]
   results          Result[]
-  likes            Like[]
-  reports          Report[]          @relation("ReportedBy")
-  moderatedReports Report[]          @relation("ModeratedBy")
-  notifications    Notification[]
-  ratingSnapshots  RatingSnapshot[]
-  auditLogs        AuditLog[]
+  votes            Vote[]
+  reports          Report[]         @relation("ReportedBy")
+  reviewedReports  Report[]         @relation("ReviewedBy")
+  achievements     Achievement[]
+  auditLogs        AuditLog[]       @relation("ActorUser")
   oauthIdentities  OauthIdentity[]
   refreshTokens    RefreshToken[]
+  createdTournaments Tournament[]   @relation("CreatedBy")
 
-  @@unique([email], name: "users_email_active_unique", map: "users_email_active_unique")
+  @@unique([email])
+  @@index([status])
   @@index([deletedAt])
+  @@index([bannedAt])
   @@map("users")
 }
 
 // ---------------------------------------------------------------------------
 // Roles
 // ---------------------------------------------------------------------------
-
-model Role {
-  id          Int      @id @default(autoincrement()) @db.SmallInt
-  name        String   @unique @db.VarChar(50)
-  description String?  @db.Text
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
-
-  userRoles UserRole[]
-
-  @@map("roles")
-}
 
 model UserRole {
   userId     Int      @map("user_id")
@@ -98,22 +108,35 @@ model UserRole {
   @@map("user_roles")
 }
 
+model Role {
+  id          Int      @id @default(autoincrement()) @db.SmallInt
+  name        String   @unique @db.VarChar(50)
+  description String?  @db.Text
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  userRoles UserRole[]
+
+  @@map("roles")
+}
+
 // ---------------------------------------------------------------------------
-// Teams
+// Exercises
 // ---------------------------------------------------------------------------
 
-model Team {
-  id        Int       @id @default(autoincrement()) @db.SmallInt
-  name      String    @unique @db.VarChar(100)
-  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
-  deletedAt DateTime? @map("deleted_at") @db.Timestamptz
+model Exercise {
+  id          Int       @id @default(autoincrement())
+  name        String    @unique @db.VarChar(128)
+  description String?   @db.Text
+  rules       String?   @db.Text
+  isActive    Boolean   @default(true) @map("is_active")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz
 
-  tournamentTeams TournamentTeam[]
-  participants    Participant[]
-  results         Result[]
-  ratingSnapshots RatingSnapshot[]
+  tournaments Tournament[]
 
-  @@map("teams")
+  @@index([isActive])
+  @@map("exercises")
 }
 
 // ---------------------------------------------------------------------------
@@ -121,59 +144,80 @@ model Team {
 // ---------------------------------------------------------------------------
 
 model Tournament {
-  id        Int               @id @default(autoincrement())
-  name      String            @db.VarChar(200)
-  startDate DateTime          @map("start_date") @db.Date
-  endDate   DateTime?         @map("end_date") @db.Date
-  status    TournamentStatus  @default(pending)
-  createdAt DateTime          @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt DateTime          @updatedAt @map("updated_at") @db.Timestamptz
-  deletedAt DateTime?         @map("deleted_at") @db.Timestamptz
+  id                  Int              @id @default(autoincrement())
+  title               String           @db.VarChar(200)
+  description         String?          @db.Text
+  exerciseId          Int              @map("exercise_id")
+  status              TournamentStatus @default(draft)
+  scoringMethod       ScoringMethod    @default(SUM) @map("scoring_method")
+  startAt             DateTime         @map("start_at") @db.Timestamptz
+  endAt               DateTime         @map("end_at") @db.Timestamptz
+  submissionOpenAt    DateTime         @map("submission_open_at") @db.Timestamptz
+  submissionCloseAt   DateTime         @map("submission_close_at") @db.Timestamptz
+  winnerTeamId        Int?             @map("winner_team_id")
+  createdBy           Int?             @map("created_by")
+  createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz
+  finishedAt          DateTime?        @map("finished_at") @db.Timestamptz
+  deletedAt           DateTime?        @map("deleted_at") @db.Timestamptz
 
-  tournamentTeams TournamentTeam[]
-  participants    Participant[]
-  results         Result[]
-  ratingSnapshots RatingSnapshot[]
+  exercise       Exercise        @relation(fields: [exerciseId], references: [id], onDelete: Restrict)
+  creator        User?           @relation("CreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
+  winnerTeam     Team?           @relation("WinnerTeam", fields: [winnerTeamId], references: [id], onDelete: SetNull)
+  teams          Team[]          @relation("TournamentTeams")
+  participations Participation[]
+  results        Result[]
+  achievements   Achievement[]
+  outboxEvents   OutboxEvent[]
 
-  @@index([status, startDate])
+  @@index([status, startAt])
   @@index([deletedAt])
   @@map("tournaments")
 }
 
-model TournamentTeam {
-  tournamentId Int @map("tournament_id")
-  teamId       Int @map("team_id")
-  orderNum     Int @default(1) @map("order_num")
+// ---------------------------------------------------------------------------
+// Teams (per-tournament)
+// ---------------------------------------------------------------------------
 
-  tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
-  team       Team       @relation(fields: [teamId], references: [id], onDelete: Restrict)
+model Team {
+  id           Int      @id @default(autoincrement())
+  tournamentId Int      @map("tournament_id")
+  name         String   @db.VarChar(64)
+  ordinal      Int      // 0 or 1 — position within tournament
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz
 
-  @@id([tournamentId, teamId])
-  @@index([teamId])
-  @@map("tournament_teams")
+  tournament     Tournament    @relation("TournamentTeams", fields: [tournamentId], references: [id], onDelete: Cascade)
+  participations Participation[]
+  results        Result[]
+  wonTournaments Tournament[]  @relation("WinnerTeam")
+
+  @@unique([tournamentId, ordinal])
+  @@index([tournamentId])
+  @@map("teams")
 }
 
 // ---------------------------------------------------------------------------
-// Participants
+// Participations
 // ---------------------------------------------------------------------------
 
-model Participant {
+model Participation {
   id           Int       @id @default(autoincrement())
+  tournamentId Int       @map("tournament_id")
   userId       Int       @map("user_id")
   teamId       Int       @map("team_id")
-  tournamentId Int       @map("tournament_id")
   joinedAt     DateTime  @default(now()) @map("joined_at") @db.Timestamptz
   leftAt       DateTime? @map("left_at") @db.Timestamptz
 
+  tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
   user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   team       Team       @relation(fields: [teamId], references: [id], onDelete: Restrict)
-  tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  result     Result?
 
-  @@unique([userId, tournamentId])
-  @@index([tournamentId])
-  @@index([teamId])
+  @@unique([tournamentId, userId])
+  @@index([tournamentId, teamId])
   @@index([userId])
-  @@map("participants")
+  @@map("participations")
 }
 
 // ---------------------------------------------------------------------------
@@ -181,48 +225,59 @@ model Participant {
 // ---------------------------------------------------------------------------
 
 model Result {
-  id           Int          @id @default(autoincrement())
-  userId       Int          @map("user_id")
-  tournamentId Int          @map("tournament_id")
-  teamId       Int          @map("team_id")
-  score        Int
-  videoUrl     String       @map("video_url") @db.Text
-  status       ResultStatus @default(pending)
-  comment      String?      @db.Text
-  retries      Int          @default(0)
-  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz
-  deletedAt    DateTime?    @map("deleted_at") @db.Timestamptz
+  id               Int       @id @default(autoincrement())
+  tournamentId     Int       @map("tournament_id")
+  participationId  Int       @unique @map("participation_id")
+  userId           Int       @map("user_id")
+  teamId           Int       @map("team_id")
+  repetitions      Int
+  finalRepetitions Int       @map("final_repetitions")
+  isVideoEdited    Boolean   @default(false) @map("is_video_edited")
+  videoEditedAt    DateTime? @map("video_edited_at") @db.Timestamptz
+  videoProvider    String?   @map("video_provider") @db.VarChar(50)
+  videoExternalId  String?   @map("video_external_id") @db.VarChar(255)
+  videoUrl         String?   @map("video_url") @db.Text
+  videoDurationSec Int?      @map("video_duration_sec")
+  videoUploadedAt  DateTime? @map("video_uploaded_at") @db.Timestamptz
+  videoContentHash String?   @map("video_content_hash") @db.VarChar(255)
+  adjustedAt       DateTime? @map("adjusted_at") @db.Timestamptz
+  adjustedBy       Int?      @map("adjusted_by")
+  adjustReason     String?   @map("adjust_reason") @db.Text
+  submittedAt      DateTime  @default(now()) @map("submitted_at") @db.Timestamptz
 
-  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
-  team       Team       @relation(fields: [teamId], references: [id], onDelete: Restrict)
-  likes      Like[]
-  reports    Report[]
+  tournament    Tournament    @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  participation Participation @relation(fields: [participationId], references: [id], onDelete: Cascade)
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  team          Team          @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  votes         Vote[]
+  reports       Report[]
 
-  @@unique([userId, tournamentId])
-  @@index([tournamentId, score(sort: Desc)])
-  @@index([status])
-  @@index([deletedAt])
+  @@index([tournamentId, teamId])
+  @@index([tournamentId, finalRepetitions(sort: Desc)])
+  @@index([userId])
   @@map("results")
 }
 
 // ---------------------------------------------------------------------------
-// Likes
+// Votes
 // ---------------------------------------------------------------------------
 
-model Like {
-  id        Int      @id @default(autoincrement())
-  userId    Int      @map("user_id")
-  resultId  Int      @map("result_id")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+model Vote {
+  id         Int      @id @default(autoincrement())
+  resultId   Int      @map("result_id")
+  userId     Int      @map("user_id")
+  type       VoteType
+  reasonCode String?  @map("reason_code") @db.VarChar(50)
+  comment    String?  @db.Text
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz
 
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
   result Result @relation(fields: [resultId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, resultId])
+  @@unique([resultId, userId])
   @@index([resultId])
-  @@map("likes")
+  @@map("votes")
 }
 
 // ---------------------------------------------------------------------------
@@ -230,40 +285,46 @@ model Like {
 // ---------------------------------------------------------------------------
 
 model Report {
-  id          Int          @id @default(autoincrement())
-  userId      Int?         @map("user_id")
-  resultId    Int          @map("result_id")
-  reason      String       @db.Text
-  status      ReportStatus @default(new)
-  moderatorId Int?         @map("moderator_id")
-  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  id         Int          @id @default(autoincrement())
+  resultId   Int          @map("result_id")
+  reporterId Int?         @map("reporter_id")
+  reasonCode String       @map("reason_code") @db.VarChar(50)
+  comment    String?      @db.Text
+  status     ReportStatus @default(pending)
+  reviewedAt DateTime?    @map("reviewed_at") @db.Timestamptz
+  reviewedBy Int?         @map("reviewed_by")
+  resolution String?      @db.Text
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz
 
-  user      User?  @relation("ReportedBy", fields: [userId], references: [id], onDelete: SetNull)
-  result    Result @relation(fields: [resultId], references: [id], onDelete: Cascade)
-  moderator User?  @relation("ModeratedBy", fields: [moderatorId], references: [id], onDelete: SetNull)
+  result   Result @relation(fields: [resultId], references: [id], onDelete: Cascade)
+  reporter User?  @relation("ReportedBy", fields: [reporterId], references: [id], onDelete: SetNull)
+  reviewer User?  @relation("ReviewedBy", fields: [reviewedBy], references: [id], onDelete: SetNull)
 
+  @@index([status, createdAt])
   @@index([resultId])
-  @@index([status])
+  @@index([reporterId])
   @@map("reports")
 }
 
 // ---------------------------------------------------------------------------
-// Notifications
+// Achievements
 // ---------------------------------------------------------------------------
 
-model Notification {
-  id        Int      @id @default(autoincrement())
-  userId    Int      @map("user_id")
-  type      String   @db.VarChar(50)
-  entityId  Int?     @map("entity_id")
-  message   String?  @db.Text
-  isRead    Boolean  @default(false) @map("is_read")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+model Achievement {
+  id           Int             @id @default(autoincrement())
+  userId       Int             @map("user_id")
+  tournamentId Int             @map("tournament_id")
+  type         AchievementType
+  awardedAt    DateTime        @default(now()) @map("awarded_at") @db.Timestamptz
+  metaJson     Json?           @map("meta_json")
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
 
-  @@index([userId, isRead])
-  @@map("notifications")
+  @@unique([userId, tournamentId, type])
+  @@index([userId])
+  @@index([tournamentId])
+  @@map("achievements")
 }
 
 // ---------------------------------------------------------------------------
@@ -271,19 +332,46 @@ model Notification {
 // ---------------------------------------------------------------------------
 
 model AuditLog {
-  id         Int            @id @default(autoincrement())
-  tableName  String         @map("table_name") @db.VarChar(50)
-  recordId   Int            @map("record_id")
-  operation  AuditOperation
-  dataOld    Json?          @map("data_old")
-  dataNew    Json?          @map("data_new")
-  changedBy  Int?           @map("changed_by")
-  changedAt  DateTime       @default(now()) @map("changed_at") @db.Timestamptz
+  id           Int      @id @default(autoincrement())
+  actorUserId  Int?     @map("actor_user_id")
+  action       String   @db.VarChar(100)
+  resourceType String   @map("resource_type") @db.VarChar(50)
+  resourceId   String   @map("resource_id") @db.VarChar(100)
+  beforeJson   Json?    @map("before_json")
+  afterJson    Json?    @map("after_json")
+  ip           String?  @db.VarChar(45)
+  userAgent    String?  @map("user_agent") @db.Text
+  traceId      String?  @map("trace_id") @db.VarChar(100)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
 
-  user User? @relation(fields: [changedBy], references: [id], onDelete: SetNull)
+  actor User? @relation("ActorUser", fields: [actorUserId], references: [id], onDelete: SetNull)
 
-  @@index([tableName, recordId])
+  @@index([createdAt])
+  @@index([actorUserId, createdAt])
+  @@index([resourceType, resourceId])
   @@map("audit_logs")
+}
+
+// ---------------------------------------------------------------------------
+// Outbox events
+// ---------------------------------------------------------------------------
+
+model OutboxEvent {
+  id           Int          @id @default(autoincrement())
+  type         String       @db.VarChar(100)
+  tournamentId Int?         @map("tournament_id")
+  payloadJson  Json         @map("payload_json")
+  status       OutboxStatus @default(pending)
+  attempts     Int          @default(0)
+  lastError    String?      @map("last_error") @db.Text
+  availableAt  DateTime     @default(now()) @map("available_at") @db.Timestamptz
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz
+
+  tournament Tournament? @relation(fields: [tournamentId], references: [id], onDelete: SetNull)
+
+  @@index([status, availableAt])
+  @@index([createdAt])
+  @@map("outbox_events")
 }
 
 // ---------------------------------------------------------------------------
@@ -319,25 +407,4 @@ model RefreshToken {
 
   @@index([userId])
   @@map("refresh_tokens")
-}
-
-// ---------------------------------------------------------------------------
-// Rating snapshots
-// ---------------------------------------------------------------------------
-
-model RatingSnapshot {
-  id           Int      @id @default(autoincrement())
-  userId       Int?     @map("user_id")
-  teamId       Int?     @map("team_id")
-  tournamentId Int?     @map("tournament_id")
-  score        Int
-  snapshotAt   DateTime @default(now()) @map("snapshot_at") @db.Timestamptz
-
-  user       User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
-  team       Team?       @relation(fields: [teamId], references: [id], onDelete: SetNull)
-  tournament Tournament? @relation(fields: [tournamentId], references: [id], onDelete: SetNull)
-
-  @@index([userId, snapshotAt])
-  @@index([teamId, snapshotAt])
-  @@map("rating_snapshots")
 }

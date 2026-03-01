@@ -1,0 +1,127 @@
+import type { FastifyRequest, FastifyReply, FastifyInstance } from 'fastify'
+import { Errors } from '../../common/http/errors.js'
+import { sendOk, sendCreated } from '../../common/http/reply.js'
+import * as repo from './results.repo.js'
+
+type VideoInput = {
+  provider?: string; externalId?: string; url?: string
+  durationSec?: number; uploadedAt?: string; contentHash?: string
+}
+
+function videoFields(v: VideoInput) {
+  return {
+    videoProvider:    v.provider,
+    videoExternalId:  v.externalId,
+    videoUrl:         v.url,
+    videoDurationSec: v.durationSec,
+    videoUploadedAt:  v.uploadedAt ? new Date(v.uploadedAt) : undefined,
+    videoContentHash: v.contentHash,
+  }
+}
+
+function toResultDto(r: Awaited<ReturnType<typeof repo.findResultById>>) {
+  if (!r) return null
+  return {
+    id: r.id, tournamentId: r.tournamentId, userId: r.userId, teamId: r.teamId,
+    repetitions: r.repetitions, finalRepetitions: r.finalRepetitions,
+    isVideoEdited: r.isVideoEdited, submittedAt: r.submittedAt.toISOString(),
+  }
+}
+
+export async function submitResult(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string }; Body: { repetitions: number; video?: VideoInput } }>, reply: FastifyReply) {
+  const tournamentId = parseInt(request.params.tournamentId, 10)
+  const payload      = request.user as { sub: number }
+  const t = await this.prisma.tournament.findFirst({ where: { id: tournamentId, deletedAt: null } })
+  if (!t) return Errors.TOURNAMENT_NOT_FOUND(reply)
+  if (t.status !== 'active') return Errors.TOURNAMENT_IMMUTABLE(reply)
+  const now = new Date()
+  if (now < t.submissionOpenAt || now > t.submissionCloseAt) return Errors.SUBMISSION_WINDOW_CLOSED(reply)
+  const p = await this.prisma.participation.findUnique({ where: { tournamentId_userId: { tournamentId, userId: payload.sub } } })
+  if (!p || p.leftAt) return Errors.NOT_PARTICIPATING(reply)
+  const existing = await repo.findResultByParticipation(this.prisma, p.id)
+  if (existing) return Errors.RESULT_ALREADY_SUBMITTED(reply)
+  const r = await repo.createResult(this.prisma, {
+    tournamentId, participationId: p.id, userId: payload.sub, teamId: p.teamId,
+    repetitions: request.body.repetitions,
+    ...(request.body.video ? videoFields(request.body.video) : {}),
+  })
+  return sendCreated(reply, toResultDto(r))
+}
+
+export async function getMyResult(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string } }>, reply: FastifyReply) {
+  const tournamentId = parseInt(request.params.tournamentId, 10)
+  const payload      = request.user as { sub: number }
+  const p = await this.prisma.participation.findUnique({ where: { tournamentId_userId: { tournamentId, userId: payload.sub } } })
+  if (!p) return Errors.NOT_PARTICIPATING(reply)
+  const r = await repo.findResultByParticipation(this.prisma, p.id)
+  if (!r) return Errors.RESULT_NOT_FOUND(reply)
+  return sendOk(reply, toResultDto(r))
+}
+
+export async function updateMyVideo(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string }; Body: { video: VideoInput } }>, reply: FastifyReply) {
+  const tournamentId = parseInt(request.params.tournamentId, 10)
+  const payload      = request.user as { sub: number }
+  const t = await this.prisma.tournament.findFirst({ where: { id: tournamentId, deletedAt: null } })
+  if (!t) return Errors.TOURNAMENT_NOT_FOUND(reply)
+  const now = new Date()
+  if (now > t.submissionCloseAt) return Errors.SUBMISSION_WINDOW_CLOSED(reply)
+  const p = await this.prisma.participation.findUnique({ where: { tournamentId_userId: { tournamentId, userId: payload.sub } } })
+  if (!p) return Errors.NOT_PARTICIPATING(reply)
+  const r = await repo.findResultByParticipation(this.prisma, p.id)
+  if (!r) return Errors.RESULT_NOT_FOUND(reply)
+  const updated = await repo.updateResultVideo(this.prisma, r.id, {
+    ...videoFields(request.body.video),
+    isVideoEdited: true,
+    videoEditedAt: new Date(),
+  })
+  return sendOk(reply, toResultDto(updated))
+}
+
+export async function listResults(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string }; Querystring: { teamId?: string; limit?: string; cursor?: string } }>, reply: FastifyReply) {
+  const tournamentId = parseInt(request.params.tournamentId, 10)
+  const t = await this.prisma.tournament.findFirst({ where: { id: tournamentId, deletedAt: null } })
+  if (!t) return Errors.TOURNAMENT_NOT_FOUND(reply)
+  const limit = Math.min(Math.max(parseInt(request.query.limit ?? '20', 10) || 20, 1), 100)
+  const items = await repo.findResults(this.prisma, tournamentId, {
+    teamId: request.query.teamId ? parseInt(request.query.teamId, 10) : undefined,
+    limit,
+    cursor: request.query.cursor ? parseInt(request.query.cursor, 10) : undefined,
+  })
+  const hasMore = items.length > limit
+  const page    = hasMore ? items.slice(0, limit) : items
+  return sendOk(reply, {
+    items: page.map((r) => ({
+      id: r.id, userId: r.userId, teamId: r.teamId,
+      user: { id: r.user.id, displayName: r.user.fullName },
+      repetitions: r.repetitions, finalRepetitions: r.finalRepetitions,
+      isVideoEdited: r.isVideoEdited, submittedAt: r.submittedAt.toISOString(),
+    })),
+    page: { limit, nextCursor: hasMore ? String(page[page.length - 1].id) : null },
+  })
+}
+
+export async function adminAdjustResult(this: FastifyInstance, request: FastifyRequest<{ Params: { resultId: string }; Body: { finalRepetitions: number; reason: string } }>, reply: FastifyReply) {
+  const id = parseInt(request.params.resultId, 10)
+  const r  = await repo.findResultById(this.prisma, id)
+  if (!r) return Errors.RESULT_NOT_FOUND(reply)
+  const t = await this.prisma.tournament.findFirst({ where: { id: r.tournamentId } })
+  if (t?.status === 'finished') return Errors.TOURNAMENT_FINISHED(reply)
+  if (request.body.finalRepetitions > r.repetitions) return Errors.FINAL_EXCEEDS_ORIGINAL(reply)
+  const payload = request.user as { sub: number }
+  const updated = await this.prisma.result.update({
+    where: { id },
+    data:  {
+      finalRepetitions: request.body.finalRepetitions,
+      adjustedAt:       new Date(),
+      adjustedBy:       payload.sub,
+      adjustReason:     request.body.reason,
+    },
+  })
+  return sendOk(reply, {
+    id: updated.id, repetitions: updated.repetitions,
+    finalRepetitions: updated.finalRepetitions,
+    adjustedAt: updated.adjustedAt?.toISOString(),
+    adjustedBy: updated.adjustedBy,
+    adjustReason: updated.adjustReason,
+  })
+}

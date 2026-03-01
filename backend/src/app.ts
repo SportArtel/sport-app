@@ -6,7 +6,16 @@ import corsPlugin     from './plugins/cors.plugin.js'
 import swaggerPlugin  from './plugins/swagger.plugin.js'
 import rateLimitPlugin from './plugins/rateLimit.plugin.js'
 
-import { authRoutes } from './modules/auth/index.js'
+import { authRoutes }           from './modules/auth/index.js'
+import { usersRoutes }          from './modules/users/index.js'
+import { exercisesRoutes }      from './modules/exercises/index.js'
+import { tournamentsRoutes }    from './modules/tournaments/index.js'
+import { participationsRoutes } from './modules/participations/index.js'
+import { resultsRoutes }        from './modules/results/index.js'
+import { votesRoutes }          from './modules/votes/index.js'
+import { reportsRoutes }        from './modules/reports/index.js'
+import { achievementsRoutes }   from './modules/achievements/index.js'
+import { adminRoutes }          from './modules/admin/index.js'
 
 export async function buildApp() {
   const app = Fastify({ logger: true })
@@ -21,6 +30,15 @@ export async function buildApp() {
 
   // Routes
   await app.register(authRoutes)
+  await app.register(usersRoutes)
+  await app.register(exercisesRoutes)
+  await app.register(tournamentsRoutes)
+  await app.register(participationsRoutes)
+  await app.register(resultsRoutes)
+  await app.register(votesRoutes)
+  await app.register(reportsRoutes)
+  await app.register(achievementsRoutes)
+  await app.register(adminRoutes)
 
   return app
 }
