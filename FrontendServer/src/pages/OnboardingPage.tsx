@@ -1,30 +1,34 @@
-import { useState, useRef } from 'react'
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { TrophyIcon, PencilIcon } from '@/components/ui/Icons'
+import { api } from '@/lib/api'
+import { useAuth } from '@/context/AuthContext'
 
 export default function OnboardingPage() {
   const navigate = useNavigate()
-  const fileInputRef = useRef<HTMLInputElement>(null)
+  const { user, refetch } = useAuth()
 
-  const [name, setName] = useState('Иван Иванов')
-  const [city, setCity] = useState('')
-  const [age, setAge] = useState('')
-  const [avatarUrl, setAvatarUrl] = useState(
-    'https://ui-avatars.com/api/?name=Иван+Иванов&background=0284c7&color=fff&size=112',
+  const [name, setName] = useState(user?.displayName ?? '')
+  const [avatarUrl] = useState(
+    user?.avatarUrl ??
+      `https://ui-avatars.com/api/?name=${encodeURIComponent(user?.displayName ?? 'User')}&background=0284c7&color=fff&size=112`,
   )
+  const [saving, setSaving] = useState(false)
 
-  const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (file) {
-      setAvatarUrl(URL.createObjectURL(file))
-    }
-  }
-
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!name.trim()) return
-    // TODO: отправить данные профиля на /api/v1/users/me
-    navigate('/tournaments')
+    setSaving(true)
+    try {
+      await api.patch('/me', { displayName: name.trim() })
+      await refetch()
+      navigate('/tournaments')
+    } catch {
+      // ignore, still navigate
+      navigate('/tournaments')
+    } finally {
+      setSaving(false)
+    }
   }
 
   const handleSkip = () => {
@@ -57,28 +61,14 @@ export default function OnboardingPage() {
                   alt="Фото профиля"
                   className="h-24 w-24 sm:h-28 sm:w-28 rounded-full object-cover"
                 />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="absolute bottom-0 right-0 inline-flex items-center justify-center h-8 w-8 rounded-full bg-white border border-neutral-200 shadow-sm text-neutral-700 hover:bg-neutral-50 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2"
-                  aria-label="Изменить фото профиля"
-                >
+                <div className="absolute bottom-0 right-0 inline-flex items-center justify-center h-8 w-8 rounded-full bg-white border border-neutral-200 shadow-sm text-neutral-700">
                   <PencilIcon className="h-4 w-4" />
-                </button>
+                </div>
               </div>
-              <p className="mt-2 text-xs text-neutral-500">Фото предзаполнено из аккаунта. Можно изменить.</p>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={handleAvatarChange}
-                aria-label="Загрузить фото профиля"
-              />
+              <p className="mt-2 text-xs text-neutral-500">Фото из аккаунта OAuth</p>
             </div>
 
             <div className="space-y-5">
-
               <div className="space-y-1.5">
                 <label className="text-sm font-medium text-neutral-900">
                   Имя
@@ -99,48 +89,15 @@ export default function OnboardingPage() {
                   <p className="text-xs text-neutral-500">Имя будет отображаться в турнирах</p>
                 )}
               </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-2">
-                  <label className="text-sm font-medium text-neutral-900">Город</label>
-                  <span className="text-xs text-neutral-500">(необязательно)</span>
-                </div>
-                <input
-                  type="text"
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                  placeholder="Например, Москва"
-                  className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm text-neutral-900 placeholder:text-neutral-400 hover:border-neutral-300 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500 transition"
-                />
-                <p className="text-xs text-neutral-500">Можно заполнить позже в настройках профиля</p>
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-2">
-                  <label className="text-sm font-medium text-neutral-900">Возраст</label>
-                  <span className="text-xs text-neutral-500">(необязательно)</span>
-                </div>
-                <input
-                  type="number"
-                  value={age}
-                  onChange={(e) => setAge(e.target.value)}
-                  placeholder="Например, 25"
-                  min={10}
-                  max={100}
-                  className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm text-neutral-900 placeholder:text-neutral-400 hover:border-neutral-300 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500 transition"
-                />
-                <p className="text-xs text-neutral-500">Можно заполнить позже в настройках профиля</p>
-              </div>
-
             </div>
 
             <div className="mt-8 space-y-3">
               <button
                 type="submit"
-                disabled={!name.trim()}
+                disabled={!name.trim() || saving}
                 className="inline-flex items-center justify-center gap-2 w-full h-12 px-5 text-base font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:opacity-50 disabled:pointer-events-none"
               >
-                Продолжить
+                {saving ? 'Сохранение...' : 'Продолжить'}
               </button>
 
               <div className="relative flex items-center">

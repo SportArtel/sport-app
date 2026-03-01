@@ -48,6 +48,17 @@ export async function switchTeam(this: FastifyInstance, request: FastifyRequest<
   return sendOk(reply, { id: updated.id, teamId: updated.teamId })
 }
 
+export async function getMyParticipation(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string } }>, reply: FastifyReply) {
+  const tournamentId = parseInt(request.params.tournamentId, 10)
+  const payload      = request.user as { sub: number }
+  const p = await repo.findParticipation(this.prisma, tournamentId, payload.sub)
+  if (!p || p.leftAt) return Errors.NOT_PARTICIPATING(reply)
+  return sendOk(reply, {
+    id: p.id, tournamentId: p.tournamentId, userId: p.userId,
+    teamId: p.teamId, joinedAt: p.joinedAt.toISOString(),
+  })
+}
+
 export async function listParticipations(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string }; Querystring: { teamId?: string; limit?: string; cursor?: string } }>, reply: FastifyReply) {
   const tournamentId = parseInt(request.params.tournamentId, 10)
   const limit        = Math.min(Math.max(parseInt(request.query.limit ?? '20', 10) || 20, 1), 100)

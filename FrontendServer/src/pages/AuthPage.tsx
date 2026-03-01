@@ -2,11 +2,11 @@ import { TrophyIcon, TelegramIcon, GoogleIcon } from '@/components/ui/Icons'
 
 export default function AuthPage() {
   const handleTelegram = () => {
-    window.location.href = '/api/v1/auth/telegram'
+    window.location.href = '/api/v1/auth/oauth/telegram/start'
   }
 
   const handleGoogle = () => {
-    window.location.href = '/api/v1/auth/google'
+    window.location.href = '/api/v1/auth/oauth/google/start'
   }
 
   return (

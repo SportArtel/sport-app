@@ -1,37 +1,9 @@
-import { useNavigate, Link } from 'react-router-dom'
-import MainLayout from '@/components/layout/MainLayout'
+import { useNavigate, Link, useParams } from 'react-router-dom'
+import { useQuery } from 'react-query'
 import { TrophyIcon, ArrowLeftIcon, PlayIcon } from '@/components/ui/Icons'
-
-const MOCK_TOURNAMENT = {
-  id: '4',
-  title: 'Подтягивания — Весенний старт',
-  description: 'Максимальное суммарное количество подтягиваний. Каждый участник загружает видео с результатом. Турнир идёт 24 часа.',
-  endsAt: '27 февраля 2026, 18:00',
-  unit: 'повторений',
-  userTeam: 'A' as 'A' | 'B' | null,
-  teamA: { score: 347, submitted: 6, total: 8 },
-  teamB: { score: 289, submitted: 5, total: 8 },
-  results: [
-    { id: 'r1', name: 'Иван Иванов', team: 'A' as 'A' | 'B', score: 78, submitted: true },
-    { id: 'r2', name: 'Михаил Волков', team: 'B' as 'A' | 'B', score: 72, submitted: true },
-    { id: 'r3', name: 'Артём Карпов', team: 'A' as 'A' | 'B', score: 65, submitted: true },
-    { id: 'r4', name: 'Алексей Смирнов', team: 'B' as 'A' | 'B', score: 61, submitted: true },
-    { id: 'r5', name: 'Дмитрий Козлов', team: 'A' as 'A' | 'B', score: 59, submitted: true },
-    { id: 'r6', name: 'Сергей Петров', team: 'B' as 'A' | 'B', score: 56, submitted: true },
-    { id: 'r7', name: 'Павел Морозов', team: 'A' as 'A' | 'B', score: 54, submitted: true },
-    { id: 'r8', name: 'Роман Новиков', team: 'B' as 'A' | 'B', score: 52, submitted: true },
-    { id: 'r9', name: 'Максим Орлов', team: 'A' as 'A' | 'B', score: 49, submitted: true },
-    { id: 'r10', name: 'Кирилл Лебедев', team: 'B' as 'A' | 'B', score: 48, submitted: true },
-    { id: 'r11', name: 'Андрей Захаров', team: 'A' as 'A' | 'B', score: 42, submitted: true },
-  ],
-  notSubmitted: [
-    { name: 'Тимур Шаров', team: 'A' as 'A' | 'B' },
-    { name: 'Виктор Белов', team: 'B' as 'A' | 'B' },
-    { name: 'Евгений Громов', team: 'A' as 'A' | 'B' },
-    { name: 'Николай Фёдоров', team: 'B' as 'A' | 'B' },
-    { name: 'Олег Соколов', team: 'B' as 'A' | 'B' },
-  ],
-}
+import { api } from '@/lib/api'
+import { useAuth } from '@/context/AuthContext'
+import type { TournamentDetail, LeaderboardEntry, PaginatedResponse } from '@/types'
 
 const ChevronRight = () => (
   <svg className="h-4 w-4 text-neutral-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="2" stroke="currentColor">
@@ -41,8 +13,80 @@ const ChevronRight = () => (
 
 export default function TournamentActivePage() {
   const navigate = useNavigate()
-  const t = MOCK_TOURNAMENT
-  const isParticipant = !!t.userTeam
+  const { id } = useParams<{ id: string }>()
+  const { user } = useAuth()
+
+  const { data: tournament, isLoading } = useQuery<TournamentDetail>(
+    ['tournamentDetail', id],
+    async () => {
+      const res = await api.get(`/tournaments/${id}`)
+      return res.data
+    },
+    { enabled: !!id },
+  )
+
+  const { data: myParticipation } = useQuery<{ teamId: number; teamOrdinal: number; teamName: string } | null>(
+    ['myParticipation', id],
+    async () => {
+      if (!user || !tournament) return null
+      try {
+        const res = await api.get(`/tournaments/${id}/participations/me`)
+        const teamId = res.data.teamId
+        const team = tournament.teams.find((tm) => tm.id === teamId)
+        return team ? { teamId, teamOrdinal: team.ordinal, teamName: team.name } : null
+      } catch {
+        return null
+      }
+    },
+    { enabled: !!user && !!tournament },
+  )
+
+  const { data: leaderboardData } = useQuery<PaginatedResponse<LeaderboardEntry>>(
+    ['leaderboard', id],
+    async () => {
+      const res = await api.get(`/tournaments/${id}/leaderboard`, { params: { limit: 50, sort: '-finalRepetitions' } })
+      return res.data
+    },
+    { enabled: !!id },
+  )
+
+  const displayName = user?.displayName ?? 'Пользователь'
+  const avatarSrc =
+    user?.avatarUrl ??
+    `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=0284c7&color=fff&size=32`
+
+  if (isLoading || !tournament) {
+    return (
+      <div className="min-h-screen bg-neutral-50 flex items-center justify-center">
+        <p className="text-sm text-neutral-500">Загрузка...</p>
+      </div>
+    )
+  }
+
+  const teamA = tournament.teams.find((tm) => tm.ordinal === 0)
+  const teamB = tournament.teams.find((tm) => tm.ordinal === 1)
+
+  const scoreA = tournament.score?.teamA.sum ?? 0
+  const scoreB = tournament.score?.teamB.sum ?? 0
+
+  const leaderboard = leaderboardData?.items ?? []
+  const submittedA = leaderboard.filter((e) => e.teamId === teamA?.id).length
+  const submittedB = leaderboard.filter((e) => e.teamId === teamB?.id).length
+  const totalA = teamA?.membersCount ?? 0
+  const totalB = teamB?.membersCount ?? 0
+
+  const isParticipant = !!myParticipation
+
+  const now = new Date()
+  const end = new Date(tournament.endAt)
+  const diffMs = end.getTime() - now.getTime()
+  const diffH = Math.floor(diffMs / 3600000)
+  const diffD = Math.floor(diffH / 24)
+  const timeLeft = diffMs <= 0
+    ? 'Завершается'
+    : diffD > 0
+    ? `${diffD} дн. ${diffH % 24} ч.`
+    : `${diffH} ч. ${Math.floor((diffMs % 3600000) / 60000)} мин.`
 
   return (
     <div className="min-h-screen bg-neutral-50">
@@ -60,8 +104,8 @@ export default function TournamentActivePage() {
             </Link>
           </div>
           <Link to="/profile" className="flex items-center gap-2 text-neutral-700 hover:text-neutral-900 transition">
-            <img src="https://ui-avatars.com/api/?name=Иван+Иванов&background=0284c7&color=fff&size=32" alt="Иван Иванов" className="h-8 w-8 rounded-full object-cover" />
-            <span className="text-sm font-medium hidden sm:inline">Иван Иванов</span>
+            <img src={avatarSrc} alt={displayName} className="h-8 w-8 rounded-full object-cover" />
+            <span className="text-sm font-medium hidden sm:inline">{displayName}</span>
           </Link>
         </div>
       </header>
@@ -72,7 +116,7 @@ export default function TournamentActivePage() {
           {/* Кнопка участия */}
           {isParticipant && (
             <Link
-              to={`/tournaments/${t.id}/participate`}
+              to={`/tournaments/${id}/participate`}
               className="flex items-center justify-center gap-2.5 w-full h-14 px-5 text-base font-semibold rounded-xl bg-primary-600 text-white hover:bg-primary-700 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 shadow-sm"
             >
               <PlayIcon className="h-5 w-5" />
@@ -86,15 +130,16 @@ export default function TournamentActivePage() {
               <span className="inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium bg-emerald-100 text-emerald-700">
                 Активный
               </span>
-              {t.userTeam && (
-                <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${t.userTeam === 'A' ? 'bg-blue-100 text-blue-700' : 'bg-red-100 text-red-700'}`}>
-                  Вы в команде {t.userTeam === 'A' ? 'A' : 'Б'}
+              {myParticipation && (
+                <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${myParticipation.teamOrdinal === 0 ? 'bg-blue-100 text-blue-700' : 'bg-red-100 text-red-700'}`}>
+                  Вы в команде {myParticipation.teamName}
                 </span>
               )}
             </div>
-            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-neutral-900">{t.title}</h1>
-            <p className="mt-2 text-sm sm:text-base text-neutral-600">{t.description}</p>
-            <p className="mt-1 text-xs text-neutral-500">Завершается: {t.endsAt}</p>
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-neutral-900">{tournament.title}</h1>
+            <p className="mt-2 text-sm sm:text-base text-neutral-600">{tournament.description}</p>
+            <p className="mt-1 text-xs text-neutral-500">Завершается: {new Date(tournament.endAt).toLocaleString('ru-RU')}</p>
+            <p className="mt-0.5 text-xs text-neutral-400">До конца: {timeLeft}</p>
           </div>
 
           {/* Счёт команд */}
@@ -102,83 +147,73 @@ export default function TournamentActivePage() {
             <div className="text-xs font-medium text-neutral-500 uppercase tracking-wide mb-3">Текущий счёт</div>
             <div className="flex rounded-xl overflow-hidden border border-neutral-200 shadow-sm">
               <div className="flex-1 bg-blue-600 text-white px-4 py-5 text-center">
-                <div className="text-xs font-medium opacity-80 mb-1">Команда A</div>
-                <div className="text-4xl font-bold tabular-nums">{t.teamA.score}</div>
-                <div className="text-xs opacity-75 mt-1">{t.unit}</div>
-                <div className="text-xs opacity-60 mt-1.5">{t.teamA.submitted} из {t.teamA.total} сдали</div>
+                <div className="text-xs font-medium opacity-80 mb-1">{teamA?.name ?? 'Команда A'}</div>
+                <div className="text-4xl font-bold tabular-nums">{scoreA}</div>
+                <div className="text-xs opacity-75 mt-1">повторений</div>
+                {totalA > 0 && (
+                  <div className="text-xs opacity-60 mt-1.5">{submittedA} из {totalA} сдали</div>
+                )}
               </div>
               <div className="flex items-center justify-center bg-neutral-900 text-white px-3 text-xs font-bold tracking-widest">
                 VS
               </div>
               <div className="flex-1 bg-red-600 text-white px-4 py-5 text-center">
-                <div className="text-xs font-medium opacity-80 mb-1">Команда Б</div>
-                <div className="text-4xl font-bold tabular-nums">{t.teamB.score}</div>
-                <div className="text-xs opacity-75 mt-1">{t.unit}</div>
-                <div className="text-xs opacity-60 mt-1.5">{t.teamB.submitted} из {t.teamB.total} сдали</div>
+                <div className="text-xs font-medium opacity-80 mb-1">{teamB?.name ?? 'Команда Б'}</div>
+                <div className="text-4xl font-bold tabular-nums">{scoreB}</div>
+                <div className="text-xs opacity-75 mt-1">повторений</div>
+                {totalB > 0 && (
+                  <div className="text-xs opacity-60 mt-1.5">{submittedB} из {totalB} сдали</div>
+                )}
               </div>
             </div>
           </div>
 
           {/* Результаты */}
-          <div>
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-neutral-900">Результаты</h2>
-              <span className="text-sm text-neutral-500">
-                {t.results.length} из {t.results.length + t.notSubmitted.length} сдали
-              </span>
-            </div>
-
-            <div className="rounded-xl border border-neutral-200 bg-white shadow-sm overflow-hidden divide-y divide-neutral-100">
-              {t.results.map((r) => (
-                <Link key={r.id} to={`/results/${r.id}/proof`} className="flex items-center px-4 py-3 hover:bg-neutral-50 transition">
-                  {r.team === 'A' ? (
-                    <>
-                      <div className="flex items-center gap-2.5 flex-1 min-w-0">
-                        <img src={`https://ui-avatars.com/api/?name=${encodeURIComponent(r.name)}&background=2563eb&color=fff&size=36`} alt="" className="h-9 w-9 rounded-full object-cover ring-2 ring-blue-500 flex-shrink-0" />
-                        <div className="min-w-0">
-                          <div className="text-sm font-medium text-blue-700 truncate">{r.name}</div>
-                          <div className="text-xs text-neutral-500">Команда A</div>
-                        </div>
-                      </div>
-                      <div className="text-sm font-semibold text-blue-700 tabular-nums text-center w-24 flex-shrink-0">{r.score} повт.</div>
-                      <div className="flex-1 flex justify-end"><ChevronRight /></div>
-                    </>
-                  ) : (
-                    <>
-                      <div className="flex-1" />
-                      <div className="text-sm font-semibold text-red-700 tabular-nums text-center w-24 flex-shrink-0">{r.score} повт.</div>
-                      <div className="flex-1 flex items-center justify-end gap-2">
-                        <div className="min-w-0 text-right">
-                          <div className="text-sm font-medium text-red-700 truncate">{r.name}</div>
-                          <div className="text-xs text-neutral-500">Команда Б</div>
-                        </div>
-                        <img src={`https://ui-avatars.com/api/?name=${encodeURIComponent(r.name)}&background=dc2626&color=fff&size=36`} alt="" className="h-9 w-9 rounded-full object-cover ring-2 ring-red-500 flex-shrink-0" />
-                        <ChevronRight />
-                      </div>
-                    </>
-                  )}
-                </Link>
-              ))}
-            </div>
-
-            {/* Не сдали */}
-            {t.notSubmitted.length > 0 && (
-              <div className="mt-4">
-                <div className="text-xs font-medium text-neutral-500 uppercase tracking-wide mb-2">Ещё не сдали результат</div>
-                <div className="rounded-xl border border-neutral-200 bg-white shadow-sm overflow-hidden divide-y divide-neutral-100">
-                  {t.notSubmitted.map((p, i) => (
-                    <div key={i} className={`flex items-center gap-3 px-4 py-3 opacity-50 ${p.team === 'B' ? 'flex-row-reverse' : ''}`}>
-                      <img src={`https://ui-avatars.com/api/?name=${encodeURIComponent(p.name)}&background=${p.team === 'A' ? '2563eb' : 'dc2626'}&color=fff&size=36`} alt="" className={`h-9 w-9 rounded-full object-cover ring-2 ${p.team === 'A' ? 'ring-blue-500' : 'ring-red-500'} flex-shrink-0`} />
-                      <div className={`flex-1 min-w-0 ${p.team === 'B' ? 'text-right' : ''}`}>
-                        <div className="text-sm font-medium text-neutral-700 truncate">{p.name}</div>
-                        <div className="text-xs text-neutral-500">Команда {p.team === 'A' ? 'A' : 'Б'} · ещё не сдал</div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+          {leaderboard.length > 0 && (
+            <div>
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-neutral-900">Результаты</h2>
+                <span className="text-sm text-neutral-500">{leaderboard.length} сдали</span>
               </div>
-            )}
-          </div>
+
+              <div className="rounded-xl border border-neutral-200 bg-white shadow-sm overflow-hidden divide-y divide-neutral-100">
+                {leaderboard.map((r) => {
+                  const isTeamA = r.teamId === teamA?.id
+                  const name = r.user.displayName ?? 'Участник'
+                  return (
+                    <Link key={r.resultId} to={`/results/${r.resultId}/proof`} className="flex items-center px-4 py-3 hover:bg-neutral-50 transition">
+                      {isTeamA ? (
+                        <>
+                          <div className="flex items-center gap-2.5 flex-1 min-w-0">
+                            <img src={`https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=2563eb&color=fff&size=36`} alt="" className="h-9 w-9 rounded-full object-cover ring-2 ring-blue-500 flex-shrink-0" />
+                            <div className="min-w-0">
+                              <div className="text-sm font-medium text-blue-700 truncate">{name}</div>
+                              <div className="text-xs text-neutral-500">{teamA?.name ?? 'Команда A'}</div>
+                            </div>
+                          </div>
+                          <div className="text-sm font-semibold text-blue-700 tabular-nums text-center w-24 flex-shrink-0">{r.finalRepetitions} повт.</div>
+                          <div className="flex-1 flex justify-end"><ChevronRight /></div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="flex-1" />
+                          <div className="text-sm font-semibold text-red-700 tabular-nums text-center w-24 flex-shrink-0">{r.finalRepetitions} повт.</div>
+                          <div className="flex-1 flex items-center justify-end gap-2">
+                            <div className="min-w-0 text-right">
+                              <div className="text-sm font-medium text-red-700 truncate">{name}</div>
+                              <div className="text-xs text-neutral-500">{teamB?.name ?? 'Команда Б'}</div>
+                            </div>
+                            <img src={`https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=dc2626&color=fff&size=36`} alt="" className="h-9 w-9 rounded-full object-cover ring-2 ring-red-500 flex-shrink-0" />
+                            <ChevronRight />
+                          </div>
+                        </>
+                      )}
+                    </Link>
+                  )
+                })}
+              </div>
+            </div>
+          )}
 
         </div>
       </main>

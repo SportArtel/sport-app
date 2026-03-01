@@ -1,12 +1,10 @@
-import { useState, useRef } from 'react'
-import { useNavigate, Link, useParams } from 'react-router-dom'
+import { useState, useRef, useEffect } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { useQuery, useMutation, useQueryClient } from 'react-query'
 import MainLayout from '@/components/layout/MainLayout'
 import { ArrowLeftIcon } from '@/components/ui/Icons'
-
-const MOCK_EXERCISE = {
-  name: 'Скручивания на пресс',
-  description: 'Максимальное количество скручиваний за 3 минуты. Загрузите видео-доказательство и введите количество повторений.',
-}
+import { api } from '@/lib/api'
+import type { TournamentDetail, Result } from '@/types'
 
 const UploadIcon = () => (
   <svg className="h-6 w-6 text-neutral-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="1.5" stroke="currentColor">
@@ -28,28 +26,114 @@ const LockIcon = () => (
 
 export default function TournamentParticipationPage() {
   const navigate = useNavigate()
-  const { id } = useParams()
+  const { id } = useParams<{ id: string }>()
+  const qc = useQueryClient()
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  // Моковое состояние: первый раз или уже есть результат
-  const [submitted] = useState(false)
   const [videoFile, setVideoFile] = useState<File | null>(null)
-  const [videoChanged] = useState(false)
   const [reps, setReps] = useState('')
+  const [videoUrl, setVideoUrl] = useState('')
+  const [error, setError] = useState<string | null>(null)
 
-  const canSubmit = !!videoFile && !!reps && Number(reps) > 0
+  const { data: tournament } = useQuery<TournamentDetail>(
+    ['tournamentDetail', id],
+    async () => {
+      const res = await api.get(`/tournaments/${id}`)
+      return res.data
+    },
+    { enabled: !!id },
+  )
+
+  const { data: myResult, isLoading: resultLoading } = useQuery<Result | null>(
+    ['myResult', id],
+    async () => {
+      try {
+        const res = await api.get(`/tournaments/${id}/results/me`)
+        return res.data
+      } catch {
+        return null
+      }
+    },
+    { enabled: !!id },
+  )
+
+  useEffect(() => {
+    if (myResult) {
+      setReps(String(myResult.repetitions))
+      setVideoUrl(myResult.videoUrl ?? '')
+    }
+  }, [myResult])
+
+  const submitMutation = useMutation(
+    async () => {
+      const body = {
+        repetitions: Number(reps),
+        video: {
+          provider: 'youtube',
+          externalId: videoUrl,
+          url: videoUrl,
+          durationSec: 60,
+          uploadedAt: new Date().toISOString(),
+        },
+      }
+      await api.post(`/tournaments/${id}/results`, body)
+    },
+    {
+      onSuccess: () => {
+        qc.invalidateQueries(['myResult', id])
+        navigate(`/tournaments/${id}/active`)
+      },
+      onError: (e: any) => {
+        setError(e.response?.data?.message ?? 'Ошибка при отправке результата')
+      },
+    },
+  )
+
+  const updateVideoMutation = useMutation(
+    async () => {
+      const body = {
+        video: {
+          provider: 'youtube',
+          externalId: videoUrl,
+          url: videoUrl,
+          durationSec: 60,
+          uploadedAt: new Date().toISOString(),
+        },
+      }
+      await api.patch(`/tournaments/${id}/results/me/video`, body)
+    },
+    {
+      onSuccess: () => {
+        qc.invalidateQueries(['myResult', id])
+        navigate(`/tournaments/${id}/active`)
+      },
+      onError: (e: any) => {
+        setError(e.response?.data?.message ?? 'Ошибка при обновлении видео')
+      },
+    },
+  )
 
   const handleVideoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (file) setVideoFile(file)
   }
 
+  const submitted = !!myResult
+  const canSubmit = (!!videoFile || !!videoUrl) && !!reps && Number(reps) > 0
+  const isLoading = submitMutation.isLoading || updateVideoMutation.isLoading
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
+    setError(null)
     if (!canSubmit) return
-    // TODO: отправить на API /api/v1/results
-    navigate(`/tournaments/${id}/active`)
+    if (submitted) {
+      updateVideoMutation.mutate()
+    } else {
+      submitMutation.mutate()
+    }
   }
+
+  const exercise = tournament?.exercise
 
   return (
     <MainLayout>
@@ -69,50 +153,56 @@ export default function TournamentParticipationPage() {
         <span className="inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium bg-emerald-100 text-emerald-700">
           Активный
         </span>
-        <span className="text-sm text-neutral-600">Пресс — Февральский турнир</span>
+        <span className="text-sm text-neutral-600">{tournament?.title ?? ''}</span>
       </div>
 
       {/* Инфо-карточка */}
-      <div className="rounded-xl border border-neutral-200 bg-white shadow-sm p-4 sm:p-5 mb-6">
-        <div className="flex items-start gap-3">
-          <div className="flex-shrink-0 h-9 w-9 rounded-lg bg-primary-50 flex items-center justify-center">
-            <svg className="h-5 w-5 text-primary-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="1.5" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M11.48 3.499a.562.562 0 0 1 1.04 0l2.125 5.111a.563.563 0 0 0 .475.345l5.518.442c.499.04.701.663.321.988l-4.204 3.602a.563.563 0 0 0-.182.557l1.285 5.385a.562.562 0 0 1-.84.61l-4.725-2.885a.562.562 0 0 0-.586 0L6.982 20.54a.562.562 0 0 1-.84-.61l1.285-5.386a.562.562 0 0 0-.182-.557l-4.204-3.602a.562.562 0 0 1 .321-.988l5.518-.442a.563.563 0 0 0 .475-.345L11.48 3.5Z" />
-            </svg>
-          </div>
-          <div>
-            <div className="text-xs font-medium text-neutral-500 uppercase tracking-wide mb-1">Упражнение</div>
-            <div className="text-base font-semibold text-neutral-900">{MOCK_EXERCISE.name}</div>
-            <div className="mt-1 text-sm text-neutral-600">{MOCK_EXERCISE.description}</div>
+      {exercise && (
+        <div className="rounded-xl border border-neutral-200 bg-white shadow-sm p-4 sm:p-5 mb-6">
+          <div className="flex items-start gap-3">
+            <div className="flex-shrink-0 h-9 w-9 rounded-lg bg-primary-50 flex items-center justify-center">
+              <svg className="h-5 w-5 text-primary-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="1.5" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M11.48 3.499a.562.562 0 0 1 1.04 0l2.125 5.111a.563.563 0 0 0 .475.345l5.518.442c.499.04.701.663.321.988l-4.204 3.602a.563.563 0 0 0-.182.557l1.285 5.385a.562.562 0 0 1-.84.61l-4.725-2.885a.562.562 0 0 0-.586 0L6.982 20.54a.562.562 0 0 1-.84-.61l1.285-5.386a.562.562 0 0 0-.182-.557l-4.204-3.602a.562.562 0 0 1 .321-.988l5.518-.442a.563.563 0 0 0 .475-.345L11.48 3.5Z" />
+              </svg>
+            </div>
+            <div>
+              <div className="text-xs font-medium text-neutral-500 uppercase tracking-wide mb-1">Упражнение</div>
+              <div className="text-base font-semibold text-neutral-900">{exercise.name}</div>
+            </div>
           </div>
         </div>
-      </div>
+      )}
+
+      {error && (
+        <div className="rounded-xl border border-red-200 bg-red-50 p-3 mb-4 text-sm text-red-700">
+          {error}
+        </div>
+      )}
 
       {/* Форма */}
       <form onSubmit={handleSubmit} className="rounded-xl border border-neutral-200 bg-white shadow-sm p-4 sm:p-5">
         <div className="space-y-5">
 
-          {/* Загрузка видео */}
+          {/* URL видео */}
           <div className="space-y-1.5">
-            <label className="text-sm font-medium text-neutral-900">Видео-доказательство</label>
-
+            <label className="text-sm font-medium text-neutral-900">Ссылка на видео-доказательство</label>
             {!videoFile ? (
-              <div className="flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-neutral-200 bg-neutral-50 px-4 py-10 text-center">
-                <div className="h-12 w-12 rounded-full bg-neutral-100 flex items-center justify-center">
-                  <UploadIcon />
-                </div>
-                <div>
-                  <div className="text-sm font-medium text-neutral-700">Выберите видео из галереи</div>
-                  <div className="mt-0.5 text-xs text-neutral-500">MP4, MOV, AVI — до 500 МБ</div>
-                </div>
+              <div className="space-y-2">
+                <input
+                  type="url"
+                  value={videoUrl}
+                  onChange={(e) => setVideoUrl(e.target.value)}
+                  placeholder="https://youtube.com/..."
+                  disabled={submitted && !resultLoading}
+                  className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm text-neutral-900 placeholder:text-neutral-400 hover:border-neutral-300 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500 disabled:bg-neutral-100 disabled:cursor-not-allowed"
+                />
+                <div className="text-xs text-neutral-400">или загрузите файл:</div>
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center justify-center gap-2 h-9 px-3 text-sm font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2"
+                  className="inline-flex items-center justify-center gap-2 h-9 px-3 text-sm font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition"
                 >
-                  <svg className="h-4 w-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="1.5" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5" />
-                  </svg>
+                  <UploadIcon />
                   Загрузить видео
                 </button>
               </div>
@@ -128,7 +218,7 @@ export default function TournamentParticipationPage() {
                     </div>
                     <span className="text-xs text-white/70">{videoFile.name}</span>
                   </div>
-                  {videoChanged && (
+                  {myResult?.isVideoEdited && (
                     <div className="absolute top-3 right-3 z-10">
                       <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium bg-amber-100 text-amber-700 border border-amber-200">
                         Видео изменено
@@ -141,7 +231,7 @@ export default function TournamentParticipationPage() {
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center justify-center gap-1.5 h-8 px-3 text-xs font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 flex-shrink-0"
+                    className="inline-flex items-center justify-center gap-1.5 h-8 px-3 text-xs font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition flex-shrink-0"
                   >
                     Заменить
                   </button>
@@ -157,11 +247,8 @@ export default function TournamentParticipationPage() {
               onChange={handleVideoChange}
             />
 
-            {videoChanged && (
+            {myResult?.isVideoEdited && (
               <p className="text-xs text-amber-600">Видео было заменено после первой отправки</p>
-            )}
-            {!videoChanged && (
-              <p className="text-xs text-neutral-500">Загрузите видео-доказательство выполнения упражнения</p>
             )}
           </div>
 
@@ -203,11 +290,11 @@ export default function TournamentParticipationPage() {
           {/* Кнопка отправки */}
           <button
             type="submit"
-            disabled={!canSubmit}
+            disabled={!canSubmit || isLoading}
             className="inline-flex items-center justify-center gap-2 w-full h-12 px-5 text-base font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:opacity-50 disabled:pointer-events-none"
           >
             <SendIcon />
-            Отправить результат
+            {isLoading ? 'Отправка...' : submitted ? 'Обновить видео' : 'Отправить результат'}
           </button>
 
         </div>

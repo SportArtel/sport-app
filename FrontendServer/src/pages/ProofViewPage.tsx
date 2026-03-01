@@ -1,30 +1,55 @@
 import { useState } from 'react'
-import { useNavigate, Link } from 'react-router-dom'
+import { useNavigate, useParams, Link } from 'react-router-dom'
+import { useQuery, useMutation } from 'react-query'
 import { TrophyIcon, ArrowLeftIcon, HandThumbUpIcon, HandThumbDownIcon, ChevronDownIcon } from '@/components/ui/Icons'
+import { api } from '@/lib/api'
+import { useAuth } from '@/context/AuthContext'
+import type { VoteResponse } from '@/types'
 
 type ReportType = 'wrong_reps' | 'wrong_form' | 'violation' | null
 
-const MOCK_RESULT = {
-  id: 'r2',
-  user: { name: 'Алексей Смирнов', avatarBg: 'dc2626', team: 'B' as 'A' | 'B' },
-  tournamentTitle: 'Пресс — Февральский турнир',
-  score: 136,
-  unit: 'повторений',
-  videoChanged: true,
-  videoUrl: null,
-}
-
 export default function ProofViewPage() {
   const navigate = useNavigate()
-  const r = MOCK_RESULT
+  const { resultId } = useParams<{ resultId: string }>()
+  const { user } = useAuth()
 
   const [dislikeMenuOpen, setDislikeMenuOpen] = useState(false)
   const [reportType, setReportType] = useState<ReportType>(null)
   const [reportValue, setReportValue] = useState('')
-  const [voted, setVoted] = useState<'like' | 'dislike' | null>(null)
+
+  const { data: voteData, refetch: refetchVote } = useQuery<VoteResponse>(
+    ['vote', resultId],
+    async () => {
+      // No dedicated GET vote endpoint; we start with null state
+      return { resultId: Number(resultId), myVote: null, counts: { likes: 0, dislikes: 0 } }
+    },
+    { enabled: !!resultId && !!user },
+  )
+
+  const likeMutation = useMutation(
+    async () => {
+      await api.put(`/results/${resultId}/vote`, { type: 'LIKE' })
+    },
+    { onSuccess: () => refetchVote() },
+  )
+
+  const dislikeMutation = useMutation(
+    async ({ reasonCode, comment }: { reasonCode: string; comment: string }) => {
+      await api.put(`/results/${resultId}/vote`, { type: 'DISLIKE', reasonCode, comment })
+    },
+    { onSuccess: () => refetchVote() },
+  )
+
+  const reportMutation = useMutation(
+    async ({ reasonCode, comment }: { reasonCode: string; comment: string }) => {
+      await api.post(`/results/${resultId}/reports`, { reasonCode, comment })
+    },
+  )
+
+  const voted = voteData?.myVote?.type === 'LIKE' ? 'like' : voteData?.myVote?.type === 'DISLIKE' ? 'dislike' : null
 
   const handleLike = () => {
-    setVoted('like')
+    likeMutation.mutate()
     setDislikeMenuOpen(false)
   }
 
@@ -43,10 +68,21 @@ export default function ProofViewPage() {
   }
 
   const submitReport = () => {
-    // TODO: отправить жалобу на /api/v1/votes или /api/v1/reports
-    setVoted('dislike')
+    const reasonCodeMap: Record<string, string> = {
+      wrong_reps: 'WRONG_REPS',
+      wrong_form: 'WRONG_FORM',
+      violation: 'VIOLATION',
+    }
+    const reasonCode = reasonCodeMap[reportType ?? 'violation'] ?? 'VIOLATION'
+    dislikeMutation.mutate({ reasonCode, comment: reportValue })
+    reportMutation.mutate({ reasonCode, comment: reportValue })
     closeModal()
   }
+
+  const displayName = user?.displayName ?? 'Пользователь'
+  const avatarSrc =
+    user?.avatarUrl ??
+    `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=0284c7&color=fff&size=32`
 
   return (
     <div className="min-h-screen bg-neutral-50">
@@ -64,8 +100,8 @@ export default function ProofViewPage() {
             </Link>
           </div>
           <Link to="/profile" className="flex items-center gap-2 text-neutral-700 hover:text-neutral-900 transition">
-            <img src="https://ui-avatars.com/api/?name=Иван+Иванов&background=0284c7&color=fff&size=32" alt="Иван Иванов" className="h-8 w-8 rounded-full object-cover" />
-            <span className="text-sm font-medium hidden sm:inline">Иван Иванов</span>
+            <img src={avatarSrc} alt={displayName} className="h-8 w-8 rounded-full object-cover" />
+            <span className="text-sm font-medium hidden sm:inline">{displayName}</span>
           </Link>
         </div>
       </header>
@@ -77,29 +113,18 @@ export default function ProofViewPage() {
           <div className="rounded-xl border border-neutral-200 bg-white shadow-sm p-4 sm:p-5">
             <div className="flex items-center gap-4">
               <img
-                src={`https://ui-avatars.com/api/?name=${encodeURIComponent(r.user.name)}&background=${r.user.avatarBg}&color=fff&size=56`}
-                alt={r.user.name}
-                className={`h-14 w-14 rounded-full object-cover ring-2 ${r.user.team === 'A' ? 'ring-blue-500' : 'ring-red-500'} flex-shrink-0`}
+                src={`https://ui-avatars.com/api/?name=Участник&background=6b7280&color=fff&size=56`}
+                alt="Участник"
+                className="h-14 w-14 rounded-full object-cover ring-2 ring-neutral-300 flex-shrink-0"
               />
               <div className="min-w-0">
                 <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-neutral-900 truncate">
-                  {r.user.name}
+                  Результат #{resultId}
                 </h1>
                 <div className="mt-1 flex items-center gap-2 flex-wrap">
-                  <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${r.user.team === 'A' ? 'bg-blue-100 text-blue-700' : 'bg-red-100 text-red-700'}`}>
-                    Команда {r.user.team === 'A' ? 'A' : 'Б'}
-                  </span>
-                  <span className="text-sm text-neutral-500">{r.tournamentTitle}</span>
+                  <span className="text-sm text-neutral-500">Видео-доказательство</span>
                 </div>
               </div>
-            </div>
-
-            <div className="mt-5 flex items-center gap-3 rounded-lg bg-neutral-50 border border-neutral-200 px-4 py-3">
-              <div className="flex-1">
-                <div className="text-xs text-neutral-500">Количество повторений</div>
-                <div className="text-2xl font-semibold text-neutral-900 tabular-nums">{r.score}</div>
-              </div>
-              <TrophyIcon className="h-8 w-8 text-neutral-300" />
             </div>
           </div>
 
@@ -107,14 +132,6 @@ export default function ProofViewPage() {
           <div className="rounded-xl border border-neutral-200 bg-white shadow-sm overflow-hidden">
             <div className="px-4 sm:px-5 py-3 border-b border-neutral-200 flex items-center justify-between">
               <span className="text-sm font-medium text-neutral-900">Видео-доказательство</span>
-              {r.videoChanged && (
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-600">
-                  <svg className="h-3.5 w-3.5" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="2" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z" />
-                  </svg>
-                  Видео изменено
-                </span>
-              )}
             </div>
             <div className="relative bg-neutral-900 aspect-video flex items-center justify-center">
               <div className="absolute inset-0 flex items-center justify-center">
@@ -133,14 +150,15 @@ export default function ProofViewPage() {
           </div>
 
           {/* Лайк / дизлайк */}
-          {voted === null && (
+          {user && voted === null && (
             <div className="rounded-xl border border-neutral-200 bg-white shadow-sm p-4 sm:p-5">
               <div className="text-sm font-medium text-neutral-900 mb-3">Ваша оценка</div>
               <div className="flex gap-3">
                 <button
                   type="button"
                   onClick={handleLike}
-                  className="flex-1 inline-flex items-center justify-center gap-2 h-11 px-4 text-sm font-medium rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
+                  disabled={likeMutation.isLoading}
+                  className="flex-1 inline-flex items-center justify-center gap-2 h-11 px-4 text-sm font-medium rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 disabled:opacity-50"
                 >
                   <HandThumbUpIcon className="h-5 w-5" />
                   Лайк
@@ -159,27 +177,15 @@ export default function ProofViewPage() {
 
                   {dislikeMenuOpen && (
                     <div className="absolute bottom-full mb-1 left-0 w-full rounded-xl border border-neutral-200 bg-white shadow-lg overflow-hidden z-20">
-                      <button
-                        type="button"
-                        onClick={() => openReport('wrong_reps')}
-                        className="w-full flex items-center gap-3 px-4 py-3 text-sm text-neutral-700 hover:bg-neutral-50 transition text-left"
-                      >
+                      <button type="button" onClick={() => openReport('wrong_reps')} className="w-full flex items-center gap-3 px-4 py-3 text-sm text-neutral-700 hover:bg-neutral-50 transition text-left">
                         Неправильное количество повторений
                       </button>
                       <div className="border-t border-neutral-100" />
-                      <button
-                        type="button"
-                        onClick={() => openReport('wrong_form')}
-                        className="w-full flex items-center gap-3 px-4 py-3 text-sm text-neutral-700 hover:bg-neutral-50 transition text-left"
-                      >
+                      <button type="button" onClick={() => openReport('wrong_form')} className="w-full flex items-center gap-3 px-4 py-3 text-sm text-neutral-700 hover:bg-neutral-50 transition text-left">
                         Неправильно делает упражнение
                       </button>
                       <div className="border-t border-neutral-100" />
-                      <button
-                        type="button"
-                        onClick={() => openReport('violation')}
-                        className="w-full flex items-center gap-3 px-4 py-3 text-sm text-red-600 hover:bg-red-50 transition text-left"
-                      >
+                      <button type="button" onClick={() => openReport('violation')} className="w-full flex items-center gap-3 px-4 py-3 text-sm text-red-600 hover:bg-red-50 transition text-left">
                         Нарушение
                       </button>
                     </div>
@@ -214,11 +220,7 @@ export default function ProofViewPage() {
                 {reportType === 'wrong_form' && 'Что вы считаете неправильным?'}
                 {reportType === 'violation' && 'Укажите для администратора какое нарушение'}
               </h2>
-              <button
-                type="button"
-                onClick={closeModal}
-                className="inline-flex items-center justify-center h-8 w-8 rounded-lg text-neutral-400 hover:text-neutral-600 hover:bg-neutral-100 transition flex-shrink-0"
-              >
+              <button type="button" onClick={closeModal} className="inline-flex items-center justify-center h-8 w-8 rounded-lg text-neutral-400 hover:text-neutral-600 hover:bg-neutral-100 transition flex-shrink-0">
                 <svg className="h-5 w-5" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="2" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" />
                 </svg>
@@ -249,17 +251,13 @@ export default function ProofViewPage() {
             </div>
 
             <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={closeModal}
-                className="inline-flex items-center justify-center gap-2 h-10 px-4 text-sm font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2"
-              >
+              <button type="button" onClick={closeModal} className="inline-flex items-center justify-center gap-2 h-10 px-4 text-sm font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition">
                 Отмена
               </button>
               <button
                 type="button"
                 onClick={submitReport}
-                className={`inline-flex items-center justify-center gap-2 h-10 px-4 text-sm font-medium rounded-lg text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${
+                className={`inline-flex items-center justify-center gap-2 h-10 px-4 text-sm font-medium rounded-lg text-white transition ${
                   reportType === 'violation'
                     ? 'bg-red-600 hover:bg-red-700 focus-visible:ring-red-500'
                     : 'bg-primary-600 hover:bg-primary-700 focus-visible:ring-primary-500'

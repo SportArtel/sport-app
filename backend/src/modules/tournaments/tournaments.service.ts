@@ -7,12 +7,14 @@ type TournamentWithRelations = {
   teams: TeamWithCount[]
   scoringMethod: string; startAt: Date; endAt: Date
   submissionOpenAt: Date; submissionCloseAt: Date
+  winnerTeamId?: number | null; finishedAt?: Date | null
 }
 
 export function toTournamentSummary(t: TournamentWithRelations) {
   return {
     id:            t.id,
     title:         t.title,
+    description:   t.description,
     status:        t.status,
     exerciseId:    t.exercise.id,
     scoringMethod: t.scoringMethod,
@@ -39,6 +41,8 @@ export function toTournamentDetail(t: TournamentWithRelations) {
       ordinal:      tm.ordinal,
       membersCount: tm._count.participations,
     })),
+    winnerTeamId: t.winnerTeamId ?? null,
+    finishedAt:   t.finishedAt?.toISOString() ?? null,
   }
 }
 

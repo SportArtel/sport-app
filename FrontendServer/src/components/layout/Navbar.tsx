@@ -1,15 +1,20 @@
 import { Link } from 'react-router-dom'
 import { TrophyIcon } from '@/components/ui/Icons'
+import { useAuth } from '@/context/AuthContext'
 
 interface NavbarProps {
   userName?: string
   userAvatar?: string
 }
 
-export default function Navbar({ userName = 'Иван Иванов', userAvatar }: NavbarProps) {
+export default function Navbar({ userName, userAvatar }: NavbarProps) {
+  const { user } = useAuth()
+
+  const displayName = userName ?? user?.displayName ?? 'Пользователь'
   const avatarSrc =
     userAvatar ??
-    `https://ui-avatars.com/api/?name=${encodeURIComponent(userName)}&background=0284c7&color=fff&size=32`
+    user?.avatarUrl ??
+    `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=0284c7&color=fff&size=32`
 
   return (
     <header className="sticky top-0 z-30 bg-white border-b border-neutral-200">
@@ -27,10 +32,10 @@ export default function Navbar({ userName = 'Иван Иванов', userAvatar 
         >
           <img
             src={avatarSrc}
-            alt={userName}
+            alt={displayName}
             className="h-8 w-8 rounded-full object-cover"
           />
-          <span className="text-sm font-medium hidden sm:inline">{userName}</span>
+          <span className="text-sm font-medium hidden sm:inline">{displayName}</span>
         </Link>
       </div>
     </header>
