@@ -28,6 +28,28 @@ function toResultDto(r: Awaited<ReturnType<typeof repo.findResultById>>) {
   }
 }
 
+export async function getResultById(this: FastifyInstance, request: FastifyRequest<{ Params: { resultId: string } }>, reply: FastifyReply) {
+  const id = parseInt(request.params.resultId, 10)
+  if (isNaN(id)) return Errors.RESULT_NOT_FOUND(reply)
+  const r = await this.prisma.result.findUnique({
+    where: { id },
+    include: { user: true },
+  })
+  if (!r) return Errors.RESULT_NOT_FOUND(reply)
+  return sendOk(reply, {
+    id: r.id,
+    tournamentId: r.tournamentId,
+    userId: r.userId,
+    teamId: r.teamId,
+    repetitions: r.repetitions,
+    finalRepetitions: r.finalRepetitions,
+    isVideoEdited: r.isVideoEdited,
+    videoUrl: r.videoUrl,
+    submittedAt: r.submittedAt.toISOString(),
+    user: { id: r.user.id, displayName: r.user.fullName, avatarUrl: r.user.avatarUrl },
+  })
+}
+
 export async function submitResult(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string }; Body: { repetitions: number; video?: VideoInput } }>, reply: FastifyReply) {
   const tournamentId = parseInt(request.params.tournamentId, 10)
   const payload      = request.user as { sub: number }

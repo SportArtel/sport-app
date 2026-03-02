@@ -1,9 +1,14 @@
 import type { FastifyInstance, RouteHandlerMethod } from 'fastify'
 import { requireAuth, requireRole } from '../../common/auth/guards.js'
-import { submitResult, getMyResult, updateMyVideo, listResults, adminAdjustResult } from './results.controller.js'
+import { getResultById, submitResult, getMyResult, updateMyVideo, listResults, adminAdjustResult } from './results.controller.js'
 
 export default async function resultsRoutes(app: FastifyInstance) {
   const pre = '/api/v1'
+
+  app.get(`${pre}/results/:resultId`, {
+    schema: { tags: ['results'] },
+    handler: getResultById.bind(app) as RouteHandlerMethod,
+  })
 
   app.post(`${pre}/tournaments/:tournamentId/results`, {
     schema: { tags: ['results'], security: [{ bearerAuth: [] }] },

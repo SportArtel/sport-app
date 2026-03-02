@@ -5,6 +5,26 @@ export const api = axios.create({
   withCredentials: true,
 })
 
+// Access token stored in memory (not localStorage for security)
+let accessToken: string | null = null
+
+export function setAccessToken(token: string | null) {
+  accessToken = token
+}
+
+export function getAccessToken(): string | null {
+  return accessToken
+}
+
+// Attach Authorization header if token is set
+api.interceptors.request.use((config) => {
+  if (accessToken) {
+    config.headers = config.headers ?? {}
+    config.headers['Authorization'] = `Bearer ${accessToken}`
+  }
+  return config
+})
+
 let isRefreshing = false
 let failedQueue: Array<{ resolve: (v: unknown) => void; reject: (e: unknown) => void }> = []
 
@@ -31,11 +51,13 @@ api.interceptors.response.use(
       isRefreshing = true
 
       try {
-        await api.post('/auth/token/refresh')
+        const res = await api.post<{ accessToken: string }>('/auth/token/refresh')
+        setAccessToken(res.data.accessToken)
         processQueue(null)
         return api(originalRequest)
       } catch (refreshError) {
         processQueue(refreshError)
+        setAccessToken(null)
         window.location.href = '/auth'
         return Promise.reject(refreshError)
       } finally {

@@ -64,6 +64,62 @@ export async function deleteMe(
 }
 
 // ---------------------------------------------------------------------------
+// GET /api/v1/users/top
+// ---------------------------------------------------------------------------
+
+export async function getTopUsers(
+  this: FastifyInstance,
+  request: FastifyRequest<{ Querystring: { limit?: string } }>,
+  reply: FastifyReply,
+) {
+  const limit = Math.min(Math.max(parseInt(request.query.limit ?? '50', 10) || 50, 1), 100)
+
+  // Aggregate achievement counts per user
+  const rows = await this.prisma.achievement.groupBy({
+    by: ['userId', 'type'],
+    _count: { type: true },
+  })
+
+  // Build map userId -> counts
+  const userMap = new Map<number, { gold: number; silver: number; bronze: number; teamCup: number }>()
+  for (const row of rows) {
+    if (!userMap.has(row.userId)) userMap.set(row.userId, { gold: 0, silver: 0, bronze: 0, teamCup: 0 })
+    const entry = userMap.get(row.userId)!
+    if (row.type === 'GOLD')     entry.gold     += row._count.type
+    if (row.type === 'SILVER')   entry.silver   += row._count.type
+    if (row.type === 'BRONZE')   entry.bronze   += row._count.type
+    if (row.type === 'TEAM_CUP') entry.teamCup  += row._count.type
+  }
+
+  if (userMap.size === 0) return sendOk(reply, { items: [] })
+
+  const userIds = Array.from(userMap.keys())
+  const users = await this.prisma.user.findMany({
+    where: { id: { in: userIds }, deletedAt: null },
+    select: { id: true, fullName: true, avatarUrl: true },
+  })
+
+  const items = users
+    .map((u) => {
+      const counts = userMap.get(u.id)!
+      return {
+        id: u.id,
+        displayName: u.fullName,
+        avatarUrl: u.avatarUrl,
+        gold: counts.gold,
+        silver: counts.silver,
+        bronze: counts.bronze,
+        teamCup: counts.teamCup,
+        score: counts.gold * 3 + counts.silver * 2 + counts.bronze + counts.teamCup,
+      }
+    })
+    .sort((a, b) => b.score - a.score || b.gold - a.gold || b.silver - a.silver)
+    .slice(0, limit)
+
+  return sendOk(reply, { items })
+}
+
+// ---------------------------------------------------------------------------
 // GET /api/v1/users/:userId
 // ---------------------------------------------------------------------------
 

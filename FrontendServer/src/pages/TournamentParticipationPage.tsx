@@ -66,15 +66,11 @@ export default function TournamentParticipationPage() {
 
   const submitMutation = useMutation(
     async () => {
-      const body = {
+      const body: { repetitions: number; video?: { url: string; uploadedAt: string } } = {
         repetitions: Number(reps),
-        video: {
-          provider: 'youtube',
-          externalId: videoUrl,
-          url: videoUrl,
-          durationSec: 60,
-          uploadedAt: new Date().toISOString(),
-        },
+      }
+      if (videoUrl) {
+        body.video = { url: videoUrl, uploadedAt: new Date().toISOString() }
       }
       await api.post(`/tournaments/${id}/results`, body)
     },
@@ -92,13 +88,7 @@ export default function TournamentParticipationPage() {
   const updateVideoMutation = useMutation(
     async () => {
       const body = {
-        video: {
-          provider: 'youtube',
-          externalId: videoUrl,
-          url: videoUrl,
-          durationSec: 60,
-          uploadedAt: new Date().toISOString(),
-        },
+        video: { url: videoUrl, uploadedAt: new Date().toISOString() },
       }
       await api.patch(`/tournaments/${id}/results/me/video`, body)
     },

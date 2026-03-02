@@ -1,13 +1,82 @@
+import { useState, useEffect, useRef } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { TrophyIcon, TelegramIcon, GoogleIcon } from '@/components/ui/Icons'
+import { api } from '@/lib/api'
+
+declare global {
+  interface Window {
+    onTelegramAuth?: (user: Record<string, string>) => void
+  }
+}
 
 export default function AuthPage() {
-  const handleTelegram = () => {
-    window.location.href = '/api/v1/auth/oauth/telegram/start'
+  const [searchParams] = useSearchParams()
+  const error = searchParams.get('error')
+
+  const [telegramState, setTelegramState] = useState<{ botUsername: string; state: string } | null>(null)
+  const [loadingGoogle, setLoadingGoogle] = useState(false)
+  const [loadingTelegram, setLoadingTelegram] = useState(false)
+  const telegramScriptRef = useRef<HTMLDivElement>(null)
+
+  const errorMessage = error === 'deleted'
+    ? 'Аккаунт удалён'
+    : error === 'oauth' || error === 'telegram'
+    ? 'Ошибка авторизации. Попробуйте снова.'
+    : null
+
+  const handleGoogle = async () => {
+    setLoadingGoogle(true)
+    try {
+      const res = await api.get<{ authUrl: string; state: string }>('/auth/oauth/google/start')
+      window.location.href = res.data.authUrl
+    } catch {
+      setLoadingGoogle(false)
+    }
   }
 
-  const handleGoogle = () => {
-    window.location.href = '/api/v1/auth/oauth/google/start'
+  const handleTelegram = async () => {
+    if (telegramState) {
+      // Already loaded, just show widget (scroll to it)
+      telegramScriptRef.current?.scrollIntoView({ behavior: 'smooth' })
+      return
+    }
+    setLoadingTelegram(true)
+    try {
+      const res = await api.get<{ botUsername: string; state: string }>('/auth/oauth/telegram/start')
+      setTelegramState(res.data)
+    } catch {
+      // ignore
+    } finally {
+      setLoadingTelegram(false)
+    }
   }
+
+  // Inject Telegram Login Widget script when botUsername is ready
+  useEffect(() => {
+    if (!telegramState || !telegramScriptRef.current) return
+
+    const container = telegramScriptRef.current
+    container.innerHTML = ''
+
+    const script = document.createElement('script')
+    script.src = 'https://telegram.org/js/telegram-widget.js?22'
+    script.setAttribute('data-telegram-login', telegramState.botUsername)
+    script.setAttribute('data-size', 'large')
+    script.setAttribute('data-radius', '8')
+    script.setAttribute('data-onauth', 'onTelegramAuth(user)')
+    script.setAttribute('data-request-access', 'write')
+    script.async = true
+    container.appendChild(script)
+
+    window.onTelegramAuth = async (userData: Record<string, string>) => {
+      const params = new URLSearchParams({ ...userData, state: telegramState.state })
+      window.location.href = `/api/v1/auth/oauth/telegram/callback?${params.toString()}`
+    }
+
+    return () => {
+      delete window.onTelegramAuth
+    }
+  }, [telegramState])
 
   return (
     <div className="min-h-screen bg-neutral-50 flex items-center justify-center px-4 py-12">
@@ -33,23 +102,40 @@ export default function AuthPage() {
             Выберите удобный способ входа
           </p>
 
+          {errorMessage && (
+            <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+              {errorMessage}
+            </div>
+          )}
+
           <div className="space-y-3">
             <button
               onClick={handleTelegram}
-              className="inline-flex items-center justify-center gap-3 w-full h-12 px-5 text-base font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2"
+              disabled={loadingTelegram}
+              className="inline-flex items-center justify-center gap-3 w-full h-12 px-5 text-base font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:opacity-60"
             >
               <TelegramIcon className="h-5 w-5 flex-shrink-0" />
-              Войти через Telegram
+              {loadingTelegram ? 'Загрузка...' : 'Войти через Telegram'}
             </button>
 
             <button
               onClick={handleGoogle}
-              className="inline-flex items-center justify-center gap-3 w-full h-12 px-5 text-base font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2"
+              disabled={loadingGoogle}
+              className="inline-flex items-center justify-center gap-3 w-full h-12 px-5 text-base font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:opacity-60"
             >
               <GoogleIcon className="h-5 w-5 flex-shrink-0" />
-              Войти через Google
+              {loadingGoogle ? 'Перенаправление...' : 'Войти через Google'}
             </button>
           </div>
+
+          {/* Telegram Login Widget */}
+          {telegramState && (
+            <div className="mt-4 flex flex-col items-center gap-2">
+              <p className="text-xs text-neutral-500">Нажмите кнопку ниже для входа через Telegram:</p>
+              <div ref={telegramScriptRef} />
+            </div>
+          )}
+          {!telegramState && <div ref={telegramScriptRef} />}
 
           <div className="mt-6 border-t border-neutral-200" />
           <p className="mt-4 text-xs text-neutral-500 text-center">

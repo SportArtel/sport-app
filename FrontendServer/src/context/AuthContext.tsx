@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react'
-import { api } from '@/lib/api'
+import { api, setAccessToken } from '@/lib/api'
 import type { UserProfile } from '@/types'
 
 interface AuthContextValue {
@@ -32,7 +32,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   useEffect(() => {
-    fetchMe()
+    // On app load: try to get a fresh access token via the refresh cookie,
+    // then fetch user profile. If refresh fails, user stays null (not logged in).
+    const init = async () => {
+      try {
+        const res = await api.post<{ accessToken: string }>('/auth/token/refresh')
+        setAccessToken(res.data.accessToken)
+        await fetchMe()
+      } catch {
+        setUser(null)
+        setLoading(false)
+      }
+    }
+    init()
   }, [])
 
   return (

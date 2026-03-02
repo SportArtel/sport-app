@@ -10,6 +10,7 @@ import {
   getMe,
   patchMe,
   deleteMe,
+  getTopUsers,
   getUserById,
 } from './users.controller.js'
 
@@ -48,6 +49,12 @@ export default async function usersRoutes(app: FastifyInstance) {
     },
     preHandler: requireAuth,
     handler:    deleteMe.bind(app),
+  })
+
+  // GET /users/top  (global leaderboard by achievements)
+  app.get(`${prefix}/users/top`, {
+    schema: { tags: ['users'] },
+    handler: getTopUsers.bind(app) as RouteHandlerMethod,
   })
 
   // GET /users/:userId  (public profile)

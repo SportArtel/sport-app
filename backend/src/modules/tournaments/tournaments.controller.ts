@@ -23,7 +23,25 @@ export async function getTournament(this: FastifyInstance, request: FastifyReque
   if (isNaN(id)) return Errors.TOURNAMENT_NOT_FOUND(reply)
   const t = await repo.findTournamentById(this.prisma, id)
   if (!t) return Errors.TOURNAMENT_NOT_FOUND(reply)
-  return sendOk(reply, svc.toTournamentDetail(t))
+  const detail = svc.toTournamentDetail(t)
+
+  // Compute live score per team
+  const teams = t.teams
+  if (teams.length >= 2) {
+    const results = await this.prisma.result.findMany({ where: { tournamentId: id }, select: { teamId: true, finalRepetitions: true } })
+    const teamA = teams.find((tm) => tm.ordinal === 0)
+    const teamB = teams.find((tm) => tm.ordinal === 1)
+    const rA = teamA ? results.filter((r) => r.teamId === teamA.id) : []
+    const rB = teamB ? results.filter((r) => r.teamId === teamB.id) : []
+    const sumA = rA.reduce((a, r) => a + r.finalRepetitions, 0)
+    const sumB = rB.reduce((a, r) => a + r.finalRepetitions, 0)
+    ;(detail as Record<string, unknown>).score = {
+      teamA: { sum: sumA, avg: rA.length ? sumA / rA.length : 0 },
+      teamB: { sum: sumB, avg: rB.length ? sumB / rB.length : 0 },
+    }
+  }
+
+  return sendOk(reply, detail)
 }
 
 // POST /api/v1/tournaments

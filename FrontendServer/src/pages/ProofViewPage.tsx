@@ -4,7 +4,19 @@ import { useQuery, useMutation } from 'react-query'
 import { TrophyIcon, ArrowLeftIcon, HandThumbUpIcon, HandThumbDownIcon, ChevronDownIcon } from '@/components/ui/Icons'
 import { api } from '@/lib/api'
 import { useAuth } from '@/context/AuthContext'
-import type { VoteResponse } from '@/types'
+
+interface ResultDetail {
+  id: number
+  tournamentId: number
+  userId: number
+  teamId: number
+  repetitions: number
+  finalRepetitions: number
+  isVideoEdited: boolean
+  videoUrl: string | null
+  submittedAt: string
+  user: { id: number; displayName: string | null; avatarUrl: string | null }
+}
 
 type ReportType = 'wrong_reps' | 'wrong_form' | 'violation' | null
 
@@ -16,28 +28,29 @@ export default function ProofViewPage() {
   const [dislikeMenuOpen, setDislikeMenuOpen] = useState(false)
   const [reportType, setReportType] = useState<ReportType>(null)
   const [reportValue, setReportValue] = useState('')
+  const [voted, setVoted] = useState<'like' | 'dislike' | null>(null)
 
-  const { data: voteData, refetch: refetchVote } = useQuery<VoteResponse>(
-    ['vote', resultId],
+  const { data: result } = useQuery<ResultDetail>(
+    ['result', resultId],
     async () => {
-      // No dedicated GET vote endpoint; we start with null state
-      return { resultId: Number(resultId), myVote: null, counts: { likes: 0, dislikes: 0 } }
+      const res = await api.get(`/results/${resultId}`)
+      return res.data
     },
-    { enabled: !!resultId && !!user },
+    { enabled: !!resultId },
   )
 
   const likeMutation = useMutation(
     async () => {
       await api.put(`/results/${resultId}/vote`, { type: 'LIKE' })
     },
-    { onSuccess: () => refetchVote() },
+    { onSuccess: () => { setVoted('like'); setDislikeMenuOpen(false) } },
   )
 
   const dislikeMutation = useMutation(
     async ({ reasonCode, comment }: { reasonCode: string; comment: string }) => {
       await api.put(`/results/${resultId}/vote`, { type: 'DISLIKE', reasonCode, comment })
     },
-    { onSuccess: () => refetchVote() },
+    { onSuccess: () => setVoted('dislike') },
   )
 
   const reportMutation = useMutation(
@@ -45,13 +58,6 @@ export default function ProofViewPage() {
       await api.post(`/results/${resultId}/reports`, { reasonCode, comment })
     },
   )
-
-  const voted = voteData?.myVote?.type === 'LIKE' ? 'like' : voteData?.myVote?.type === 'DISLIKE' ? 'dislike' : null
-
-  const handleLike = () => {
-    likeMutation.mutate()
-    setDislikeMenuOpen(false)
-  }
 
   const openDislikeMenu = () => {
     setDislikeMenuOpen((v) => !v)
@@ -78,6 +84,11 @@ export default function ProofViewPage() {
     reportMutation.mutate({ reasonCode, comment: reportValue })
     closeModal()
   }
+
+  const participantName = result?.user.displayName ?? 'Участник'
+  const participantAvatar =
+    result?.user.avatarUrl ??
+    `https://ui-avatars.com/api/?name=${encodeURIComponent(participantName)}&background=6b7280&color=fff&size=56`
 
   const displayName = user?.displayName ?? 'Пользователь'
   const avatarSrc =
@@ -113,16 +124,27 @@ export default function ProofViewPage() {
           <div className="rounded-xl border border-neutral-200 bg-white shadow-sm p-4 sm:p-5">
             <div className="flex items-center gap-4">
               <img
-                src={`https://ui-avatars.com/api/?name=Участник&background=6b7280&color=fff&size=56`}
-                alt="Участник"
+                src={participantAvatar}
+                alt={participantName}
                 className="h-14 w-14 rounded-full object-cover ring-2 ring-neutral-300 flex-shrink-0"
               />
               <div className="min-w-0">
                 <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-neutral-900 truncate">
-                  Результат #{resultId}
+                  {participantName}
                 </h1>
-                <div className="mt-1 flex items-center gap-2 flex-wrap">
-                  <span className="text-sm text-neutral-500">Видео-доказательство</span>
+                <div className="mt-1 flex items-center gap-3 flex-wrap">
+                  {result && (
+                    <>
+                      <span className="text-sm text-neutral-500">
+                        {result.finalRepetitions} повторений
+                      </span>
+                      {result.isVideoEdited && (
+                        <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium bg-amber-100 text-amber-700">
+                          Видео изменено
+                        </span>
+                      )}
+                    </>
+                  )}
                 </div>
               </div>
             </div>
@@ -134,18 +156,18 @@ export default function ProofViewPage() {
               <span className="text-sm font-medium text-neutral-900">Видео-доказательство</span>
             </div>
             <div className="relative bg-neutral-900 aspect-video flex items-center justify-center">
-              <div className="absolute inset-0 flex items-center justify-center">
-                <button type="button" className="inline-flex items-center justify-center h-16 w-16 rounded-full bg-white/20 backdrop-blur-sm hover:bg-white/30 transition">
-                  <svg className="h-8 w-8 text-white ml-1" xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 24 24">
-                    <path d="M8 5v14l11-7z" />
-                  </svg>
-                </button>
-              </div>
-              <img
-                src="https://placehold.co/800x450/1f2937/4b5563?text=Видео+участника"
-                alt="Видео участника"
-                className="w-full h-full object-cover opacity-60"
-              />
+              {result?.videoUrl ? (
+                <iframe
+                  src={result.videoUrl.replace('watch?v=', 'embed/')}
+                  className="w-full h-full"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                />
+              ) : (
+                <div className="absolute inset-0 flex items-center justify-center">
+                  <p className="text-sm text-neutral-400">Видео не прикреплено</p>
+                </div>
+              )}
             </div>
           </div>
 
@@ -156,7 +178,7 @@ export default function ProofViewPage() {
               <div className="flex gap-3">
                 <button
                   type="button"
-                  onClick={handleLike}
+                  onClick={() => likeMutation.mutate()}
                   disabled={likeMutation.isLoading}
                   className="flex-1 inline-flex items-center justify-center gap-2 h-11 px-4 text-sm font-medium rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 disabled:opacity-50"
                 >

@@ -34,7 +34,6 @@ export default async function authRoutes(app: FastifyInstance) {
     schema: {
       tags:        ['auth'],
       querystring: OAuthCallbackQuerySchema,
-      response:    { 200: AuthTokenResponseSchema },
     },
     handler: googleCallback.bind(app),
   })
@@ -44,7 +43,6 @@ export default async function authRoutes(app: FastifyInstance) {
     schema: {
       tags:        ['auth'],
       querystring: TelegramCallbackQuerySchema,
-      response:    { 200: AuthTokenResponseSchema },
     },
     handler: telegramCallback.bind(app),
   })

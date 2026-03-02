@@ -9,30 +9,26 @@ export default function OnboardingPage() {
   const { user, refetch } = useAuth()
 
   const [name, setName] = useState(user?.displayName ?? '')
-  const [avatarUrl] = useState(
+  const avatarUrl =
     user?.avatarUrl ??
-      `https://ui-avatars.com/api/?name=${encodeURIComponent(user?.displayName ?? 'User')}&background=0284c7&color=fff&size=112`,
-  )
+    `https://ui-avatars.com/api/?name=${encodeURIComponent(user?.displayName ?? 'User')}&background=0284c7&color=fff&size=112`
   const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!name.trim()) return
     setSaving(true)
+    setError(null)
     try {
       await api.patch('/me', { displayName: name.trim() })
       await refetch()
-      navigate('/tournaments')
+      navigate('/tournaments', { replace: true })
     } catch {
-      // ignore, still navigate
-      navigate('/tournaments')
+      setError('Не удалось сохранить имя. Попробуйте снова.')
     } finally {
       setSaving(false)
     }
-  }
-
-  const handleSkip = () => {
-    navigate('/tournaments')
   }
 
   return (
@@ -68,6 +64,12 @@ export default function OnboardingPage() {
               <p className="mt-2 text-xs text-neutral-500">Фото из аккаунта OAuth</p>
             </div>
 
+            {error && (
+              <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                {error}
+              </div>
+            )}
+
             <div className="space-y-5">
               <div className="space-y-1.5">
                 <label className="text-sm font-medium text-neutral-900">
@@ -79,6 +81,7 @@ export default function OnboardingPage() {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Введите ваше имя"
+                  autoFocus
                   className={`h-10 w-full rounded-lg border px-3 text-sm text-neutral-900 placeholder:text-neutral-400 hover:border-neutral-300 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500 transition ${
                     !name.trim() ? 'border-red-300' : 'border-neutral-200 bg-white'
                   }`}
@@ -98,20 +101,6 @@ export default function OnboardingPage() {
                 className="inline-flex items-center justify-center gap-2 w-full h-12 px-5 text-base font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:opacity-50 disabled:pointer-events-none"
               >
                 {saving ? 'Сохранение...' : 'Продолжить'}
-              </button>
-
-              <div className="relative flex items-center">
-                <div className="flex-1 border-t border-neutral-200" />
-                <span className="px-3 text-xs text-neutral-400">или</span>
-                <div className="flex-1 border-t border-neutral-200" />
-              </div>
-
-              <button
-                type="button"
-                onClick={handleSkip}
-                className="inline-flex items-center justify-center gap-2 w-full h-10 px-4 text-sm font-medium rounded-lg bg-transparent text-neutral-700 hover:bg-neutral-100 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2"
-              >
-                Пропустить, заполню позже
               </button>
             </div>
 

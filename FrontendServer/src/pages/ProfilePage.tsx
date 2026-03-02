@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useQuery, useMutation } from 'react-query'
 import MainLayout from '@/components/layout/MainLayout'
 import { PencilIcon } from '@/components/ui/Icons'
-import { api } from '@/lib/api'
+import { api, setAccessToken } from '@/lib/api'
 import { useAuth } from '@/context/AuthContext'
 import type { Achievement, UserProfile } from '@/types'
 
@@ -163,6 +163,7 @@ export default function ProfilePage() {
     },
     {
       onSuccess: () => {
+        setAccessToken(null)
         window.location.href = '/auth'
       },
     },
@@ -174,6 +175,7 @@ export default function ProfilePage() {
     },
     {
       onSuccess: () => {
+        setAccessToken(null)
         window.location.href = '/auth'
       },
     },

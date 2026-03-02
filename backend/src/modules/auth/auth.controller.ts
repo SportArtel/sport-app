@@ -72,17 +72,12 @@ export async function googleCallback(
     const { user, accessToken, refreshTokenRaw } =
       await svc.handleOAuthCallback(this, 'google', code)
 
-    const role = user.roles[0]?.role.name ?? 'user'
     svc.setRefreshCookie(this, reply, refreshTokenRaw)
 
-    return sendOk(reply, {
-      accessToken,
-      expiresInSec: env.JWT_ACCESS_TTL_SEC,
-      user: svc.toUserDto(user, role),
-    })
+    return reply.redirect(`${env.FRONTEND_URL}/auth/callback?token=${encodeURIComponent(accessToken)}`)
   } catch (err) {
-    if (err instanceof svc.UserDeletedError)   return Errors.USER_DELETED(reply)
-    if (err instanceof svc.OAuthExchangeError) return Errors.OAUTH_EXCHANGE_FAILED(reply)
+    if (err instanceof svc.UserDeletedError)   return reply.redirect(`${env.FRONTEND_URL}/auth?error=deleted`)
+    if (err instanceof svc.OAuthExchangeError) return reply.redirect(`${env.FRONTEND_URL}/auth?error=oauth`)
     throw err
   }
 }
@@ -101,17 +96,12 @@ export async function telegramCallback(
     const { user, accessToken, refreshTokenRaw } =
       await svc.handleTelegramCallback(this, request.query)
 
-    const role = user.roles[0]?.role.name ?? 'user'
     svc.setRefreshCookie(this, reply, refreshTokenRaw)
 
-    return sendOk(reply, {
-      accessToken,
-      expiresInSec: env.JWT_ACCESS_TTL_SEC,
-      user: svc.toUserDto(user, role),
-    })
+    return reply.redirect(`${env.FRONTEND_URL}/auth/callback?token=${encodeURIComponent(accessToken)}`)
   } catch (err) {
-    if (err instanceof svc.UserDeletedError)   return Errors.USER_DELETED(reply)
-    if (err instanceof svc.OAuthExchangeError) return Errors.TELEGRAM_SIG_INVALID(reply)
+    if (err instanceof svc.UserDeletedError)   return reply.redirect(`${env.FRONTEND_URL}/auth?error=deleted`)
+    if (err instanceof svc.OAuthExchangeError) return reply.redirect(`${env.FRONTEND_URL}/auth?error=telegram`)
     throw err
   }
 }
