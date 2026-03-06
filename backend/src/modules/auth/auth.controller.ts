@@ -69,12 +69,14 @@ export async function googleCallback(
   }
 
   try {
-    const { user, accessToken, refreshTokenRaw } =
+    const { user, accessToken, refreshTokenRaw, isNew, oauthName } =
       await svc.handleOAuthCallback(this, 'google', code)
 
     svc.setRefreshCookie(this, reply, refreshTokenRaw)
 
-    return reply.redirect(`${env.FRONTEND_URL}/auth/callback?token=${encodeURIComponent(accessToken)}`)
+    const params = new URLSearchParams({ token: accessToken })
+    if (isNew && oauthName) params.set('hint', oauthName)
+    return reply.redirect(`${env.FRONTEND_URL}/auth/callback?${params.toString()}`)
   } catch (err) {
     if (err instanceof svc.UserDeletedError)   return reply.redirect(`${env.FRONTEND_URL}/auth?error=deleted`)
     if (err instanceof svc.OAuthExchangeError) return reply.redirect(`${env.FRONTEND_URL}/auth?error=oauth`)
@@ -93,12 +95,14 @@ export async function telegramCallback(
   reply: FastifyReply,
 ) {
   try {
-    const { user, accessToken, refreshTokenRaw } =
+    const { user, accessToken, refreshTokenRaw, isNew, oauthName } =
       await svc.handleTelegramCallback(this, request.query)
 
     svc.setRefreshCookie(this, reply, refreshTokenRaw)
 
-    return reply.redirect(`${env.FRONTEND_URL}/auth/callback?token=${encodeURIComponent(accessToken)}`)
+    const params = new URLSearchParams({ token: accessToken })
+    if (isNew && oauthName) params.set('hint', oauthName)
+    return reply.redirect(`${env.FRONTEND_URL}/auth/callback?${params.toString()}`)
   } catch (err) {
     if (err instanceof svc.UserDeletedError)   return reply.redirect(`${env.FRONTEND_URL}/auth?error=deleted`)
     if (err instanceof svc.OAuthExchangeError) return reply.redirect(`${env.FRONTEND_URL}/auth?error=telegram`)

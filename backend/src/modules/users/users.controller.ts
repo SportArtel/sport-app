@@ -27,20 +27,26 @@ export async function getMe(
 
 export async function patchMe(
   this: FastifyInstance,
-  request: FastifyRequest<{ Body: { displayName?: string; avatarUrl?: string } }>,
+  request: FastifyRequest<{ Body: { displayName?: string; avatarUrl?: string; city?: string; age?: number } }>,
   reply: FastifyReply,
 ) {
   const payload = request.user as { sub: number; role: string }
-  const { displayName, avatarUrl } = request.body
+  const { displayName, avatarUrl, city, age } = request.body
 
   if (displayName !== undefined) {
     const err = svc.validateDisplayName(displayName)
     if (err) return Errors.VALIDATION_ERROR(reply, err)
   }
 
-  const data: { fullName?: string; avatarUrl?: string } = {}
-  if (displayName !== undefined) data.fullName  = displayName
+  if (age !== undefined && age !== null && (age < 5 || age > 120)) {
+    return Errors.VALIDATION_ERROR(reply, 'age must be between 5 and 120')
+  }
+
+  const data: { fullName?: string; avatarUrl?: string; city?: string | null; age?: number | null } = {}
+  if (displayName !== undefined) data.fullName = displayName
   if (avatarUrl   !== undefined) data.avatarUrl = avatarUrl
+  if (city        !== undefined) data.city = city || null
+  if (age         !== undefined) data.age  = age || null
 
   const user = await repo.updateUser(this.prisma, payload.sub, data)
 

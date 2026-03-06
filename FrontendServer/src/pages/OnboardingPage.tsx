@@ -1,17 +1,21 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { TrophyIcon, PencilIcon } from '@/components/ui/Icons'
 import { api } from '@/lib/api'
 import { useAuth } from '@/context/AuthContext'
 
 export default function OnboardingPage() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const { user, refetch } = useAuth()
 
-  const [name, setName] = useState(user?.displayName ?? '')
+  const hint = searchParams.get('hint') ?? ''
+  const [name, setName] = useState(user?.displayName ?? hint)
+  const [city, setCity] = useState(user?.city ?? '')
+  const [age, setAge] = useState(user?.age ? String(user.age) : '')
   const avatarUrl =
     user?.avatarUrl ??
-    `https://ui-avatars.com/api/?name=${encodeURIComponent(user?.displayName ?? 'User')}&background=0284c7&color=fff&size=112`
+    `https://ui-avatars.com/api/?name=${encodeURIComponent(hint || 'User')}&background=0284c7&color=fff&size=112`
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -21,11 +25,14 @@ export default function OnboardingPage() {
     setSaving(true)
     setError(null)
     try {
-      await api.patch('/me', { displayName: name.trim() })
+      const body: Record<string, unknown> = { displayName: name.trim() }
+      if (city.trim()) body.city = city.trim()
+      if (age && Number(age) > 0) body.age = Number(age)
+      await api.patch('/me', body)
       await refetch()
       navigate('/tournaments', { replace: true })
     } catch {
-      setError('Не удалось сохранить имя. Попробуйте снова.')
+      setError('Не удалось сохранить данные. Попробуйте снова.')
     } finally {
       setSaving(false)
     }
@@ -70,7 +77,9 @@ export default function OnboardingPage() {
               </div>
             )}
 
-            <div className="space-y-5">
+            <div className="space-y-4">
+
+              {/* Имя */}
               <div className="space-y-1.5">
                 <label className="text-sm font-medium text-neutral-900">
                   Имя
@@ -83,18 +92,49 @@ export default function OnboardingPage() {
                   placeholder="Введите ваше имя"
                   autoFocus
                   className={`h-10 w-full rounded-lg border px-3 text-sm text-neutral-900 placeholder:text-neutral-400 hover:border-neutral-300 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500 transition ${
-                    !name.trim() ? 'border-red-300' : 'border-neutral-200 bg-white'
+                    !name.trim() ? 'border-red-300 bg-white' : 'border-neutral-200 bg-white'
                   }`}
                 />
-                {!name.trim() ? (
+                {!name.trim() && (
                   <p className="text-xs text-red-600">Имя обязательно для продолжения</p>
-                ) : (
-                  <p className="text-xs text-neutral-500">Имя будет отображаться в турнирах</p>
                 )}
               </div>
+
+              {/* Город */}
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium text-neutral-900">
+                  Город
+                  <span className="ml-1.5 text-xs font-normal text-neutral-400">необязательно</span>
+                </label>
+                <input
+                  type="text"
+                  value={city}
+                  onChange={(e) => setCity(e.target.value)}
+                  placeholder="Например: Москва"
+                  className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm text-neutral-900 placeholder:text-neutral-400 hover:border-neutral-300 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500 transition"
+                />
+              </div>
+
+              {/* Возраст */}
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium text-neutral-900">
+                  Возраст
+                  <span className="ml-1.5 text-xs font-normal text-neutral-400">необязательно</span>
+                </label>
+                <input
+                  type="number"
+                  value={age}
+                  onChange={(e) => setAge(e.target.value)}
+                  placeholder="Например: 25"
+                  min={5}
+                  max={120}
+                  className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm text-neutral-900 placeholder:text-neutral-400 hover:border-neutral-300 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500 transition"
+                />
+              </div>
+
             </div>
 
-            <div className="mt-8 space-y-3">
+            <div className="mt-8">
               <button
                 type="submit"
                 disabled={!name.trim() || saving}

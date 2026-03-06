@@ -4,6 +4,8 @@ export type UserRow = {
   id:          number
   fullName:    string
   avatarUrl:   string | null
+  city:        string | null
+  age:         number | null
   rating:      number | null
   status:      string
   bannedAt:    Date | null
@@ -34,7 +36,7 @@ export async function findUserById(
 export async function updateUser(
   prisma: PrismaClient,
   id: number,
-  data: { fullName?: string; avatarUrl?: string },
+  data: { fullName?: string; avatarUrl?: string; city?: string | null; age?: number | null },
 ): Promise<UserRow> {
   return prisma.user.update({
     where: { id },

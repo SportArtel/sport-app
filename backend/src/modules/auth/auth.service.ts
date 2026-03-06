@@ -150,7 +150,7 @@ export async function handleOAuthCallback(
   app: FastifyInstance,
   provider: OAuthProvider,
   code: string,
-): Promise<{ user: UserRow; accessToken: string; refreshTokenRaw: string }> {
+): Promise<{ user: UserRow; accessToken: string; refreshTokenRaw: string; isNew: boolean; oauthName: string }> {
   let identity: {
     providerUserId: string
     email: string | null
@@ -170,7 +170,7 @@ export async function handleOAuthCallback(
 export async function handleTelegramCallback(
   app: FastifyInstance,
   data: Record<string, string>,
-): Promise<{ user: UserRow; accessToken: string; refreshTokenRaw: string }> {
+): Promise<{ user: UserRow; accessToken: string; refreshTokenRaw: string; isNew: boolean; oauthName: string }> {
   if (!verifyTelegramAuth(data)) {
     throw new OAuthExchangeError('Invalid Telegram signature')
   }
@@ -187,8 +187,8 @@ async function _issueTokensForIdentity(
     displayName: string
     avatarUrl: string | null
   },
-): Promise<{ user: UserRow; accessToken: string; refreshTokenRaw: string }> {
-  const user = await repo.upsertUserFromOAuth(app.prisma, { provider, ...identity })
+): Promise<{ user: UserRow; accessToken: string; refreshTokenRaw: string; isNew: boolean; oauthName: string }> {
+  const { user, isNew } = await repo.upsertUserFromOAuth(app.prisma, { provider, ...identity })
 
   if (user.deletedAt) throw new UserDeletedError()
 
@@ -196,7 +196,7 @@ async function _issueTokensForIdentity(
   const accessToken = buildAccessToken(app, user, role)
   const refreshTokenRaw = await createAndStoreRefreshToken(app, user.id)
 
-  return { user, accessToken, refreshTokenRaw }
+  return { user, accessToken, refreshTokenRaw, isNew, oauthName: identity.displayName }
 }
 
 // ---------------------------------------------------------------------------

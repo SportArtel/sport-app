@@ -64,6 +64,8 @@ model User {
   passwordHash String     @map("password_hash") @db.VarChar(255)
   fullName     String     @map("full_name") @db.VarChar(255)
   avatarUrl    String?    @map("avatar_url") @db.Text
+  city         String?    @map("city") @db.VarChar(128)
+  age          Int?       @map("age")
   rating       Int?
   status       UserStatus @default(active)
   banReason    String?    @map("ban_reason") @db.Text

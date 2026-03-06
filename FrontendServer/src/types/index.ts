@@ -22,6 +22,8 @@ export interface UserProfile {
   status: string
   displayName: string | null
   avatarUrl: string | null
+  city: string | null
+  age: number | null
   rating: number
   createdAt: string
 }

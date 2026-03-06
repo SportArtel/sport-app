@@ -24,9 +24,11 @@ export default function AuthCallbackPage() {
     api.get<UserProfile>('/me')
       .then((res) => {
         const user = res.data
-        // If user has no display name, send to onboarding
         if (!user.displayName) {
-          navigate('/onboarding', { replace: true })
+          // New user — pass OAuth name as hint for the onboarding form
+          const hint = searchParams.get('hint')
+          const dest = hint ? `/onboarding?hint=${encodeURIComponent(hint)}` : '/onboarding'
+          navigate(dest, { replace: true })
         } else {
           navigate('/tournaments', { replace: true })
         }

@@ -11,6 +11,8 @@ export function toOwnProfileDto(user: UserRow, role: string) {
     status:      user.status as string,
     displayName: user.fullName,
     avatarUrl:   user.avatarUrl,
+    city:        user.city,
+    age:         user.age,
     rating:      user.rating,
     createdAt:   user.createdAt.toISOString(),
   }

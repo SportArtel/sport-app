@@ -36,7 +36,7 @@ export async function upsertUserFromOAuth(
     displayName: string
     avatarUrl: string | null
   },
-): Promise<UserRow> {
+): Promise<{ user: UserRow; isNew: boolean }> {
   const { provider, providerUserId, email, displayName, avatarUrl } = opts
 
   return prisma.$transaction(async (tx) => {
@@ -47,16 +47,15 @@ export async function upsertUserFromOAuth(
     })
 
     if (existing) {
-      // Update avatar / name if changed
+      // Update avatar if changed, but don't overwrite user-set name
       const user = await tx.user.update({
         where: { id: existing.userId },
         data: {
-          fullName:  displayName,
           avatarUrl: avatarUrl ?? existing.user.avatarUrl,
         },
         include: { roles: { include: { role: true } } },
       })
-      return user
+      return { user, isNew: false }
     }
 
     // Create new user + default 'user' role + oauth identity
@@ -66,7 +65,7 @@ export async function upsertUserFromOAuth(
       data: {
         email:        email ?? `${provider}_${providerUserId}@noemail.invalid`,
         passwordHash: '',
-        fullName:     displayName,
+        fullName:     '',
         avatarUrl:    avatarUrl ?? null,
         ...(defaultRole
           ? { roles: { create: { roleId: defaultRole.id } } }
@@ -78,7 +77,7 @@ export async function upsertUserFromOAuth(
       include: { roles: { include: { role: true } } },
     })
 
-    return user
+    return { user, isNew: true }
   })
 }
 

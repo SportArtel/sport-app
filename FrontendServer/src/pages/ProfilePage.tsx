@@ -10,7 +10,7 @@ import type { Achievement, UserProfile } from '@/types'
 
 interface EditModalProps {
   user: UserProfile
-  onSave: (data: { displayName: string }) => void
+  onSave: (data: { displayName: string; city?: string; age?: number }) => void
   onClose: () => void
   onDeleteRequest: () => void
   saving: boolean
@@ -18,11 +18,16 @@ interface EditModalProps {
 
 function EditModal({ user, onSave, onClose, onDeleteRequest, saving }: EditModalProps) {
   const [name, setName] = useState(user.displayName ?? '')
+  const [city, setCity] = useState(user.city ?? '')
+  const [age, setAge] = useState(user.age ? String(user.age) : '')
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     if (!name.trim()) return
-    onSave({ displayName: name.trim() })
+    const data: { displayName: string; city?: string; age?: number } = { displayName: name.trim() }
+    data.city = city.trim() || undefined
+    if (age && Number(age) > 0) data.age = Number(age)
+    onSave(data)
   }
 
   return (
@@ -47,6 +52,34 @@ function EditModal({ user, onSave, onClose, onDeleteRequest, saving }: EditModal
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
+                className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm text-neutral-900 placeholder:text-neutral-400 hover:border-neutral-300 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500 transition"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium text-neutral-900">
+                Город
+                <span className="ml-1.5 text-xs font-normal text-neutral-400">необязательно</span>
+              </label>
+              <input
+                type="text"
+                value={city}
+                onChange={(e) => setCity(e.target.value)}
+                placeholder="Например: Москва"
+                className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm text-neutral-900 placeholder:text-neutral-400 hover:border-neutral-300 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500 transition"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium text-neutral-900">
+                Возраст
+                <span className="ml-1.5 text-xs font-normal text-neutral-400">необязательно</span>
+              </label>
+              <input
+                type="number"
+                value={age}
+                onChange={(e) => setAge(e.target.value)}
+                placeholder="Например: 25"
+                min={5}
+                max={120}
                 className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm text-neutral-900 placeholder:text-neutral-400 hover:border-neutral-300 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500 transition"
               />
             </div>
@@ -146,7 +179,7 @@ export default function ProfilePage() {
   )
 
   const patchMutation = useMutation(
-    async (data: { displayName: string }) => {
+    async (data: { displayName: string; city?: string; age?: number }) => {
       await api.patch('/me', data)
     },
     {
@@ -223,8 +256,9 @@ export default function ProfilePage() {
               {displayName}
             </h1>
             <div className="mt-1 flex flex-wrap items-center justify-center sm:justify-start gap-x-4 gap-y-1 text-sm text-neutral-500">
-              <span>Рейтинг: {user.rating}</span>
-              <span>Роль: {user.role}</span>
+              {user.city && <span>📍 {user.city}</span>}
+              {user.age && <span>{user.age} лет</span>}
+              <span>Рейтинг: {user.rating ?? 0}</span>
             </div>
             <div className="mt-4 flex gap-2 justify-center sm:justify-start flex-wrap">
               <button
