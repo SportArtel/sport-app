@@ -1,10 +1,21 @@
 import type { FastifyRequest, FastifyReply, FastifyInstance } from 'fastify'
 import { Errors } from '../../common/http/errors.js'
-import { sendOk, sendNoContent } from '../../common/http/reply.js'
+import { sendOk, sendCreated, sendNoContent } from '../../common/http/reply.js'
 
 function toUserDto(u: { id: number; fullName: string; avatarUrl: string | null; rating: number | null; status: string; bannedAt: Date | null; banReason: string | null; deletedAt: Date | null; roles: { role: { name: string } }[] }) {
   const role = u.roles[0]?.role.name ?? 'user'
   return { id: u.id, displayName: u.fullName, avatarUrl: u.avatarUrl, rating: u.rating, status: u.status, role, banReason: u.banReason }
+}
+
+function toUserDetailDto(u: { id: number; email: string; fullName: string; avatarUrl: string | null; rating: number | null; status: string; bannedAt: Date | null; banReason: string | null; deletedAt: Date | null; createdAt: Date; roles: { role: { name: string } }[] }) {
+  const role = u.roles[0]?.role.name ?? 'user'
+  return {
+    id: u.id, email: u.email, displayName: u.fullName, avatarUrl: u.avatarUrl,
+    rating: u.rating, status: u.status, role, banReason: u.banReason,
+    bannedAt: u.bannedAt?.toISOString() ?? null,
+    deletedAt: u.deletedAt?.toISOString() ?? null,
+    createdAt: u.createdAt.toISOString(),
+  }
 }
 
 export async function listUsers(this: FastifyInstance, request: FastifyRequest<{ Querystring: { status?: string; role?: string; q?: string; limit?: string; cursor?: string } }>, reply: FastifyReply) {
@@ -95,6 +106,231 @@ export async function listAuditLogs(this: FastifyInstance, request: FastifyReque
       id: l.id, actorUserId: l.actorUserId, action: l.action,
       resourceType: l.resourceType, resourceId: l.resourceId,
       createdAt: l.createdAt.toISOString(),
+    })),
+    page: { limit, nextCursor: hasMore ? String(page[page.length - 1].id) : null },
+  })
+}
+
+// ---- Dashboard ----
+
+export async function getDashboardStats(this: FastifyInstance, _request: FastifyRequest, reply: FastifyReply) {
+  const now         = new Date()
+  const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
+
+  const [totalUsers, newUsersLast7Days, pendingReportsCount] = await Promise.all([
+    this.prisma.user.count({ where: { deletedAt: null } }),
+    this.prisma.user.count({ where: { deletedAt: null, createdAt: { gte: sevenDaysAgo } } }),
+    this.prisma.report.count({ where: { status: 'pending' } }),
+  ])
+
+  return sendOk(reply, { totalUsers, newUsersLast7Days, pendingReportsCount })
+}
+
+export async function getDashboardActivity(this: FastifyInstance, request: FastifyRequest<{ Querystring: { days?: string } }>, reply: FastifyReply) {
+  const days = Math.min(Math.max(parseInt(request.query.days ?? '14', 10) || 14, 1), 90)
+  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000)
+
+  const results = await this.prisma.result.findMany({
+    where: { submittedAt: { gte: since } },
+    select: { submittedAt: true },
+  })
+
+  const counts: Record<string, number> = {}
+  for (const r of results) {
+    const day = r.submittedAt.toISOString().slice(0, 10)
+    counts[day] = (counts[day] || 0) + 1
+  }
+
+  // Fill in missing days with 0
+  const items: { date: string; count: number }[] = []
+  const current = new Date(since)
+  current.setUTCHours(0, 0, 0, 0)
+  const today = new Date()
+  today.setUTCHours(0, 0, 0, 0)
+  while (current <= today) {
+    const key = current.toISOString().slice(0, 10)
+    items.push({ date: key, count: counts[key] || 0 })
+    current.setUTCDate(current.getUTCDate() + 1)
+  }
+
+  return sendOk(reply, { items })
+}
+
+// ---- Admin tournaments ----
+
+export async function listAdminTournaments(this: FastifyInstance, request: FastifyRequest<{ Querystring: { status?: string; exerciseId?: string; from?: string; to?: string; limit?: string; cursor?: string } }>, reply: FastifyReply) {
+  const limit = Math.min(Math.max(parseInt(request.query.limit ?? '20', 10) || 20, 1), 100)
+  const where: Record<string, unknown> = {}
+  // Admin sees all including draft & soft-deleted
+  if (request.query.status)     where.status     = request.query.status
+  if (request.query.exerciseId) where.exerciseId = parseInt(request.query.exerciseId, 10)
+  if (request.query.from || request.query.to) {
+    const startFilter: Record<string, Date> = {}
+    if (request.query.from) startFilter.gte = new Date(request.query.from)
+    if (request.query.to)   startFilter.lte = new Date(request.query.to)
+    where.startAt = startFilter
+  }
+  if (request.query.cursor) where.id = { gt: parseInt(request.query.cursor, 10) }
+
+  const items = await this.prisma.tournament.findMany({
+    where,
+    take:    limit + 1,
+    orderBy: { startAt: 'desc' },
+    include: {
+      exercise: true,
+      teams: { include: { _count: { select: { participations: true } } } },
+      _count: { select: { participations: true } },
+    },
+  })
+  const hasMore = items.length > limit
+  const page    = hasMore ? items.slice(0, limit) : items
+  return sendOk(reply, {
+    items: page.map((t) => ({
+      id:            t.id,
+      title:         t.title,
+      status:        t.status,
+      exerciseName:  t.exercise.name,
+      exerciseId:    t.exercise.id,
+      startAt:       t.startAt.toISOString(),
+      endAt:         t.endAt.toISOString(),
+      teamsCount:    t.teams.length,
+      participantsCount: t._count.participations,
+      deletedAt:     t.deletedAt?.toISOString() ?? null,
+    })),
+    page: { limit, nextCursor: hasMore ? String(page[page.length - 1].id) : null },
+  })
+}
+
+export async function duplicateTournament(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string } }>, reply: FastifyReply) {
+  const id = parseInt(request.params.tournamentId, 10)
+  const t  = await this.prisma.tournament.findUnique({
+    where:   { id },
+    include: { teams: true },
+  })
+  if (!t) return Errors.TOURNAMENT_NOT_FOUND(reply)
+
+  const payload = request.user as { sub: number }
+  const dup = await this.prisma.tournament.create({
+    data: {
+      title:             `${t.title} (копия)`,
+      description:       t.description,
+      exerciseId:        t.exerciseId,
+      status:            'draft',
+      scoringMethod:     t.scoringMethod,
+      startAt:           t.startAt,
+      endAt:             t.endAt,
+      submissionOpenAt:  t.submissionOpenAt,
+      submissionCloseAt: t.submissionCloseAt,
+      createdBy:         payload.sub,
+      teams: { create: t.teams.map((tm) => ({ name: tm.name, ordinal: tm.ordinal })) },
+    },
+    include: { exercise: true, teams: { include: { _count: { select: { participations: true } } } } },
+  })
+
+  return sendCreated(reply, {
+    id:            dup.id,
+    title:         dup.title,
+    status:        dup.status,
+    exerciseName:  dup.exercise.name,
+    startAt:       dup.startAt.toISOString(),
+  })
+}
+
+// ---- Admin user detail ----
+
+export async function getAdminUser(this: FastifyInstance, request: FastifyRequest<{ Params: { userId: string } }>, reply: FastifyReply) {
+  const id = parseInt(request.params.userId, 10)
+  const u  = await this.prisma.user.findUnique({
+    where:   { id },
+    include: { roles: { include: { role: true } } },
+  })
+  if (!u) return Errors.USER_NOT_FOUND(reply)
+  return sendOk(reply, toUserDetailDto(u))
+}
+
+export async function getUserParticipations(this: FastifyInstance, request: FastifyRequest<{ Params: { userId: string }; Querystring: { limit?: string; cursor?: string } }>, reply: FastifyReply) {
+  const userId = parseInt(request.params.userId, 10)
+  const limit  = Math.min(Math.max(parseInt(request.query.limit ?? '20', 10) || 20, 1), 100)
+  const where: Record<string, unknown> = { userId }
+  if (request.query.cursor) where.id = { gt: parseInt(request.query.cursor, 10) }
+
+  const items = await this.prisma.participation.findMany({
+    where,
+    take:    limit + 1,
+    orderBy: { joinedAt: 'desc' },
+    include: {
+      tournament: { select: { id: true, title: true, status: true } },
+      team:       { select: { id: true, name: true, ordinal: true } },
+    },
+  })
+  const hasMore = items.length > limit
+  const page    = hasMore ? items.slice(0, limit) : items
+  return sendOk(reply, {
+    items: page.map((p) => ({
+      id:         p.id,
+      tournament: p.tournament,
+      team:       p.team,
+      joinedAt:   p.joinedAt.toISOString(),
+      leftAt:     p.leftAt?.toISOString() ?? null,
+    })),
+    page: { limit, nextCursor: hasMore ? String(page[page.length - 1].id) : null },
+  })
+}
+
+export async function getUserResults(this: FastifyInstance, request: FastifyRequest<{ Params: { userId: string }; Querystring: { limit?: string; cursor?: string } }>, reply: FastifyReply) {
+  const userId = parseInt(request.params.userId, 10)
+  const limit  = Math.min(Math.max(parseInt(request.query.limit ?? '20', 10) || 20, 1), 100)
+  const where: Record<string, unknown> = { userId }
+  if (request.query.cursor) where.id = { gt: parseInt(request.query.cursor, 10) }
+
+  const items = await this.prisma.result.findMany({
+    where,
+    take:    limit + 1,
+    orderBy: { submittedAt: 'desc' },
+    include: {
+      tournament: { select: { id: true, title: true, status: true } },
+      team:       { select: { id: true, name: true } },
+    },
+  })
+  const hasMore = items.length > limit
+  const page    = hasMore ? items.slice(0, limit) : items
+  return sendOk(reply, {
+    items: page.map((r) => ({
+      id:               r.id,
+      tournament:       r.tournament,
+      team:             r.team,
+      repetitions:      r.repetitions,
+      finalRepetitions: r.finalRepetitions,
+      submittedAt:      r.submittedAt.toISOString(),
+      adjustedAt:       r.adjustedAt?.toISOString() ?? null,
+      adjustReason:     r.adjustReason,
+    })),
+    page: { limit, nextCursor: hasMore ? String(page[page.length - 1].id) : null },
+  })
+}
+
+export async function getUserAchievements(this: FastifyInstance, request: FastifyRequest<{ Params: { userId: string }; Querystring: { limit?: string; cursor?: string } }>, reply: FastifyReply) {
+  const userId = parseInt(request.params.userId, 10)
+  const limit  = Math.min(Math.max(parseInt(request.query.limit ?? '20', 10) || 20, 1), 100)
+  const where: Record<string, unknown> = { userId }
+  if (request.query.cursor) where.id = { gt: parseInt(request.query.cursor, 10) }
+
+  const items = await this.prisma.achievement.findMany({
+    where,
+    take:    limit + 1,
+    orderBy: { awardedAt: 'desc' },
+    include: {
+      tournament: { select: { id: true, title: true } },
+    },
+  })
+  const hasMore = items.length > limit
+  const page    = hasMore ? items.slice(0, limit) : items
+  return sendOk(reply, {
+    items: page.map((a) => ({
+      id:           a.id,
+      type:         a.type,
+      tournament:   a.tournament,
+      awardedAt:    a.awardedAt.toISOString(),
     })),
     page: { limit, nextCursor: hasMore ? String(page[page.length - 1].id) : null },
   })
