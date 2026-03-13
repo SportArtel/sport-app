@@ -149,3 +149,93 @@ export interface Achievement {
   tournamentId: number
   awardedAt: string
 }
+
+// ─── Admin ──────────────────────────────────────────────────────────────────
+
+export interface AdminDashboardStats {
+  totalUsers: number
+  newUsersLast7Days: number
+  pendingReportsCount: number
+}
+
+export interface AdminActivityItem {
+  date: string
+  count: number
+}
+
+export interface AdminTournamentItem {
+  id: number
+  title: string
+  status: TournamentStatus
+  exerciseName: string
+  exerciseId: number
+  startAt: string
+  endAt: string
+  teamsCount: number
+  participantsCount: number
+  deletedAt: string | null
+}
+
+export interface AdminUserItem {
+  id: number
+  displayName: string
+  avatarUrl: string | null
+  rating: number | null
+  status: string
+  role: string
+  banReason: string | null
+}
+
+export interface AdminUserDetail {
+  id: number
+  email: string
+  displayName: string
+  avatarUrl: string | null
+  rating: number | null
+  status: string
+  role: string
+  banReason: string | null
+  bannedAt: string | null
+  deletedAt: string | null
+  createdAt: string
+}
+
+export interface AdminUserParticipation {
+  id: number
+  tournament: { id: number; title: string; status: string }
+  team: { id: number; name: string; ordinal: number }
+  joinedAt: string
+  leftAt: string | null
+}
+
+export interface AdminUserResult {
+  id: number
+  tournament: { id: number; title: string; status: string }
+  team: { id: number; name: string }
+  repetitions: number
+  finalRepetitions: number
+  submittedAt: string
+  adjustedAt: string | null
+  adjustReason: string | null
+}
+
+export interface AdminUserAchievement {
+  id: number
+  type: 'GOLD' | 'SILVER' | 'BRONZE' | 'TEAM_CUP'
+  tournament: { id: number; title: string }
+  awardedAt: string
+}
+
+export interface AdminReportItem {
+  id: number
+  status: string
+  reasonCode: string
+  comment: string | null
+  reporter: { id: number; displayName: string } | null
+  result: { id: number; userId: number; tournamentId: number }
+  createdAt: string
+}
+
+export interface AdminReportDetail extends AdminReportItem {
+  resolution: string | null
+}

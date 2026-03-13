@@ -11,6 +11,15 @@ import TournamentParticipationPage from '@/pages/TournamentParticipationPage'
 import TopParticipantsPage from '@/pages/TopParticipantsPage'
 import ProofViewPage from '@/pages/ProofViewPage'
 import ProfilePage from '@/pages/ProfilePage'
+import AdminLayout from '@/pages/admin/AdminLayout'
+import AdminDashboardPage from '@/pages/admin/AdminDashboardPage'
+import AdminTournamentsPage from '@/pages/admin/AdminTournamentsPage'
+import AdminTournamentDetailPage from '@/pages/admin/AdminTournamentDetailPage'
+import AdminTournamentNewPage from '@/pages/admin/AdminTournamentNewPage'
+import AdminUsersPage from '@/pages/admin/AdminUsersPage'
+import AdminUserDetailPage from '@/pages/admin/AdminUserDetailPage'
+import AdminExercisesPage from '@/pages/admin/AdminExercisesPage'
+import AdminModerationPage from '@/pages/admin/AdminModerationPage'
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth()
@@ -28,6 +37,23 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
   }
 
   // If user has no display name yet, send to onboarding (except if already there)
+  return <>{children}</>
+}
+
+function RequireAdmin({ children }: { children: React.ReactNode }) {
+  const { user, loading } = useAuth()
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-neutral-50 flex items-center justify-center">
+        <div className="h-6 w-6 rounded-full border-2 border-primary-600 border-t-transparent animate-spin" />
+      </div>
+    )
+  }
+
+  if (!user) return <Navigate to="/auth" replace />
+  if (user.role !== 'admin' && user.role !== 'superuser') return <Navigate to="/tournaments" replace />
+
   return <>{children}</>
 }
 
@@ -86,6 +112,18 @@ export default function App() {
         <Route path="/profile" element={
           <RequireOnboarded><ProfilePage /></RequireOnboarded>
         } />
+
+        {/* Admin panel */}
+        <Route path="/admin" element={<RequireAdmin><AdminLayout /></RequireAdmin>}>
+          <Route index element={<AdminDashboardPage />} />
+          <Route path="tournaments" element={<AdminTournamentsPage />} />
+          <Route path="tournaments/new" element={<AdminTournamentNewPage />} />
+          <Route path="tournaments/:id" element={<AdminTournamentDetailPage />} />
+          <Route path="users" element={<AdminUsersPage />} />
+          <Route path="users/:userId" element={<AdminUserDetailPage />} />
+          <Route path="exercises" element={<AdminExercisesPage />} />
+          <Route path="moderation" element={<AdminModerationPage />} />
+        </Route>
 
         <Route path="/" element={<Navigate to="/tournaments" replace />} />
       </Routes>

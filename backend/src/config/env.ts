@@ -9,7 +9,7 @@ const optional = (key: string, fallback: string): string =>
 
 export const env = {
   NODE_ENV: optional('NODE_ENV', 'development'),
-  PORT: parseInt(optional('PORT', '3000'), 10),
+  PORT: parseInt(optional('PORT', '3001'), 10),
 
   DATABASE_URL: required('DATABASE_URL'),
 
@@ -24,5 +24,5 @@ export const env = {
   TELEGRAM_BOT_TOKEN: optional('TELEGRAM_BOT_TOKEN', ''),
   TELEGRAM_BOT_USERNAME: optional('TELEGRAM_BOT_USERNAME', ''),
 
-  FRONTEND_URL: optional('FRONTEND_URL', 'http://localhost:5173'),
+  FRONTEND_URL: optional('FRONTEND_URL', 'http://localhost:3000'),
 }

@@ -14,6 +14,7 @@ import {
   tokenRefresh,
   logout,
   getMe,
+  devLogin,
 } from './auth.controller.js'
 
 export default async function authRoutes(app: FastifyInstance) {
@@ -64,6 +65,12 @@ export default async function authRoutes(app: FastifyInstance) {
     },
     preHandler: requireAuth,
     handler:    logout.bind(app),
+  })
+
+  // GET /auth/dev-login  (development only)
+  app.get(`${prefix}/dev-login`, {
+    schema: { tags: ['auth'] },
+    handler: devLogin.bind(app),
   })
 
   // GET /auth/me  (authenticated)
