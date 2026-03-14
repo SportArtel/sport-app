@@ -9,7 +9,7 @@ import type { TournamentListItem, TournamentDetail, PaginatedResponse } from '@/
 
 type Tab = 'upcoming' | 'active' | 'finished'
 
-const STATUS_UPCOMING = ['draft', 'registration_open', 'registration_closed']
+const STATUS_UPCOMING = ['registration_open', 'registration_closed']
 const STATUS_ACTIVE = ['active']
 const STATUS_FINISHED = ['finished']
 

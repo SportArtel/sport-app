@@ -9,7 +9,7 @@ export async function findTournaments(
   prisma: PrismaClient,
   opts: { status?: string; exerciseId?: number; limit: number; cursor?: number },
 ) {
-  const where: Record<string, unknown> = { deletedAt: null }
+  const where: Record<string, unknown> = { deletedAt: null, status: { not: 'draft' } }
   if (opts.status)     where.status     = opts.status
   if (opts.exerciseId) where.exerciseId = opts.exerciseId
   if (opts.cursor)     where.id         = { gt: opts.cursor }
