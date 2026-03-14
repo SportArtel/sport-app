@@ -1,0 +1,9 @@
+[build]
+builder = "NIXPACKS"
+buildCommand = "npm install && npm run build"
+
+[deploy]
+startCommand = "npm run start"
+healthcheckPath = "/api/v1/tournaments"
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 3
