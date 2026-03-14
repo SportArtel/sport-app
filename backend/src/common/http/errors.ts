@@ -38,6 +38,7 @@ export const Errors = {
   TOURNAMENT_NOT_OPEN:       (r: FastifyReply) => sendError(r, 409, 'TOURNAMENT_NOT_OPEN', 'Tournament is not open for registration'),
   ALREADY_PARTICIPATING:     (r: FastifyReply) => sendError(r, 409, 'ALREADY_PARTICIPATING', 'Already participating in this tournament'),
   NOT_PARTICIPATING:         (r: FastifyReply) => sendError(r, 404, 'NOT_PARTICIPATING', 'Not participating in this tournament'),
+  PARTICIPATION_NOT_FOUND:   (r: FastifyReply) => sendError(r, 404, 'PARTICIPATION_NOT_FOUND', 'Participation not found'),
   CANNOT_LEAVE:              (r: FastifyReply) => sendError(r, 409, 'CANNOT_LEAVE_AFTER_START', 'Cannot leave after tournament has started'),
   CANNOT_SWITCH:             (r: FastifyReply) => sendError(r, 409, 'CANNOT_SWITCH_AFTER_START', 'Cannot switch team after tournament has started'),
   // Results

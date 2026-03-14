@@ -63,8 +63,15 @@ export const CreateTournamentBodySchema = {
 export const PatchTournamentBodySchema = {
   type: 'object',
   properties: {
-    title:       { type: 'string', minLength: 1, maxLength: 200 },
-    description: { type: 'string' },
+    title:             { type: 'string', minLength: 1, maxLength: 200 },
+    description:       { type: 'string' },
+    exerciseId:        { type: 'number' },
+    startAt:           { type: 'string', format: 'date-time' },
+    endAt:             { type: 'string', format: 'date-time' },
+    submissionOpenAt:  { type: 'string', format: 'date-time' },
+    submissionCloseAt: { type: 'string', format: 'date-time' },
+    scoringMethod:     { type: 'string', enum: ['SUM', 'AVERAGE'] },
+    status:            { type: 'string', enum: ['draft', 'registration_open', 'registration_closed', 'active', 'finished'] },
   },
   additionalProperties: false,
 } as const

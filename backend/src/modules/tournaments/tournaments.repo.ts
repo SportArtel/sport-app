@@ -54,13 +54,22 @@ export async function createTournament(
 export async function updateTournament(
   prisma: PrismaClient,
   id: number,
-  data: { title?: string; description?: string; status?: TournamentStatus; winnerTeamId?: number; finishedAt?: Date },
+  data: { title?: string; description?: string; status?: TournamentStatus; winnerTeamId?: number; finishedAt?: Date; exerciseId?: number; startAt?: Date; endAt?: Date; submissionOpenAt?: Date; submissionCloseAt?: Date; scoringMethod?: ScoringMethod },
 ) {
   return prisma.tournament.update({ where: { id }, data })
 }
 
-export async function softDeleteTournament(prisma: PrismaClient, id: number) {
-  return prisma.tournament.update({ where: { id }, data: { deletedAt: new Date() } })
+export async function hardDeleteTournament(prisma: PrismaClient, id: number) {
+  await prisma.$transaction([
+    prisma.achievement.deleteMany({ where: { tournamentId: id } }),
+    prisma.report.deleteMany({ where: { result: { tournamentId: id } } }),
+    prisma.vote.deleteMany({ where: { result: { tournamentId: id } } }),
+    prisma.result.deleteMany({ where: { tournamentId: id } }),
+    prisma.participation.deleteMany({ where: { tournamentId: id } }),
+    prisma.outboxEvent.deleteMany({ where: { tournamentId: id } }),
+    prisma.team.deleteMany({ where: { tournamentId: id } }),
+    prisma.tournament.delete({ where: { id } }),
+  ])
 }
 
 export async function findTeamById(prisma: PrismaClient, teamId: number, tournamentId: number) {

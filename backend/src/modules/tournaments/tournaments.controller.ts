@@ -65,14 +65,25 @@ export async function createTournament(this: FastifyInstance, request: FastifyRe
 }
 
 // PATCH /api/v1/tournaments/:tournamentId
-export async function patchTournament(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string }; Body: { title?: string; description?: string } }>, reply: FastifyReply) {
+export async function patchTournament(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string }; Body: { title?: string; description?: string; exerciseId?: number; startAt?: string; endAt?: string; submissionOpenAt?: string; submissionCloseAt?: string; scoringMethod?: string; status?: string } }>, reply: FastifyReply) {
   const id = parseInt(request.params.tournamentId, 10)
   const t  = await repo.findTournamentRaw(this.prisma, id)
   if (!t) return Errors.TOURNAMENT_NOT_FOUND(reply)
-  if (t.status === 'finished') return Errors.TOURNAMENT_IMMUTABLE(reply)
-  if (t.status === 'active') return Errors.TOURNAMENT_IMMUTABLE(reply)
-  const updated = await repo.updateTournament(this.prisma, id, request.body)
-  const full    = await repo.findTournamentById(this.prisma, id)
+  const b = request.body
+  const validStatuses = ['draft', 'registration_open', 'registration_closed', 'active', 'finished']
+  if (b.status !== undefined && !validStatuses.includes(b.status)) return Errors.VALIDATION_ERROR(reply, 'Invalid status')
+  const data: Record<string, unknown> = {}
+  if (b.title !== undefined)            data.title            = b.title
+  if (b.description !== undefined)      data.description      = b.description
+  if (b.exerciseId !== undefined)       data.exerciseId       = b.exerciseId
+  if (b.scoringMethod !== undefined)    data.scoringMethod    = b.scoringMethod as ScoringMethod
+  if (b.startAt !== undefined)          data.startAt          = new Date(b.startAt)
+  if (b.endAt !== undefined)            data.endAt            = new Date(b.endAt)
+  if (b.submissionOpenAt !== undefined) data.submissionOpenAt = new Date(b.submissionOpenAt)
+  if (b.submissionCloseAt !== undefined) data.submissionCloseAt = new Date(b.submissionCloseAt)
+  if (b.status !== undefined)           data.status           = b.status
+  await repo.updateTournament(this.prisma, id, data as Parameters<typeof repo.updateTournament>[2])
+  const full = await repo.findTournamentById(this.prisma, id)
   return sendOk(reply, svc.toTournamentDetail(full!))
 }
 
@@ -81,8 +92,7 @@ export async function deleteTournament(this: FastifyInstance, request: FastifyRe
   const id = parseInt(request.params.tournamentId, 10)
   const t  = await repo.findTournamentRaw(this.prisma, id)
   if (!t) return Errors.TOURNAMENT_NOT_FOUND(reply)
-  if (t.status !== 'draft') return Errors.TOURNAMENT_NOT_DRAFT(reply)
-  await repo.softDeleteTournament(this.prisma, id)
+  await repo.hardDeleteTournament(this.prisma, id)
   return sendNoContent(reply)
 }
 

@@ -5,6 +5,7 @@ import {
   getDashboardStats, getDashboardActivity,
   listAdminTournaments, duplicateTournament,
   getAdminUser, getUserParticipations, getUserResults, getUserAchievements,
+  adminCreateParticipation, adminRemoveParticipation, adminUpdateParticipation,
 } from './admin.controller.js'
 
 export default async function adminRoutes(app: FastifyInstance) {
@@ -33,6 +34,23 @@ export default async function adminRoutes(app: FastifyInstance) {
     schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
     preHandler: adminGuard,
     handler: duplicateTournament.bind(app) as RouteHandlerMethod,
+  })
+
+  // Admin participation management
+  app.post(`${pre}/tournaments/:tournamentId/participations`, {
+    schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
+    preHandler: adminGuard,
+    handler: adminCreateParticipation.bind(app) as RouteHandlerMethod,
+  })
+  app.delete(`${pre}/tournaments/:tournamentId/participations/:participationId`, {
+    schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
+    preHandler: adminGuard,
+    handler: adminRemoveParticipation.bind(app) as RouteHandlerMethod,
+  })
+  app.patch(`${pre}/tournaments/:tournamentId/participations/:participationId`, {
+    schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
+    preHandler: adminGuard,
+    handler: adminUpdateParticipation.bind(app) as RouteHandlerMethod,
   })
 
   // Users
