@@ -200,42 +200,6 @@ async function _issueTokensForIdentity(
 }
 
 // ---------------------------------------------------------------------------
-// Dev superuser (development only)
-// ---------------------------------------------------------------------------
-
-const DEV_EMAIL = 'dev-superuser@localhost'
-
-export async function getOrCreateDevSuperuser(
-  app: FastifyInstance,
-): Promise<{ user: UserRow; accessToken: string; refreshTokenRaw: string }> {
-  const prisma = app.prisma
-
-  let user = await prisma.user.findFirst({
-    where: { email: DEV_EMAIL },
-    include: { roles: { include: { role: true } } },
-  })
-
-  if (!user) {
-    const superRole = await prisma.role.findFirst({ where: { name: 'superuser' } })
-    user = await prisma.user.create({
-      data: {
-        email: DEV_EMAIL,
-        passwordHash: '',
-        fullName: 'Dev Superuser',
-        ...(superRole ? { roles: { create: { roleId: superRole.id } } } : {}),
-      },
-      include: { roles: { include: { role: true } } },
-    })
-  }
-
-  const role = user.roles[0]?.role.name ?? 'superuser'
-  const accessToken = buildAccessToken(app, user, role)
-  const refreshTokenRaw = await createAndStoreRefreshToken(app, user.id)
-
-  return { user, accessToken, refreshTokenRaw }
-}
-
-// ---------------------------------------------------------------------------
 // JWT helpers
 // ---------------------------------------------------------------------------
 
@@ -248,6 +212,7 @@ export function buildAccessToken(
     sub:       user.id,
     role,
     deletedAt: user.deletedAt?.toISOString() ?? null,
+    bannedAt:  user.bannedAt?.toISOString() ?? null,
   }
   return app.jwt.sign(payload, { expiresIn: env.JWT_ACCESS_TTL_SEC })
 }

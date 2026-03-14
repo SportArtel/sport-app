@@ -156,10 +156,11 @@ export default function ProofViewPage() {
               <span className="text-sm font-medium text-neutral-900">Видео-доказательство</span>
             </div>
             <div className="relative bg-neutral-900 aspect-video flex items-center justify-center">
-              {result?.videoUrl ? (
+              {result?.videoUrl && /^https:\/\/(www\.)?(youtube\.com|youtu\.be)\//.test(result.videoUrl) ? (
                 <iframe
                   src={result.videoUrl.replace('watch?v=', 'embed/')}
                   className="w-full h-full"
+                  sandbox="allow-scripts allow-same-origin"
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                   allowFullScreen
                 />

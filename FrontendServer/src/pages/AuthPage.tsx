@@ -137,19 +137,6 @@ export default function AuthPage() {
           )}
           {!telegramState && <div ref={telegramScriptRef} />}
 
-          {import.meta.env.DEV && (
-            <>
-              <div className="mt-4 border-t border-neutral-200 pt-4">
-                <button
-                  onClick={() => { window.location.href = '/api/v1/auth/dev-login' }}
-                  className="inline-flex items-center justify-center gap-2 w-full h-10 px-4 text-sm font-medium rounded-lg bg-amber-500 text-white hover:bg-amber-600 transition"
-                >
-                  Dev Login (superuser)
-                </button>
-              </div>
-            </>
-          )}
-
           <div className="mt-6 border-t border-neutral-200" />
           <p className="mt-4 text-xs text-neutral-500 text-center">
             Регистрируясь, вы соглашаетесь с&nbsp;условиями использования&nbsp;сервиса

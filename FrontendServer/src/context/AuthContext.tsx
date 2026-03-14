@@ -41,6 +41,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await fetchMe()
       } catch {
         setUser(null)
+      } finally {
         setLoading(false)
       }
     }

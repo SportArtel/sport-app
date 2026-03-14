@@ -160,28 +160,6 @@ export async function logout(
 }
 
 // ---------------------------------------------------------------------------
-// GET /auth/dev-login  (development only)
-// ---------------------------------------------------------------------------
-
-export async function devLogin(
-  this: FastifyInstance,
-  request: FastifyRequest,
-  reply: FastifyReply,
-) {
-  if (env.NODE_ENV === 'production') {
-    return Errors.FORBIDDEN(reply)
-  }
-
-  const { user, accessToken, refreshTokenRaw } = await svc.getOrCreateDevSuperuser(this)
-
-  svc.setRefreshCookie(this, reply, refreshTokenRaw)
-
-  const params = new URLSearchParams({ token: accessToken })
-  if (!user.fullName) params.set('hint', 'Dev Superuser')
-  return reply.redirect(`${env.FRONTEND_URL}/auth/callback?${params.toString()}`)
-}
-
-// ---------------------------------------------------------------------------
 // GET /auth/me
 // ---------------------------------------------------------------------------
 

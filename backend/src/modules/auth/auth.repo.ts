@@ -5,6 +5,7 @@ export type UserRow = {
   fullName: string
   avatarUrl: string | null
   deletedAt: Date | null
+  bannedAt: Date | null
   roles: { role: { name: string } }[]
 }
 

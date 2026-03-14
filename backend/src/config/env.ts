@@ -17,8 +17,8 @@ export const env = {
   JWT_ACCESS_TTL_SEC: parseInt(optional('JWT_ACCESS_TTL_SEC', '900'), 10),
   JWT_REFRESH_TTL_SEC: parseInt(optional('JWT_REFRESH_TTL_SEC', String(60 * 60 * 24 * 30)), 10),
 
-  GOOGLE_CLIENT_ID: optional('GOOGLE_CLIENT_ID', '636277233614-j9b0tjd056ah4a9h66palfs7h2i92kn8.apps.googleusercontent.com'),
-  GOOGLE_CLIENT_SECRET: optional('GOOGLE_CLIENT_SECRET', '***REMOVED***'),
+  GOOGLE_CLIENT_ID: optional('GOOGLE_CLIENT_ID', ''),
+  GOOGLE_CLIENT_SECRET: optional('GOOGLE_CLIENT_SECRET', ''),
   GOOGLE_REDIRECT_URI: optional('GOOGLE_REDIRECT_URI', 'http://localhost:3000/api/v1/auth/oauth/google/callback'),
 
   TELEGRAM_BOT_TOKEN: optional('TELEGRAM_BOT_TOKEN', ''),

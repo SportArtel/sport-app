@@ -1,8 +1,16 @@
-my_files/images/
+my_files/
 node_modules
-backend/node_modules
+dist
+
 # Environment variables
-################################################
 .env
 .env.*
 !.env.example
+
+# IDE / tools
+.vscode/
+.claude/
+memory/
+
+# OS
+*Zone.Identifier
