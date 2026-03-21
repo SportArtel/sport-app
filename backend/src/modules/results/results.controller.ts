@@ -2,6 +2,7 @@ import type { FastifyRequest, FastifyReply, FastifyInstance } from 'fastify'
 import { Errors } from '../../common/http/errors.js'
 import { sendOk, sendCreated } from '../../common/http/reply.js'
 import * as repo from './results.repo.js'
+import { saveAndConvertVideo, getVideoUrl, deleteVideo } from '../../services/video.service.js'
 
 type VideoInput = {
   provider?: string; externalId?: string; url?: string
@@ -120,6 +121,50 @@ export async function listResults(this: FastifyInstance, request: FastifyRequest
     })),
     page: { limit, nextCursor: hasMore ? String(page[page.length - 1].id) : null },
   })
+}
+
+export async function uploadVideo(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string } }>, reply: FastifyReply) {
+  const tournamentId = parseInt(request.params.tournamentId, 10)
+  const payload      = request.user as { sub: number }
+  const t = await this.prisma.tournament.findFirst({ where: { id: tournamentId, deletedAt: null } })
+  if (!t) return Errors.TOURNAMENT_NOT_FOUND(reply)
+  if (t.status !== 'active') return Errors.TOURNAMENT_IMMUTABLE(reply)
+  const now = new Date()
+  if (now > t.submissionCloseAt) return Errors.SUBMISSION_WINDOW_CLOSED(reply)
+  const p = await this.prisma.participation.findUnique({ where: { tournamentId_userId: { tournamentId, userId: payload.sub } } })
+  if (!p || p.leftAt) return Errors.NOT_PARTICIPATING(reply)
+  const r = await repo.findResultByParticipation(this.prisma, p.id)
+  if (!r) return Errors.RESULT_NOT_FOUND(reply)
+
+  const file = await request.file()
+  if (!file) return reply.status(400).send({ status: 400, code: 'NO_FILE', detail: 'No video file provided' })
+  if (!file.mimetype.startsWith('video/')) return reply.status(400).send({ status: 400, code: 'INVALID_TYPE', detail: 'File must be a video' })
+
+  try {
+    // Delete old video if exists
+    if (r.videoUrl) {
+      const oldFileName = r.videoUrl.split('/').pop()
+      if (oldFileName) await deleteVideo(oldFileName)
+    }
+
+    const meta = JSON.parse(await saveAndConvertVideo(file, r.id))
+    const videoUrl = getVideoUrl(meta.fileName)
+
+    const updated = await repo.updateResultVideo(this.prisma, r.id, {
+      videoUrl,
+      videoDurationSec: meta.durationSec,
+      videoUploadedAt: new Date(),
+      isVideoEdited: !!r.videoUrl,
+      videoEditedAt: r.videoUrl ? new Date() : undefined,
+    })
+    return sendOk(reply, { ...toResultDto(updated), videoUrl })
+  } catch (err: unknown) {
+    if (err instanceof Error && err.message === 'FILE_TOO_LARGE') {
+      return reply.status(413).send({ status: 413, code: 'FILE_TOO_LARGE', detail: 'Video file exceeds 500 MB limit' })
+    }
+    request.log.error(err, 'Video upload failed')
+    return reply.status(500).send({ status: 500, code: 'UPLOAD_FAILED', detail: 'Video processing failed' })
+  }
 }
 
 export async function adminAdjustResult(this: FastifyInstance, request: FastifyRequest<{ Params: { resultId: string }; Body: { finalRepetitions: number; reason: string } }>, reply: FastifyReply) {

@@ -28,7 +28,7 @@ export async function updateResultVideo(
   data: {
     videoProvider?: string; videoExternalId?: string; videoUrl?: string
     videoDurationSec?: number; videoUploadedAt?: Date; videoContentHash?: string
-    isVideoEdited: boolean; videoEditedAt: Date
+    isVideoEdited?: boolean; videoEditedAt?: Date
   },
 ) {
   return prisma.result.update({ where: { id }, data })

@@ -5,6 +5,7 @@ import authPlugin     from './plugins/auth.plugin.js'
 import corsPlugin     from './plugins/cors.plugin.js'
 import swaggerPlugin  from './plugins/swagger.plugin.js'
 import rateLimitPlugin from './plugins/rateLimit.plugin.js'
+import multipartPlugin from './plugins/multipart.plugin.js'
 
 import { authRoutes }           from './modules/auth/index.js'
 import { usersRoutes }          from './modules/users/index.js'
@@ -27,6 +28,7 @@ export async function buildApp() {
   await app.register(corsPlugin)
   await app.register(swaggerPlugin)
   await app.register(rateLimitPlugin)
+  await app.register(multipartPlugin)
 
   // Routes
   await app.register(authRoutes)
