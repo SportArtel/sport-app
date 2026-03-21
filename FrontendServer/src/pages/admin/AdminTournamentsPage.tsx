@@ -5,11 +5,10 @@ import { api } from '@/lib/api'
 import type { AdminTournamentItem, PaginatedResponse, Exercise } from '@/types'
 
 const statusLabels: Record<string, { label: string; classes: string }> = {
-  draft:               { label: 'Черновик', classes: 'bg-amber-100 text-amber-700' },
-  registration_open:   { label: 'Открыт',  classes: 'bg-blue-100 text-blue-700' },
-  registration_closed: { label: 'Закрыт',  classes: 'bg-neutral-100 text-neutral-700' },
-  active:              { label: 'Идёт',    classes: 'bg-emerald-100 text-emerald-700' },
-  finished:            { label: 'Завершён', classes: 'bg-neutral-100 text-neutral-700' },
+  draft:    { label: 'Черновик',     classes: 'bg-amber-100 text-amber-700' },
+  upcoming: { label: 'Предстоящий', classes: 'bg-blue-100 text-blue-700' },
+  active:   { label: 'Активный',    classes: 'bg-emerald-100 text-emerald-700' },
+  finished: { label: 'Завершённый', classes: 'bg-neutral-100 text-neutral-700' },
 }
 
 function formatDate(iso: string): string {
@@ -73,9 +72,9 @@ export default function AdminTournamentsPage() {
               <select value={status} onChange={(e) => setStatus(e.target.value)} className="h-10 w-44 rounded-lg border border-neutral-200 bg-white px-3 text-sm text-neutral-900">
                 <option value="">Все статусы</option>
                 <option value="draft">Черновик</option>
-                <option value="registration_open">Открыт</option>
-                <option value="active">Идёт</option>
-                <option value="finished">Завершён</option>
+                <option value="upcoming">Предстоящий</option>
+                <option value="active">Активный</option>
+                <option value="finished">Завершённый</option>
               </select>
             </div>
             <div className="space-y-1.5">

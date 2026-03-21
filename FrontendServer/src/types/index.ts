@@ -55,8 +55,7 @@ export interface Exercise {
 
 export type TournamentStatus =
   | 'draft'
-  | 'registration_open'
-  | 'registration_closed'
+  | 'upcoming'
   | 'active'
   | 'finished'
 

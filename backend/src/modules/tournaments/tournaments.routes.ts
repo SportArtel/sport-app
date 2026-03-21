@@ -3,7 +3,7 @@ import { requireAuth, requireRole } from '../../common/auth/guards.js'
 import { CreateTournamentBodySchema, PatchTournamentBodySchema, PatchTeamBodySchema } from './tournaments.schemas.js'
 import {
   listTournaments, getTournament, createTournament, patchTournament, deleteTournament,
-  openRegistration, closeRegistration, startTournament, finishTournament,
+  publishTournament, startTournament, finishTournament,
   getLeaderboard, getTeams, patchTeam,
 } from './tournaments.controller.js'
 
@@ -33,16 +33,10 @@ export default async function tournamentsRoutes(app: FastifyInstance) {
     handler:    deleteTournament.bind(app) as RouteHandlerMethod,
   })
 
-  app.post(`${pre}/tournaments/:tournamentId/registration/open`, {
+  app.post(`${pre}/tournaments/:tournamentId/publish`, {
     schema: { tags: ['tournaments'], security: [{ bearerAuth: [] }] },
     preHandler: requireRole('admin', 'superuser'),
-    handler:    openRegistration.bind(app) as RouteHandlerMethod,
-  })
-
-  app.post(`${pre}/tournaments/:tournamentId/registration/close`, {
-    schema: { tags: ['tournaments'], security: [{ bearerAuth: [] }] },
-    preHandler: requireRole('admin', 'superuser'),
-    handler:    closeRegistration.bind(app) as RouteHandlerMethod,
+    handler:    publishTournament.bind(app) as RouteHandlerMethod,
   })
 
   app.post(`${pre}/tournaments/:tournamentId/start`, {

@@ -19,8 +19,7 @@ enum UserStatus {
 
 enum TournamentStatus {
   draft
-  registration_open
-  registration_closed
+  upcoming
   active
   finished
 }

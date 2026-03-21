@@ -70,7 +70,7 @@ export async function patchTournament(this: FastifyInstance, request: FastifyReq
   const t  = await repo.findTournamentRaw(this.prisma, id)
   if (!t) return Errors.TOURNAMENT_NOT_FOUND(reply)
   const b = request.body
-  const validStatuses = ['draft', 'registration_open', 'registration_closed', 'active', 'finished']
+  const validStatuses = ['draft', 'upcoming', 'active', 'finished']
   if (b.status !== undefined && !validStatuses.includes(b.status)) return Errors.VALIDATION_ERROR(reply, 'Invalid status')
   const data: Record<string, unknown> = {}
   if (b.title !== undefined)            data.title            = b.title
@@ -96,24 +96,14 @@ export async function deleteTournament(this: FastifyInstance, request: FastifyRe
   return sendNoContent(reply)
 }
 
-// POST /api/v1/tournaments/:tournamentId/registration/open
-export async function openRegistration(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string } }>, reply: FastifyReply) {
+// POST /api/v1/tournaments/:tournamentId/publish
+export async function publishTournament(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string } }>, reply: FastifyReply) {
   const id = parseInt(request.params.tournamentId, 10)
   const t  = await repo.findTournamentRaw(this.prisma, id)
   if (!t) return Errors.TOURNAMENT_NOT_FOUND(reply)
-  if (!svc.canTransition(t.status, 'registration_open')) return Errors.INVALID_STATUS_TRANSITION(reply)
-  await repo.updateTournament(this.prisma, id, { status: 'registration_open' })
-  return sendOk(reply, { tournamentId: id, status: 'registration_open' })
-}
-
-// POST /api/v1/tournaments/:tournamentId/registration/close
-export async function closeRegistration(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string } }>, reply: FastifyReply) {
-  const id = parseInt(request.params.tournamentId, 10)
-  const t  = await repo.findTournamentRaw(this.prisma, id)
-  if (!t) return Errors.TOURNAMENT_NOT_FOUND(reply)
-  if (!svc.canTransition(t.status, 'registration_closed')) return Errors.INVALID_STATUS_TRANSITION(reply)
-  await repo.updateTournament(this.prisma, id, { status: 'registration_closed' })
-  return sendOk(reply, { tournamentId: id, status: 'registration_closed' })
+  if (!svc.canTransition(t.status, 'upcoming')) return Errors.INVALID_STATUS_TRANSITION(reply)
+  await repo.updateTournament(this.prisma, id, { status: 'upcoming' })
+  return sendOk(reply, { tournamentId: id, status: 'upcoming' })
 }
 
 // POST /api/v1/tournaments/:tournamentId/start

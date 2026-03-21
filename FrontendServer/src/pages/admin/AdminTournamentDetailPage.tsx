@@ -5,11 +5,10 @@ import { api } from '@/lib/api'
 import type { TournamentDetail, PaginatedResponse, AdminUserItem, Exercise } from '@/types'
 
 const statusLabels: Record<string, { label: string; classes: string }> = {
-  draft:               { label: 'Черновик', classes: 'bg-amber-100 text-amber-700' },
-  registration_open:   { label: 'Открыт',  classes: 'bg-blue-100 text-blue-700' },
-  registration_closed: { label: 'Закрыт',  classes: 'bg-neutral-100 text-neutral-700' },
-  active:              { label: 'Идёт',    classes: 'bg-emerald-100 text-emerald-700' },
-  finished:            { label: 'Завершён', classes: 'bg-neutral-100 text-neutral-700' },
+  draft:    { label: 'Черновик',     classes: 'bg-amber-100 text-amber-700' },
+  upcoming: { label: 'Предстоящий', classes: 'bg-blue-100 text-blue-700' },
+  active:   { label: 'Активный',    classes: 'bg-emerald-100 text-emerald-700' },
+  finished: { label: 'Завершённый', classes: 'bg-neutral-100 text-neutral-700' },
 }
 
 interface ParticipantItem {
@@ -173,10 +172,9 @@ export default function AdminTournamentDetailPage() {
             className={`h-8 rounded-full px-3 text-xs font-medium border-0 cursor-pointer ${st.classes}`}
           >
             <option value="draft">Черновик</option>
-            <option value="registration_open">Открыт</option>
-            <option value="registration_closed">Закрыт</option>
-            <option value="active">Идёт</option>
-            <option value="finished">Завершён</option>
+            <option value="upcoming">Предстоящий</option>
+            <option value="active">Активный</option>
+            <option value="finished">Завершённый</option>
           </select>
           <button
             onClick={() => { if (confirm('Удалить турнир?')) deleteMut.mutate() }}

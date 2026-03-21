@@ -71,7 +71,7 @@ export const PatchTournamentBodySchema = {
     submissionOpenAt:  { type: 'string', format: 'date-time' },
     submissionCloseAt: { type: 'string', format: 'date-time' },
     scoringMethod:     { type: 'string', enum: ['SUM', 'AVERAGE'] },
-    status:            { type: 'string', enum: ['draft', 'registration_open', 'registration_closed', 'active', 'finished'] },
+    status:            { type: 'string', enum: ['draft', 'upcoming', 'active', 'finished'] },
   },
   additionalProperties: false,
 } as const

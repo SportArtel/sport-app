@@ -9,7 +9,7 @@ import type { TournamentListItem, TournamentDetail, PaginatedResponse } from '@/
 
 type Tab = 'upcoming' | 'active' | 'finished'
 
-const STATUS_UPCOMING = ['registration_open', 'registration_closed']
+const STATUS_UPCOMING = ['upcoming']
 const STATUS_ACTIVE = ['active']
 const STATUS_FINISHED = ['finished']
 
@@ -107,7 +107,7 @@ function UpcomingCard({ t }: { t: TournamentListItem }) {
   const teams = detail?.teams ?? []
   const teamA = teams.find((tm) => tm.ordinal === 0)
   const teamB = teams.find((tm) => tm.ordinal === 1)
-  const isRegistrationOpen = t.status === 'registration_open'
+  const isRegistrationOpen = t.status === 'upcoming'
 
   const borderClass = myParticipation
     ? myParticipation.teamOrdinal === 0

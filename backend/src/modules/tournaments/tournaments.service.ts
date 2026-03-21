@@ -59,11 +59,10 @@ export function buildPage<T>(items: T[], toDto: (item: T) => unknown, getId: (it
 }
 
 const TRANSITIONS: Record<TournamentStatus, TournamentStatus[]> = {
-  draft:               ['registration_open'],
-  registration_open:   ['registration_closed', 'active'],
-  registration_closed: ['active'],
-  active:              ['finished'],
-  finished:            [],
+  draft:    ['upcoming'],
+  upcoming: ['active'],
+  active:   ['finished'],
+  finished: [],
 }
 
 export function canTransition(from: TournamentStatus, to: TournamentStatus): boolean {
