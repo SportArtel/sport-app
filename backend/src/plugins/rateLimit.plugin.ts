@@ -7,6 +7,6 @@ export default fp(async (app: FastifyInstance) => {
     global:       true,
     max:          120,
     timeWindow:   '1 minute',
-    keyGenerator: (req) => req.ip,
+    keyGenerator: (req) => req.headers['x-real-ip'] as string || req.ip,
   })
 })
