@@ -8,13 +8,20 @@ export async function joinTournament(this: FastifyInstance, request: FastifyRequ
   const payload      = request.user as { sub: number }
   const t = await this.prisma.tournament.findFirst({ where: { id: tournamentId, deletedAt: null } })
   if (!t) return Errors.TOURNAMENT_NOT_FOUND(reply)
-  if (t.status !== 'registration_open') return Errors.TOURNAMENT_NOT_OPEN(reply)
+  if (t.status !== 'upcoming') return Errors.TOURNAMENT_NOT_OPEN(reply)
   const user = await this.prisma.user.findUnique({ where: { id: payload.sub } })
   if (!user || user.bannedAt) return Errors.USER_BANNED(reply)
   const team = await this.prisma.team.findFirst({ where: { id: request.body.teamId, tournamentId } })
   if (!team) return Errors.TEAM_NOT_FOUND(reply)
   const existing = await repo.findParticipation(this.prisma, tournamentId, payload.sub)
-  if (existing) return Errors.ALREADY_PARTICIPATING(reply)
+  if (existing && !existing.leftAt) return Errors.ALREADY_PARTICIPATING(reply)
+  if (existing && existing.leftAt) {
+    const p = await repo.updateParticipation(this.prisma, existing.id, { teamId: request.body.teamId, leftAt: null })
+    return sendOk(reply, {
+      id: p.id, tournamentId: p.tournamentId, userId: p.userId,
+      teamId: p.teamId, joinedAt: p.joinedAt.toISOString(),
+    })
+  }
   const p = await repo.createParticipation(this.prisma, tournamentId, payload.sub, request.body.teamId)
   return sendCreated(reply, {
     id: p.id, tournamentId: p.tournamentId, userId: p.userId,
