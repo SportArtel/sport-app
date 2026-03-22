@@ -70,12 +70,16 @@ export async function changeRole(this: FastifyInstance, request: FastifyRequest<
   if (!u) return Errors.USER_NOT_FOUND(reply)
   const validRoles = ['user', 'admin', 'superuser']
   if (!validRoles.includes(request.body.role)) return Errors.VALIDATION_ERROR(reply, 'Invalid role')
-  const role = await this.prisma.role.findFirst({ where: { name: request.body.role } })
-  if (!role) return Errors.VALIDATION_ERROR(reply, 'Role not found in DB')
-  await this.prisma.$transaction([
-    this.prisma.userRole.deleteMany({ where: { userId: id } }),
-    this.prisma.userRole.create({ data: { userId: id, roleId: role.id } }),
-  ])
+  if (request.body.role === 'user') {
+    await this.prisma.userRole.deleteMany({ where: { userId: id } })
+  } else {
+    const role = await this.prisma.role.findFirst({ where: { name: request.body.role } })
+    if (!role) return Errors.VALIDATION_ERROR(reply, 'Role not found in DB')
+    await this.prisma.$transaction([
+      this.prisma.userRole.deleteMany({ where: { userId: id } }),
+      this.prisma.userRole.create({ data: { userId: id, roleId: role.id } }),
+    ])
+  }
   const updated = await this.prisma.user.findUnique({ where: { id }, include: { roles: { include: { role: true } } } })
   return sendOk(reply, toUserDto(updated!))
 }
