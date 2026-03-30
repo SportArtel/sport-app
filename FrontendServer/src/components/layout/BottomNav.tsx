@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'react-router-dom'
-import { TrophyIcon, ChartBarIcon, UserIcon } from '@/components/ui/Icons'
+import { TrophyIcon, ChartBarIcon, UserIcon, ChatBubbleIcon } from '@/components/ui/Icons'
 
 export default function BottomNav() {
   const { pathname } = useLocation()
@@ -14,6 +14,15 @@ export default function BottomNav() {
     <nav className="fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-neutral-200 lg:static lg:z-auto lg:mt-auto">
       {/* Mobile: vertical icon tabs */}
       <div className="flex lg:hidden">
+        <a
+          href="https://t.me/fizkultura_vmeste_app"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex-1 flex flex-col items-center justify-center py-2 gap-0.5 text-neutral-400 hover:text-neutral-700 transition"
+        >
+          <ChatBubbleIcon className="h-5 w-5" />
+          <span className="text-xs font-medium">Связь</span>
+        </a>
         {links.map(({ to, label, icon: Icon }) => {
           const active = pathname.startsWith(to)
           return (
@@ -33,7 +42,15 @@ export default function BottomNav() {
 
       {/* Desktop: horizontal footer */}
       <div className="hidden lg:flex max-w-6xl mx-auto px-8 py-4 items-center justify-between">
-        <span className="text-sm text-neutral-400">SportApp</span>
+        <a
+          href="https://t.me/fizkultura_vmeste_app"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex items-center gap-1.5 text-sm font-medium text-neutral-400 hover:text-neutral-700 transition"
+        >
+          <ChatBubbleIcon className="h-4 w-4" />
+          Написать разработчикам
+        </a>
         <div className="flex items-center gap-6">
           {links.map(({ to, label, icon: Icon }) => {
             const active = pathname.startsWith(to)
