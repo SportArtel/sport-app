@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useState, useRef } from 'react'
 import { useQuery, useMutation } from 'react-query'
 import MainLayout from '@/components/layout/MainLayout'
-import { PencilIcon } from '@/components/ui/Icons'
+import { PencilIcon, CameraIcon } from '@/components/ui/Icons'
 import { api, setAccessToken } from '@/lib/api'
 import { useAuth } from '@/context/AuthContext'
 import type { Achievement, UserProfile } from '@/types'
@@ -168,6 +168,16 @@ export default function ProfilePage() {
 
   const [showEditModal, setShowEditModal] = useState(false)
   const [showDeleteModal, setShowDeleteModal] = useState(false)
+  const avatarInputRef = useRef<HTMLInputElement>(null)
+
+  const avatarMutation = useMutation(
+    async (file: File) => {
+      const formData = new FormData()
+      formData.append('avatar', file)
+      await api.post('/me/avatar', formData)
+    },
+    { onSuccess: () => refetchAuth() },
+  )
 
   const { data: achievements } = useQuery<{ items: Achievement[] }>(
     ['myAchievements'],
@@ -242,11 +252,32 @@ export default function ProfilePage() {
         <div className="flex flex-col sm:flex-row items-center sm:items-start gap-5">
 
           {/* Аватар */}
-          <div className="relative flex-shrink-0">
-            <img
-              src={avatarSrc}
-              alt={displayName}
-              className="h-24 w-24 sm:h-28 sm:w-28 rounded-full object-cover"
+          <div className="relative flex-shrink-0 group">
+            <button
+              type="button"
+              onClick={() => avatarInputRef.current?.click()}
+              disabled={avatarMutation.isLoading}
+              className="relative rounded-full overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:opacity-50"
+            >
+              <img
+                src={avatarSrc}
+                alt={displayName}
+                className="h-24 w-24 sm:h-28 sm:w-28 rounded-full object-cover"
+              />
+              <div className="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition flex items-center justify-center">
+                <CameraIcon className="h-7 w-7 text-white opacity-0 group-hover:opacity-100 transition" />
+              </div>
+            </button>
+            <input
+              ref={avatarInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0]
+                if (file) avatarMutation.mutate(file)
+                e.target.value = ''
+              }}
             />
           </div>
 
