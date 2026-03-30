@@ -1,8 +1,16 @@
 import type { FastifyRequest, FastifyReply, FastifyInstance } from 'fastify'
+import { randomUUID } from 'crypto'
+import { mkdir, unlink } from 'fs/promises'
+import { join, extname } from 'path'
+import { pipeline } from 'stream/promises'
+import { createWriteStream } from 'fs'
 import { Errors } from '../../common/http/errors.js'
 import { sendOk } from '../../common/http/reply.js'
 import * as repo from './users.repo.js'
 import * as svc from './users.service.js'
+
+const BASE_UPLOADS = process.env.UPLOADS_DIR || '/opt/sport/uploads/videos'
+const AVATARS_DIR = join(BASE_UPLOADS, '..', 'avatars')
 
 // ---------------------------------------------------------------------------
 // GET /api/v1/me
@@ -49,6 +57,48 @@ export async function patchMe(
   if (age         !== undefined) data.age  = age || null
 
   const user = await repo.updateUser(this.prisma, payload.sub, data)
+
+  return sendOk(reply, svc.toOwnProfileDto(user, payload.role))
+}
+
+// ---------------------------------------------------------------------------
+// POST /api/v1/me/avatar
+// ---------------------------------------------------------------------------
+
+export async function uploadAvatar(
+  this: FastifyInstance,
+  request: FastifyRequest,
+  reply: FastifyReply,
+) {
+  const payload = request.user as { sub: number; role: string }
+
+  const file = await request.file()
+  if (!file || !file.mimetype.startsWith('image/')) {
+    return Errors.VALIDATION_ERROR(reply, 'Image file is required')
+  }
+
+  await mkdir(AVATARS_DIR, { recursive: true })
+
+  const ext = extname(file.filename) || '.jpg'
+  const fileName = `${payload.sub}_${randomUUID()}${ext}`
+  const filePath = join(AVATARS_DIR, fileName)
+
+  await pipeline(file.file, createWriteStream(filePath))
+
+  if (file.file.truncated) {
+    await unlink(filePath).catch(() => {})
+    return Errors.VALIDATION_ERROR(reply, 'File too large (max 5 MB)')
+  }
+
+  // Delete old avatar file if it was a local upload
+  const oldUser = await repo.findUserById(this.prisma, payload.sub)
+  if (oldUser?.avatarUrl?.startsWith('/uploads/avatars/')) {
+    const oldFile = oldUser.avatarUrl.replace('/uploads/avatars/', '')
+    await unlink(join(AVATARS_DIR, oldFile)).catch(() => {})
+  }
+
+  const avatarUrl = `/uploads/avatars/${fileName}`
+  const user = await repo.updateUser(this.prisma, payload.sub, { avatarUrl })
 
   return sendOk(reply, svc.toOwnProfileDto(user, payload.role))
 }

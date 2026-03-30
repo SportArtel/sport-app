@@ -1,5 +1,7 @@
+import { join } from 'path'
 import Fastify from 'fastify'
 import fastifyCookie from '@fastify/cookie'
+import fastifyStatic from '@fastify/static'
 import prismaPlugin   from './plugins/prisma.plugin.js'
 import authPlugin     from './plugins/auth.plugin.js'
 import corsPlugin     from './plugins/cors.plugin.js'
@@ -29,6 +31,15 @@ export async function buildApp() {
   await app.register(swaggerPlugin)
   await app.register(rateLimitPlugin)
   await app.register(multipartPlugin)
+
+  const uploadsRoot = process.env.UPLOADS_DIR
+    ? join(process.env.UPLOADS_DIR, '..')
+    : '/opt/sport/uploads'
+  await app.register(fastifyStatic, {
+    root: uploadsRoot,
+    prefix: '/uploads/',
+    decorateReply: false,
+  })
 
   // Routes
   await app.register(authRoutes)

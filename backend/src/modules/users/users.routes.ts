@@ -9,6 +9,7 @@ import {
 import {
   getMe,
   patchMe,
+  uploadAvatar,
   deleteMe,
   getTopUsers,
   getUserById,
@@ -38,6 +39,16 @@ export default async function usersRoutes(app: FastifyInstance) {
     },
     preHandler: requireAuth,
     handler:    patchMe.bind(app) as RouteHandlerMethod,
+  })
+
+  // POST /me/avatar  (upload avatar image)
+  app.post(`${prefix}/me/avatar`, {
+    schema: {
+      tags:     ['users'],
+      security: [{ bearerAuth: [] }],
+    },
+    preHandler: requireAuth,
+    handler:    uploadAvatar.bind(app),
   })
 
   // DELETE /me  (soft-delete own account)
