@@ -18,6 +18,12 @@ interface ResultDetail {
   user: { id: number; displayName: string | null; avatarUrl: string | null }
 }
 
+interface VotesData {
+  myVote: { type: 'LIKE' | 'DISLIKE'; reasonCode?: string } | null
+  counts: { likes: number; dislikes: number }
+  voters: { id: number; displayName: string | null; avatarUrl: string | null }[]
+}
+
 type ReportType = 'wrong_reps' | 'wrong_form' | 'violation' | null
 
 export default function ProofViewPage() {
@@ -28,7 +34,6 @@ export default function ProofViewPage() {
   const [dislikeMenuOpen, setDislikeMenuOpen] = useState(false)
   const [reportType, setReportType] = useState<ReportType>(null)
   const [reportValue, setReportValue] = useState('')
-  const [voted, setVoted] = useState<'like' | 'dislike' | null>(null)
 
   const { data: result } = useQuery<ResultDetail>(
     ['result', resultId],
@@ -39,18 +44,29 @@ export default function ProofViewPage() {
     { enabled: !!resultId },
   )
 
+  const { data: votesData, refetch: refetchVotes } = useQuery<VotesData>(
+    ['votes', resultId],
+    async () => {
+      const res = await api.get(`/results/${resultId}/votes`)
+      return res.data
+    },
+    { enabled: !!resultId && !!user },
+  )
+
+  const voted = votesData?.myVote?.type === 'LIKE' ? 'like' : votesData?.myVote?.type === 'DISLIKE' ? 'dislike' : null
+
   const likeMutation = useMutation(
     async () => {
       await api.put(`/results/${resultId}/vote`, { type: 'LIKE' })
     },
-    { onSuccess: () => { setVoted('like'); setDislikeMenuOpen(false) } },
+    { onSuccess: () => { refetchVotes(); setDislikeMenuOpen(false) } },
   )
 
   const dislikeMutation = useMutation(
     async ({ reasonCode, comment }: { reasonCode: string; comment: string }) => {
       await api.put(`/results/${resultId}/vote`, { type: 'DISLIKE', reasonCode, comment })
     },
-    { onSuccess: () => setVoted('dislike') },
+    { onSuccess: () => refetchVotes() },
   )
 
   const reportMutation = useMutation(
@@ -180,7 +196,7 @@ export default function ProofViewPage() {
           </div>
 
           {/* Лайк / дизлайк */}
-          {user && voted === null && (
+          {user && result && result.userId !== user.id && (
             <div className="rounded-xl border border-neutral-200 bg-white shadow-sm p-4 sm:p-5">
               <div className="text-sm font-medium text-neutral-900 mb-3">Ваша оценка</div>
               <div className="flex gap-3">
@@ -188,21 +204,34 @@ export default function ProofViewPage() {
                   type="button"
                   onClick={() => likeMutation.mutate()}
                   disabled={likeMutation.isLoading}
-                  className="flex-1 inline-flex items-center justify-center gap-2 h-11 px-4 text-sm font-medium rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 disabled:opacity-50"
+                  className={`flex-1 inline-flex items-center justify-center gap-2 h-11 px-4 text-sm font-medium rounded-lg border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:opacity-50 ${
+                    voted === 'like'
+                      ? 'bg-emerald-600 text-white border-emerald-600 focus-visible:ring-emerald-500'
+                      : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 focus-visible:ring-emerald-500'
+                  }`}
                 >
                   <HandThumbUpIcon className="h-5 w-5" />
-                  Лайк
+                  {voted === 'like' ? 'Вы лайкнули' : 'Лайк'}
+                  {votesData && votesData.counts.likes > 0 && (
+                    <span className={`text-xs ml-1 ${voted === 'like' ? 'text-emerald-200' : 'text-emerald-500'}`}>
+                      {votesData.counts.likes}
+                    </span>
+                  )}
                 </button>
 
                 <div className="flex-1 relative">
                   <button
                     type="button"
-                    onClick={openDislikeMenu}
-                    className="w-full inline-flex items-center justify-center gap-2 h-11 px-4 text-sm font-medium rounded-lg bg-red-50 text-red-700 border border-red-200 hover:bg-red-100 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2"
+                    onClick={voted === 'dislike' ? undefined : openDislikeMenu}
+                    className={`w-full inline-flex items-center justify-center gap-2 h-11 px-4 text-sm font-medium rounded-lg border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${
+                      voted === 'dislike'
+                        ? 'bg-red-600 text-white border-red-600 focus-visible:ring-red-500'
+                        : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100 focus-visible:ring-red-500'
+                    }`}
                   >
                     <HandThumbDownIcon className="h-5 w-5" />
-                    Дизлайк
-                    <ChevronDownIcon className="h-4 w-4 ml-auto" />
+                    {voted === 'dislike' ? 'Жалоба отправлена' : 'Дизлайк'}
+                    {voted !== 'dislike' && <ChevronDownIcon className="h-4 w-4 ml-auto" />}
                   </button>
 
                   {dislikeMenuOpen && (
@@ -225,15 +254,28 @@ export default function ProofViewPage() {
             </div>
           )}
 
-          {voted === 'like' && (
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-center text-sm text-emerald-700 font-medium">
-              Вы поставили лайк этому результату
-            </div>
-          )}
-
-          {voted === 'dislike' && (
-            <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-center text-sm text-red-700 font-medium">
-              Ваша жалоба отправлена на рассмотрение
+          {/* Список лайкнувших */}
+          {votesData && votesData.voters.length > 0 && (
+            <div className="rounded-xl border border-neutral-200 bg-white shadow-sm p-4 sm:p-5">
+              <div className="text-sm font-medium text-neutral-900 mb-3">
+                Оценили ({votesData.counts.likes} {votesData.counts.likes === 1 ? 'лайк' : votesData.counts.likes < 5 ? 'лайка' : 'лайков'}{votesData.counts.dislikes > 0 ? `, ${votesData.counts.dislikes} ${votesData.counts.dislikes === 1 ? 'жалоба' : votesData.counts.dislikes < 5 ? 'жалобы' : 'жалоб'}` : ''})
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {votesData.voters.map((voter) => (
+                  <Link
+                    key={voter.id}
+                    to={`/users/${voter.id}`}
+                    className="inline-flex items-center gap-2 rounded-full bg-neutral-50 border border-neutral-200 px-3 py-1.5 text-sm text-neutral-700 hover:bg-neutral-100 transition"
+                  >
+                    <img
+                      src={voter.avatarUrl ?? `https://ui-avatars.com/api/?name=${encodeURIComponent(voter.displayName ?? '?')}&background=6b7280&color=fff&size=24`}
+                      alt={voter.displayName ?? 'Пользователь'}
+                      className="h-5 w-5 rounded-full object-cover"
+                    />
+                    {voter.displayName ?? 'Пользователь'}
+                  </Link>
+                ))}
+              </div>
             </div>
           )}
 
@@ -264,6 +306,7 @@ export default function ProofViewPage() {
               {reportType === 'wrong_reps' ? (
                 <input
                   type="number"
+                  min="0"
                   value={reportValue}
                   onChange={(e) => setReportValue(e.target.value)}
                   placeholder="Введите число"
