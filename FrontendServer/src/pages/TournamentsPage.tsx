@@ -290,6 +290,14 @@ export default function TournamentsPage() {
                   {t.title}
                 </Link>
                 <p className="mt-1 text-sm text-neutral-600">{t.description}</p>
+                <div className="mt-3">
+                  <Link
+                    to={`/tournaments/${t.id}/active`}
+                    className="inline-flex items-center justify-center gap-2 h-9 px-4 text-sm font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 transition"
+                  >
+                    Перейти к турниру
+                  </Link>
+                </div>
               </div>
             )
           })}
@@ -316,6 +324,14 @@ export default function TournamentsPage() {
                 {t.title}
               </Link>
               <p className="mt-1 text-sm text-neutral-600">{t.description}</p>
+              <div className="mt-3">
+                <Link
+                  to={`/tournaments/${t.id}/finished`}
+                  className="inline-flex items-center justify-center gap-2 h-9 px-4 text-sm font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition"
+                >
+                  Посмотреть результаты
+                </Link>
+              </div>
             </div>
           ))}
         </div>

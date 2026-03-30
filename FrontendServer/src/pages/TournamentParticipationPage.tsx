@@ -50,7 +50,7 @@ export default function TournamentParticipationPage() {
     { enabled: !!id },
   )
 
-  const { data: myResult, isLoading: resultLoading } = useQuery<Result | null>(
+  const { data: myResult, isLoading: _resultLoading } = useQuery<Result | null>(
     ['myResult', id],
     async () => {
       try {
