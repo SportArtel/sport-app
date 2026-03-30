@@ -48,11 +48,15 @@ export async function upsertUserFromOAuth(
     })
 
     if (existing) {
-      // Update avatar if changed, but don't overwrite user-set name
+      // Keep user-uploaded avatar (local path); only update if user has no avatar or still uses provider avatar
+      const currentAvatar = existing.user.avatarUrl
+      const isLocalUpload = currentAvatar?.startsWith('/uploads/')
+      const newAvatar = isLocalUpload ? currentAvatar : (avatarUrl ?? currentAvatar)
+
       const user = await tx.user.update({
         where: { id: existing.userId },
         data: {
-          avatarUrl: avatarUrl ?? existing.user.avatarUrl,
+          avatarUrl: newAvatar,
         },
         include: { roles: { include: { role: true } } },
       })
