@@ -41,11 +41,11 @@ export default function TournamentUpcomingPage() {
     { enabled: !!user && !!tournament },
   )
 
-  // Fetch leaderboard participants for participant list
-  const { data: leaderboardData } = useQuery(
-    ['leaderboard', id],
+  // Fetch participations to render the participant list
+  const { data: participationsData } = useQuery(
+    ['participations', id],
     async () => {
-      const res = await api.get(`/tournaments/${id}/leaderboard`, { params: { limit: 50 } })
+      const res = await api.get(`/tournaments/${id}/participations`, { params: { limit: 200 } })
       return res.data
     },
     { enabled: !!id },
@@ -57,9 +57,9 @@ export default function TournamentUpcomingPage() {
   const teamA = tournament?.teams.find((tm) => tm.ordinal === 0)
   const teamB = tournament?.teams.find((tm) => tm.ordinal === 1)
 
-  const participants: Array<{ name: string; team: 'A' | 'B' }> = (leaderboardData?.items ?? []).map((e: any) => ({
-    name: e.user.displayName ?? 'Участник',
-    team: tournament?.teams.find((tm) => tm.id === e.teamId)?.ordinal === 0 ? 'A' : 'B',
+  const participants: Array<{ name: string; team: 'A' | 'B' }> = (participationsData?.items ?? []).map((p: any) => ({
+    name: p.user.displayName ?? 'Участник',
+    team: tournament?.teams.find((tm) => tm.id === p.teamId)?.ordinal === 0 ? 'A' : 'B',
   }))
 
   const teamAParticipants = participants.filter((p) => p.team === 'A')

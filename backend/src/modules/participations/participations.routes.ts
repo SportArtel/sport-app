@@ -1,5 +1,5 @@
 import type { FastifyInstance, RouteHandlerMethod } from 'fastify'
-import { requireAuth, requireRole } from '../../common/auth/guards.js'
+import { requireAuth } from '../../common/auth/guards.js'
 import { joinTournament, leaveTournament, switchTeam, listParticipations, getMyParticipation } from './participations.controller.js'
 
 export default async function participationsRoutes(app: FastifyInstance) {
@@ -31,7 +31,7 @@ export default async function participationsRoutes(app: FastifyInstance) {
 
   app.get(`${pre}/participations`, {
     schema: { tags: ['participations'], security: [{ bearerAuth: [] }] },
-    preHandler: requireRole('admin', 'superuser'),
+    preHandler: requireAuth,
     handler: listParticipations.bind(app) as RouteHandlerMethod,
   })
 }
