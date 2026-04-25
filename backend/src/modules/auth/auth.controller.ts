@@ -94,9 +94,16 @@ export async function telegramCallback(
   request: FastifyRequest<{ Querystring: Record<string, string> }>,
   reply: FastifyReply,
 ) {
+  const { state, ...telegramData } = request.query
+
+  const cookieState = request.cookies?.[COOKIE_OAUTH_STATE]
+  if (cookieState && state && cookieState !== state) {
+    return reply.redirect(`${env.FRONTEND_URL}/auth?error=telegram`)
+  }
+
   try {
     const { user, accessToken, refreshTokenRaw, isNew, oauthName } =
-      await svc.handleTelegramCallback(this, request.query)
+      await svc.handleTelegramCallback(this, telegramData)
 
     svc.setRefreshCookie(this, reply, refreshTokenRaw)
 
