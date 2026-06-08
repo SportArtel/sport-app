@@ -18,7 +18,7 @@ echo ">> Building backend..."
 ssh $SERVER "cd $REMOTE_DIR/backend && npm install && npx prisma generate && npx prisma migrate deploy && npm run build"
 
 echo ">> Building frontend..."
-ssh $SERVER "cd $REMOTE_DIR/FrontendServer && npm install && npm run build"
+ssh $SERVER "cd $REMOTE_DIR/frontend && npm install && npm run build"
 
 echo ">> Restarting services..."
 ssh $SERVER "systemctl restart sport-backend sport-frontend"
