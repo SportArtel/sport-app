@@ -1,257 +1,400 @@
-Описание страниц и UI — Спортивное веб-приложение
+# UI And Pages
 
-1. Страница авторизации (auth.html)
-Доступ: только для неавторизованных пользователей
-Содержимое:
+## Overview
 
-Логотип / название приложения
-Короткий слоган или описание проекта
-Кнопка "Войти через Telegram"
-Кнопка "Войти через Google"
+The current UI exists in `frontend/src/app` for routes and `frontend/src/views` for reusable screen components.
 
-Поведение:
+Keep public paths stable where practical. Internally, map them to Next.js App Router segments.
 
-Если пользователь уже авторизован — редирект в личный кабинет
-После первого входа (новый пользователь) — редирект на онбординг или сразу в личный кабинет
+## Global Navigation
 
+Authenticated user navigation:
 
-2. Онбординг (onboarding.html)
-Доступ: новый пользователь после первой авторизации
-Содержимое:
+- Tournaments
+- Top participants
+- Profile
+- Admin, only for `admin` and `superuser`
 
-Заголовок — например "Расскажи о себе"
-Поле "Имя" — обязательное
-Поле "Город" — по желанию
-Поле "Возраст" — по желанию
-Загрузка фото профиля — по желанию
+Mobile layout should keep the core actions reachable through a bottom navigation or equivalent compact navigation.
 
-Поведение:
+## Auth Page
 
-Имя и фото профиля предзаполняются автоматически из аккаунта Google или Telegram — пользователь может изменить их при желании
-Город и возраст всегда вводятся вручную — эти данные провайдеры не передают
-Кнопка "Продолжить" активна только если заполнено имя
-После заполнения — редирект в личный кабинет
-Возможность пропустить необязательные поля и заполнить их позже в настройках профиля
+Path: `/auth`
 
+Access:
 
-3. Список турниров (tournaments.html, tournaments_active.html, tournaments_finished.html)
-Доступ: авторизованные пользователи
-Содержимое:
-Турниры разделены на 3 вкладки:
-Предстоящие — турниры которые ещё не начались
+- unauthenticated users
 
-Карточка турнира: название, описание
-Если пользователь не записан: синяя кнопка "Записаться в команду A" и красная кнопка "Записаться в команду Б"
-Если пользователь уже записан в команду: карточка окрашивается в цвет команды (синий — команда A, красный — команда Б), надпись "Вы в команде A/Б", кнопка перехода в другую команду, кнопка "Покинуть турнир"
+Content:
 
-Активные — турниры которые проходят прямо сейчас
+- application name/logo
+- short product description
+- "Sign in with Telegram"
+- "Sign in with Google"
 
-Те же карточки, запись уже недоступна
-Отображается текущее состояние команд (количество участников)
+Behavior:
 
-Завершённые — прошедшие турниры
+- authenticated users are redirected to tournaments or profile
+- successful first login redirects to onboarding if required
+- successful returning login redirects to the authenticated area
 
-Карточка турнира: название, описание
-Победившая команда выделена
-Топ 3 участника с наибольшим количеством повторений
+## Auth Callback
 
+Path: `/auth/callback`
 
-4. Страница турнира (tournament_upcoming.html, tournament_active.html, tournament_finished.html)
-Доступ: авторизованные пользователи
-Открывается: по клику на карточку турнира из списка
+Purpose:
 
-Если турнир "Предстоящий":
+- complete OAuth handoff in the frontend
+- store access token in memory/session state
+- load current user
+- redirect based on onboarding state
 
-Название и описание турнира
-Упражнение которое нужно выполнить
-Обратный отсчёт до начала турнира
-Список заявившихся участников
-Круглая аватарка с рамкой синего или красного цвета в зависимости от команды
-Участники команды A — аватарка слева от текста, участники команды Б — аватарка справа
+## Onboarding
 
-Если турнир "Активный":
+Path: `/onboarding`
 
-Кнопка "Участвовать" — большая, в самом верху, видна только участникам турнира. Ведёт на вид участия в турнире
-Счёт между командами: команда A на синем фоне слева, команда Б на красном фоне справа
-Список участников которые уже выполнили упражнение:
+Access:
 
-Имя участника и количество повторений — текст синего цвета для команды A, красного для команды Б
-Круглая аватарка с рамкой синего или красного цвета в зависимости от команды
-Участники команды A — аватарка слева от текста, участники команды Б — аватарка справа
-По клику на участника открывается вид доказательства (количество повторений + видео)
+- authenticated users who still need required profile fields
 
+Fields:
 
+- name, required
+- city, optional
+- age, optional
+- avatar, optional
 
+Behavior:
 
-Если турнир "Завершённый":
+- provider name/avatar may be prefilled
+- continue action is disabled until name is valid
+- successful save redirects to tournaments or profile
 
-Победившая команда выделена
-Итоговый счёт команд
-Список всех участников отсортированный по количеству повторений
-Рядом с первым местом — золотая медаль, вторым — серебряная, третьим — бронзовая
+## Tournament List
 
+Path: `/tournaments`
 
-5. Участие в турнире (tournament_participation.html)
-Доступ: только участники записанные в турнир, только во время активного турнира
-Содержимое:
-Загрузка видео из галереи устройства
-Поле ввода количества повторений — вводится один раз, изменить нельзя
-Если видео было изменено после первой загрузки — отображается небольшая надпись "Видео изменено"
-Кнопка отправки результата
+Access:
 
+- authenticated and onboarded users
 
-6. Доказательство (proof_view.html, proof_view_no_modal.html)
-Доступ: все авторизованные пользователи
-Открывается: по клику на участнике из списка на странице турнира
-Содержимое:
+Tabs:
 
-Имя участника и количество повторений
-Видео участника загруженное для данного турнира
-Если видео было изменено после первой загрузки — небольшая надпись "Видео изменено"
-Кнопка лайк
-Кнопка дизлайк — при нажатии выпадает меню с пунктами:
-"Неправильное количество повторений" — открывается всплывающее окно с надписью "Укажите правильное количество повторений" и полем для ввода числа
-"Неправильно делает упражнение" — открывается всплывающее окно с полем "Что вы считаете неправильным?" и текстовым полем для описания
-"Нарушение" — открывается всплывающее окно с надписью "Укажите для администратора какое нарушение" и текстовым полем для описания
+- Upcoming
+- Active
+- Finished
 
+Upcoming tournament card:
 
-6. Вид доказательства (proof_view.html, proof_view_no_modal.html)
-Доступ: все авторизованные пользователи
-Открывается: по клику на участнике из списка на странице турнира
-Содержимое:
+- title
+- description
+- exercise
+- start time
+- team A and team B join buttons when not joined
+- current team state when joined
+- switch team action while allowed
+- leave tournament action while allowed
 
-Имя участника и количество повторений
-Видео участника
-Если видео было изменено после первой загрузки — небольшая надпись "Видео изменено"
-Кнопка "Лайк"
-Кнопка "Дизлайк" — при клике открывается выпадающее меню с пунктами:
-"Неправильное количество повторений" → всплывающее окно с надписью "Укажите правильное количество повторений" и полем для ввода числа
-"Неправильно делает упражнение" → всплывающее окно с полем "Что вы считаете неправильным?"
-"Нарушение" → всплывающее окно с полем "Укажите для администратора какое нарушение"
+Active tournament card:
 
+- title
+- exercise
+- current team participant counts
+- link to active tournament page
+- no registration actions
 
-7. Страница топ участников (top_participants.html)
-Доступ: все авторизованные пользователи
-Содержимое:
-Три вкладки: "Лидеры недели", "Лидеры месяца", "Топ за всё время"
-В каждой вкладке список участников. По умолчанию показываются 7 человек, кнопка "Показать топ 100" подгружает полный список.
-Карточка участника:
+Finished tournament card:
 
-Аватарка и имя
-Под ними в строку иконки наград с количеством:
+- title
+- winning team
+- final team score
+- top three participants
 
-🥇 Золотые медали
-🥈 Серебряные медали
-🥉 Бронзовые медали
-🏆 Командные кубки (за победу в командном турнире)
+## Upcoming Tournament Page
 
+Path: `/tournaments/:id/upcoming`
 
-8. Личный кабинет (нет файла)
+Content:
 
-Доступ: только авторизованные пользователи
+- title and description
+- exercise and rules
+- countdown to start
+- team rosters
+- participant avatars with team-colored rings
+- join/switch/leave actions where allowed
 
-Назначение страницы:
-Главная персональная страница участника. Отображает достижения, статистику и позволяет управлять личными данными.
+Team A uses blue visual treatment. Team B uses red visual treatment.
 
-8.1. Блок профиля (верхняя часть страницы)
+## Active Tournament Page
 
-Содержимое:
+Path: `/tournaments/:id/active`
 
-Крупная круглая аватарка
+Content:
 
-Кнопка "Изменить аватар" (иконка карандаша поверх аватарки)
+- prominent participate action for joined users
+- team score panels
+- submitted participant list
+- result count and final repetitions
+- proof links for submitted results
 
-Имя пользователя
+Behavior:
 
-Город (если указан)
+- participate action goes to `/tournaments/:id/participate`
+- clicking a submitted participant opens `/results/:resultId/proof`
+- non-participants can view but cannot submit
 
-Возраст (если указан)
+## Finished Tournament Page
 
-Дата регистрации (мелким текстом)
+Path: `/tournaments/:id/finished`
 
-Поведение:
+Content:
 
-При нажатии "Изменить аватар" открывается модальное окно с загрузкой изображения
+- winning team
+- final team score
+- all participants sorted by final repetitions
+- top three medal treatment
+- tournament achievements
 
-Поддерживается предварительный просмотр перед сохранением
+Finished data is read-only in normal user flows.
 
-После сохранения аватар обновляется мгновенно
+## Tournament Participation
 
-8.2. Статистика участника
+Path: `/tournaments/:id/participate`
 
-Блок отображается карточками.
+Access:
 
-Карточки статистики:
+- authenticated and onboarded participants
+- tournament must be active
 
-Всего турниров — число
+Content:
 
-Побед в составе команды — число
+- video upload from device
+- repetitions input
+- video metadata or upload status
+- "video edited" indicator after replacement
+- submit action
 
-Индивидуальных медалей — общее количество
+Behavior:
 
-Лучший результат (максимальное количество повторений за один турнир)
+- one result per participation
+- show locked or submitted state after successful submission if the backend disallows further edits
+- block submit when tournament is not active or user is not participating
 
-Текущая позиция в общем рейтинге
+## Proof View
 
-Карточки располагаются сеткой (2–3 в ряд).
+Path: `/results/:resultId/proof`
 
-8.3. Достижения и награды
+Access:
 
-Отдельный блок с визуальными наградами.
+- authenticated users
 
-Отображается:
+Content:
 
-🥇 Золотые медали с количеством
+- participant name
+- team
+- repetitions and final repetitions
+- video player or video link
+- video edited indicator
+- like action
+- dislike/report action
 
-🥈 Серебряные медали с количеством
+Dislike/report menu:
 
-🥉 Бронзовые медали с количеством
+- incorrect repetition count
+- incorrect exercise execution
+- violation
 
-🏆 Командные кубки
+Each reason opens a focused dialog for the required details.
 
-Награды отображаются в виде крупных иконок с числом под ними.
+## Top Participants
 
-Если наград нет — отображается состояние:
-"Вы ещё не получили ни одной награды. Участвуйте в турнирах!"
+Path: `/top`
 
-8.5. Редактирование личных данных
+Access:
 
-Кнопка "Редактировать профиль" открывает модальное окно.
+- authenticated and onboarded users
 
-Поля:
+Tabs:
 
-Имя (обязательное)
+- weekly leaders
+- monthly leaders
+- all-time top
 
-Город (необязательное)
+Default view:
 
-Возраст (необязательное)
+- show top seven users
+- provide action to load top 100
 
-Кнопки:
+Participant card:
 
-"Сохранить"
+- avatar
+- name
+- gold count
+- silver count
+- bronze count
+- team cup count
+- total points or rank where available
 
-"Отмена"
+## Profile
 
-После сохранения данные обновляются без перезагрузки страницы.
+Path: `/profile`
 
-8.6. Удаление аккаунта
+Access:
 
-Внизу страницы отдельный блок с визуальным разделителем.
+- authenticated and onboarded users
 
-Кнопка красного цвета "Удалить аккаунт"
+Sections:
 
-Поведение:
+- profile header
+- statistics
+- achievements
+- profile edit
+- account deletion
 
-При нажатии открывается подтверждающее модальное окно
+Profile header:
 
-Текст предупреждения: "Удаление аккаунта необратимо. Все ваши результаты и достижения будут удалены."
+- large avatar
+- avatar edit action
+- display name
+- city
+- age
+- registration date
 
-Поле подтверждения с вводом слова "УДАЛИТЬ"
+Statistics:
 
-Кнопки: "Подтвердить удаление" (красная) и "Отмена"
+- total tournaments
+- team wins
+- individual medals
+- best result
+- current all-time rank
 
-После подтверждения:
+Achievements:
 
-Пользователь разлогинивается
+- gold
+- silver
+- bronze
+- team cups
 
-Происходит редирект на страницу авторизации
+Empty state:
+
+- tell the user they have no awards yet
+- provide a tournament navigation action
+
+Profile editing:
+
+- name, required
+- city, optional
+- age, optional
+- save and cancel actions
+
+Account deletion:
+
+- separate destructive section
+- confirmation dialog
+- require explicit confirmation text
+- after success, log out and redirect to `/auth`
+
+## Admin Layout
+
+Path: `/admin`
+
+Access:
+
+- `admin`
+- `superuser`
+
+Admin pages:
+
+- dashboard
+- tournaments
+- tournament detail
+- new tournament
+- users
+- user detail
+- exercises
+- moderation
+
+Admin UI should be dense and operational. Prefer tables, filters, segmented controls, and clear actions over decorative cards.
+
+## Admin Dashboard
+
+Path: `/admin`
+
+Content:
+
+- system statistics
+- active/upcoming/finished tournament counts
+- user counts by status
+- recent activity
+- moderation summary
+
+## Admin Tournaments
+
+Paths:
+
+- `/admin/tournaments`
+- `/admin/tournaments/new`
+- `/admin/tournaments/:id`
+
+Capabilities:
+
+- create tournament
+- duplicate tournament
+- edit tournament
+- manage teams
+- publish, start, finish where allowed
+- view participations and results
+
+## Admin Users
+
+Paths:
+
+- `/admin/users`
+- `/admin/users/:userId`
+
+Capabilities:
+
+- search and filter users
+- view profile, participations, results, achievements
+- ban and unban
+- change role, superuser only
+- soft-delete, superuser only
+
+## Admin Exercises
+
+Path: `/admin/exercises`
+
+Capabilities:
+
+- list exercises
+- create exercise
+- edit exercise
+- deactivate or delete where allowed
+
+## Admin Moderation
+
+Path: `/admin/moderation`
+
+Content:
+
+- pending reports
+- reviewed/resolved filters
+- result proof context
+- reporter details
+- decision form
+
+Actions:
+
+- resolve report
+- reject report
+- adjust final repetitions downward
+- ban user where appropriate
+- remove result where backend allows it
+
+## Next.js Notes
+
+- Keep these URL paths stable if possible.
+- Auth guards should stay in Next layouts or client-side guard components depending on auth requirements.
+- Keep API calls centralized.
+- Preserve token refresh behavior.
+- Avoid duplicating backend-only business rules in page components.

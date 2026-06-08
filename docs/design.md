@@ -1,326 +1,271 @@
-Минимальная дизайн‑система (Tailwind) — спортивное веб‑приложение
+# Design System
 
-Цель: быстро и единообразно сверстать все страницы (авторизация, онбординг, турниры, участие, доказательства, топ, кабинет) с повторяемыми паттернами. Следующий шаг — библиотека компонентов.
+## Purpose
 
-1) Layout, сетка и контейнер
-Контейнер страницы
+This document defines the minimal product design system for the sports tournament application. It applies to the Next.js frontend.
 
-Основной контейнер контента: max-w-6xl mx-auto px-4 sm:px-6 lg:px-8
+The UI should feel like a practical sports competition tool: clear, responsive, fast to scan, and optimized for repeated use.
 
-Для более «воздушных» страниц (кабинет/топ): допускается max-w-7xl.
+## Layout
 
-Вертикальные отступы секций
+Page container:
 
-Страница: py-6 sm:py-8
+```text
+max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8
+```
 
-Между крупными блоками: space-y-6 sm:space-y-8
+Wide data-heavy pages may use:
 
-Сетка
+```text
+max-w-7xl mx-auto px-4 sm:px-6 lg:px-8
+```
 
-Базовая сетка блоков: grid gap-4 sm:gap-6
+Spacing:
 
-Карточки статистики (кабинет): grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6
+- Page sections: `space-y-6 sm:space-y-8`
+- Cards and grids: `gap-4 sm:gap-6`
+- Lists: `space-y-3 sm:space-y-4`
+- Auth and onboarding forms: `max-w-md mx-auto`
+- Modal content: `max-w-lg`
 
-Листы (карточки турниров/участников): space-y-3 sm:space-y-4
+## Typography
 
-Ширины форм
+Headings:
 
-Узкие формы (логин/онбординг): контейнер формы max-w-md mx-auto
+- Page H1: `text-2xl sm:text-3xl font-semibold tracking-tight`
+- Section H2: `text-xl sm:text-2xl font-semibold tracking-tight`
+- Card H3: `text-base sm:text-lg font-semibold`
 
-Модальные формы (редактирование профиля/дизлайк причины): max-w-lg
+Text:
 
-2) Типографика
+- Body: `text-sm sm:text-base text-neutral-700`
+- Secondary: `text-xs sm:text-sm text-neutral-500`
+- Link: `text-primary-600 hover:text-primary-700 underline underline-offset-4`
 
-(Опираемся на Tailwind дефолтные размеры, но фиксируем правила.)
+Metrics:
 
-Заголовки
+- Large number: `text-2xl font-semibold text-neutral-900`
+- Metric label: `text-xs text-neutral-500`
 
-H1 (страницы): text-2xl sm:text-3xl font-semibold tracking-tight
+Do not scale font sizes with viewport width. Use responsive Tailwind breakpoints instead.
 
-H2 (блок/секция): text-xl sm:text-2xl font-semibold tracking-tight
+## Color
 
-H3 (карточка/подзаголовок): text-base sm:text-lg font-semibold
+Use a neutral base with clear team colors.
 
-Основной текст
+Semantic palette:
 
-Текст по умолчанию: text-sm sm:text-base text-neutral-700
+- Background: `bg-neutral-50`
+- Surface: `bg-white`
+- Primary text: `text-neutral-900`
+- Secondary text: `text-neutral-600`
+- Muted text: `text-neutral-500`
+- Border: `border-neutral-200`
+- Primary action: `sky-600` or the configured `primary-600`
+- Team A: blue
+- Team B: red
+- Success: emerald
+- Warning: amber
+- Danger: red
 
-Вторичный/пояснение: text-xs sm:text-sm text-neutral-500
+Team patterns:
 
-Ссылки: text-primary-600 hover:text-primary-700 underline underline-offset-4
+- Team A card: `bg-blue-50 border-blue-200 text-blue-700`
+- Team B card: `bg-red-50 border-red-200 text-red-700`
+- Active score Team A panel: `bg-blue-600 text-white`
+- Active score Team B panel: `bg-red-600 text-white`
 
-Числа/метрики
+Avoid making the whole application a single-hue theme. Team colors should be functional, not decorative noise.
 
-Крупная цифра (статистика): text-2xl font-semibold text-neutral-900
+## Radius, Borders, Shadows
 
-Подпись под цифрой: text-xs text-neutral-500
+Cards and modals:
 
-3) Радиусы, тени, границы
-Радиусы
+```text
+rounded-xl border border-neutral-200 bg-white shadow-sm
+```
 
-Карточки/модалки: rounded-xl
+Inputs and buttons:
 
-Инпуты/кнопки: rounded-lg
+```text
+rounded-lg
+```
 
-Аватар/бейджи: rounded-full
+Avatars and badges:
 
-Тени
+```text
+rounded-full
+```
 
-Карточки: shadow-sm
+Modals may use `shadow-lg`. Keep page sections unframed unless they are actual cards, repeated items, or dialogs.
 
-Модалки/дроверы: shadow-lg
+## Buttons
 
-Границы
+Base:
 
-Карточки/таблицы: border border-neutral-200
+```text
+inline-flex items-center justify-center gap-2 font-medium rounded-lg transition
+focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2
+disabled:opacity-50 disabled:pointer-events-none
+```
 
-Разделители: border-t border-neutral-200
+Sizes:
 
-4) Цвета и семантика
+- Small: `h-9 px-3 text-sm`
+- Default: `h-10 px-4 text-sm`
+- Large: `h-12 px-5 text-base`
 
-Можно использовать Tailwind‑палитру (рекомендуется для скорости), либо CSS variables (для гибкой темы). Для MVP достаточно Tailwind.
+Variants:
 
-Семантические роли
+- Primary: `bg-primary-600 text-white hover:bg-primary-700`
+- Secondary: `bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50`
+- Ghost: `bg-transparent text-neutral-700 hover:bg-neutral-100`
+- Destructive: `bg-red-600 text-white hover:bg-red-700`
+- Team A: `bg-blue-600 text-white hover:bg-blue-700`
+- Team B: `bg-red-600 text-white hover:bg-red-700`
 
-Neutral: фон/текст/границы (нейтральные)
+Use icon buttons where a common icon is clearer than text. Add tooltips for unfamiliar icon-only actions.
 
-Primary: основной акцент (кнопки действий: «Продолжить», «Участвовать», «Отправить результат»)
+## Forms
 
-Team A (Blue): команда A
+Field group:
 
-Team B (Red): команда B
+```text
+space-y-1.5
+```
 
-Success/Warning/Danger: статусы, подтверждения, удаление аккаунта
+Label:
 
-Рекомендуемые оттенки (Tailwind)
+```text
+text-sm font-medium text-neutral-900
+```
 
-Neutral: neutral-50/100/200/500/700/900
+Hint:
 
-Primary: sky-600 (или indigo-600) как основной акцент
+```text
+text-xs text-neutral-500
+```
 
-Team A: blue-600 (текст/бордер), фон: blue-50
+Input/select:
 
-Team B: red-600, фон: red-50
+```text
+h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm text-neutral-900 placeholder:text-neutral-400
+hover:border-neutral-300 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500
+disabled:bg-neutral-100 disabled:text-neutral-500 disabled:cursor-not-allowed
+```
 
-Danger: red-600
+Textarea:
 
-Success: emerald-600
+```text
+min-h-[96px] w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm
+```
 
-Warning: amber-600
+Error state:
 
-Фоны страниц
+- Field: `border-red-300 focus:ring-red-500 focus:border-red-500`
+- Text: `text-xs text-red-600`
 
-Базовый фон: bg-neutral-50
+Locked result fields:
 
-Поверхности (карточки): bg-white
+```text
+bg-neutral-100 text-neutral-700 cursor-not-allowed
+```
 
-Текст
+## Cards And Lists
 
-Основной: text-neutral-900
+Universal card:
 
-Вторичный: text-neutral-600
+```text
+rounded-xl border border-neutral-200 bg-white shadow-sm p-4 sm:p-5
+```
 
-Пояснения: text-neutral-500
+Card title:
 
-Цветовые паттерны по продукту
+```text
+text-base font-semibold text-neutral-900
+```
 
-Турнирная карточка (когда пользователь в команде):
+Card description:
 
-Team A: bg-blue-50 border-blue-200 + акцентный текст text-blue-700
+```text
+mt-1 text-sm text-neutral-600
+```
 
-Team B: bg-red-50 border-red-200 + text-red-700
+Badge base:
 
-Счёт команд на странице активного турнира:
+```text
+inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium
+```
 
-Левая панель Team A: bg-blue-600 text-white
+Badge variants:
 
-Правая панель Team B: bg-red-600 text-white
+- Neutral: `bg-neutral-100 text-neutral-700`
+- Team A: `bg-blue-100 text-blue-700`
+- Team B: `bg-red-100 text-red-700`
+- Warning: `bg-amber-100 text-amber-700`
+- Danger: `bg-red-100 text-red-700`
+- Success: `bg-emerald-100 text-emerald-700`
 
-5) Кнопки (4 варианта)
+## Avatars
 
-Все кнопки:
+Default avatar:
 
-База: inline-flex items-center justify-center gap-2 font-medium rounded-lg transition
+```text
+h-10 w-10 rounded-full object-cover
+```
 
-Высота:
+Profile avatar:
 
-sm: h-9 px-3 text-sm
+```text
+h-24 w-24 sm:h-28 sm:w-28 rounded-full object-cover
+```
 
-md (default): h-10 px-4 text-sm
+Team rings:
 
-lg: h-12 px-5 text-base
+- Team A: `ring-2 ring-blue-500`
+- Team B: `ring-2 ring-red-500`
 
-Disabled: disabled:opacity-50 disabled:pointer-events-none
+## Modals
 
-Focus: focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2
+Overlay:
 
-Primary
+```text
+fixed inset-0 bg-neutral-900/40 backdrop-blur-[1px]
+```
 
-Для главных действий (Продолжить, Участвовать, Отправить).
+Dialog:
 
-Классы: bg-primary-600 text-white hover:bg-primary-700
+```text
+w-full max-w-lg rounded-xl bg-white shadow-lg p-5 sm:p-6
+```
 
-Secondary
+Footer actions:
 
-Для вторичных действий (Сохранить, Перейти, Сменить команду).
+```text
+flex justify-end gap-2
+```
 
-Классы: bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50
+Destructive confirmations should use a visual divider and red warning text.
 
-Ghost
+## Empty And Error States
 
-Для менее заметных действий (иконки, «Отмена», дополнительные).
+Empty state:
 
-Классы: bg-transparent text-neutral-700 hover:bg-neutral-100
+```text
+rounded-xl border border-dashed border-neutral-300 bg-white p-6 text-center
+```
 
-Destructive
+Use a concise title, one explanatory sentence, and one clear action when action is possible.
 
-Опасные действия (Удалить аккаунт, подтвердить удаление).
+Error states should reuse the same layout with a danger accent and a retry action when useful.
 
-Классы: bg-red-600 text-white hover:bg-red-700
+## Screen-Specific Notes
 
-Специальные кнопки команд
-
-Team A: bg-blue-600 text-white hover:bg-blue-700
-
-Team B: bg-red-600 text-white hover:bg-red-700
-
-6) Формы (input/select/textarea) + состояния
-Общие правила
-
-Лейбл: text-sm font-medium text-neutral-900
-
-Хинт/подсказка: text-xs text-neutral-500
-
-Группа: space-y-1.5
-
-Input / Select
-
-База: h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm text-neutral-900 placeholder:text-neutral-400
-
-Hover: hover:border-neutral-300
-
-Focus: focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500
-
-Disabled: disabled:bg-neutral-100 disabled:text-neutral-500 disabled:cursor-not-allowed
-
-Textarea
-
-База: min-h-[96px] w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm + те же focus/disabled
-
-Состояния
-
-Error (валидация, например имя обязательно):
-
-Поле: border-red-300 focus:ring-red-500 focus:border-red-500
-
-Текст ошибки: text-xs text-red-600
-
-Success (опционально, например «Видео загружено»):
-
-text-xs text-emerald-600
-
-Read-only/locked (количество повторений нельзя менять):
-
-bg-neutral-100 text-neutral-700 + cursor-not-allowed
-
-7) Карточки и списки (паттерны)
-Карточка (универсальная)
-
-Контейнер: rounded-xl border border-neutral-200 bg-white shadow-sm
-
-Внутренние отступы: p-4 sm:p-5
-
-Заголовок: text-base font-semibold text-neutral-900
-
-Описание: mt-1 text-sm text-neutral-600
-
-Список карточек
-
-Вертикальный: space-y-3 sm:space-y-4
-
-Бейджи/статусы
-
-База: inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium
-
-Neutral: bg-neutral-100 text-neutral-700
-
-Team A: bg-blue-100 text-blue-700
-
-Team B: bg-red-100 text-red-700
-
-8) Аватарки
-
-Аватар: h-10 w-10 rounded-full object-cover
-
-Крупная (профиль): h-24 w-24 sm:h-28 sm:w-28
-
-Рамка по команде:
-
-Team A: ring-2 ring-blue-500
-
-Team B: ring-2 ring-red-500
-
-9) Модальные окна (редактирование профиля, дизлайк‑причины, удаление)
-
-Оверлей: fixed inset-0 bg-neutral-900/40 backdrop-blur-[1px]
-
-Контейнер: rounded-xl bg-white shadow-lg w-full max-w-lg p-5 sm:p-6
-
-Заголовок: text-lg font-semibold
-
-Кнопки: справа justify-end gap-2
-
-Опасное подтверждение (удаление): отдельный блок с border-t, предупреждение text-sm text-red-600
-
-10) Иконки/награды
-
-Иконка награды: text-2xl
-
-Число под иконкой: text-sm font-semibold text-neutral-900
-
-Подпись: text-xs text-neutral-500
-
-11) Пустые/ошибочные состояния
-Empty state
-
-Блок: rounded-xl border border-dashed border-neutral-300 bg-white p-6 text-center
-
-Заголовок: text-base font-semibold
-
-Текст: mt-1 text-sm text-neutral-600
-
-CTA: mt-4
-
-Error state
-
-Аналогично, но акцент text-red-600 и кнопка Secondary/Primary для повтора.
-
-12) Мини‑словарь классов (чтобы писать быстрее)
-
-Page container: max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8
-
-Section spacing: space-y-6 sm:space-y-8
-
-Card: rounded-xl border border-neutral-200 bg-white shadow-sm p-4 sm:p-5
-
-Input: h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm
-
-Primary button: h-10 px-4 rounded-lg bg-primary-600 text-white hover:bg-primary-700
-
-Secondary button: h-10 px-4 rounded-lg border border-neutral-200 bg-white hover:bg-neutral-50
-
-13) Примечания под конкретные экраны
-
-Авторизация: центрированный max-w-md + две крупные кнопки провайдеров (Primary/Secondary).
-
-Онбординг: обязательное поле имени → сразу используем error‑state для input.
-
-Турниры: карточки с двумя CTA (Team A/Team B); при вступлении — окраска карточки по команде.
-
-Турнир активный: счёт — две цветные панели; список участников — текст/бордер аватара по команде.
-
-Участие: поле повторений locked после ввода; загрузка видео + метка «Видео изменено» (Warning).
-
-Доказательство: Like/Dislike; Dislike открывает модалку с формой.
-
-Личный кабинет: статистика сеткой 2–3 в ряд; удаление аккаунта — отдельный опасный блок.
+- Auth: centered form, two provider actions, no marketing-heavy landing page.
+- Onboarding: name is required, optional city, age, avatar.
+- Tournament lists: tabs for upcoming, active, and finished; team state visible on cards.
+- Active tournament: team score panels are prominent and balanced.
+- Participation: result input and video upload are direct, with clear locked/edited states.
+- Proof view: video and repetitions are primary; vote/report controls are secondary.
+- Profile: stats grid, achievements, profile editing, and destructive account deletion separated clearly.
+- Admin: dense tables and forms are preferred over decorative layouts.

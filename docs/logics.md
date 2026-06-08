@@ -1,578 +1,274 @@
-# Логика системы — версия 1.0
+# Business Logic
 
----
+## 1. Authentication And Registration
 
-# 1. Авторизация и регистрация
-
-## 1.1. Способы входа
-
-Пользователь может авторизоваться через:
+Users authenticate through OAuth providers:
 
 - Google
 - Telegram
 
-Классической регистрации по email/паролю нет.
+Classic email/password signup is not part of the product flow, although the current database contains fields needed by earlier auth implementations.
 
----
+On first OAuth login:
 
-## 1.2. Создание пользователя
+1. Create a user.
+2. Create an OAuth identity record.
+3. Assign the default `user` role.
+4. Set status to `active`.
+5. Create a refresh token/session.
 
-При первом входе через провайдера:
+On later logins, the provider identity is matched and a new session is created.
 
-1. Создаётся запись пользователя.
-2. Созается запись привязки провайдера (provider account).
-3. Пользователь получает роль `user`.
-4. Статус пользователя — `active`.
-5. Фиксируется дата регистрации.
+## 2. Onboarding
 
-Если пользователь уже существует (по provider\_id) — создаётся новая сессия без создания новой записи пользователя.
+After first login:
 
----
+- If the display name is missing, redirect to onboarding.
+- If the display name exists, redirect to the main authenticated area.
 
-## 1.3. Провайдеры
+Required field:
 
-Один пользователь:
+- name/display name
 
-- может иметь один провайдер (Google, Telegram);
-- provider\_id уникален в рамках provider\_type;
-- один provider\_id может быть привязан только к одному пользователю.
+Optional fields:
 
----
+- city
+- age
+- avatar
 
-## 1.4. Онбординг
+Provider data may prefill name and avatar. City and age are entered manually.
 
-После первого входа:
+## 3. Roles And Permissions
 
-- если имя отсутствует → редирект на страницу онбординга;
-- если имя заполнено → редирект в личный кабинет.
+Current roles:
 
-Обязательное поле:
+- `user`
+- `admin`
+- `superuser`
 
-- имя.
+Role permissions:
 
-Необязательные поля:
+- `user`: join tournaments, submit results, vote, report suspicious results, view profile and rankings.
+- `admin`: manage tournaments, exercises, users, results, and moderation queues.
+- `superuser`: all admin permissions plus role changes, audit log access, and high-risk deletion actions.
 
-- город;
-- возраст;
-- аватар.
+The codebase also has role records in the database, so role names must stay consistent between seeds, guards, and UI checks.
 
-Имя и аватар могут быть предзаполнены из провайдера.
+## 4. User Statuses
 
-Онбординг считается завершённым после сохранения обязательного поля "имя".
+Statuses:
 
----
+- `active`
+- `banned`
+- `deleted`
 
-## 1.5. Роли пользователей
+`active` users have normal access based on role.
 
-Роли системы:
+`banned` users:
 
-- `user`;
-- `admin`;
-- `superadmin`.
+- cannot join tournaments
+- cannot submit results
+- cannot vote
+- can still view public tournament/proof content when authenticated access permits it
+- have active sessions invalidated
 
-Права по ролям:
+`deleted` users:
 
-- user — участие в турнирах, отправка результатов, голосование;
-- admin — управление турнирами, упражнениями и пользователями доступ к модерации результатов и жалоб;
-- superadmin — управление ролями администраторов и модераторов.
+- cannot log in
+- are anonymized
+- keep historical tournament records for statistics
+- have personal data cleared
+- have owned videos physically removed from storage by cleanup logic
 
----
+## 5. Account Deletion
 
-## 1.6. JWT и сессии
+Account deletion is soft deletion with anonymization.
 
-При авторизации:
+User-initiated deletion:
 
-- выдаётся access token (JWT);
-- срок жизни токена ограничен;
-- refresh token хранится отдельно и может быть отозван.
+1. User confirms the destructive action.
+2. Backend marks the user as `deleted`.
+3. Active sessions are revoked.
+4. Personal fields are cleared or replaced.
+5. Video cleanup is scheduled.
+6. Frontend logs the user out and returns to auth.
 
-JWT содержит:
+Historical records remain:
 
-- user\_id;
-- роль;
-- статус пользователя.
+- participations
+- results, without private user identity
+- achievements and points
+- reports
+- moderation/audit history
 
-При смене статуса (например, бан) — существующие токены становятся недействительными.
+## 6. Tournament Model
 
----
+A tournament:
 
-## 1.7. Статусы пользователя
+- has exactly two teams
+- has one exercise
+- has a scoring method
+- has a start and end time
+- has a result submission window
+- has a status
+- can have a winning team after finish
 
-Возможные статусы:
+Current statuses:
 
-- `active`;
-- `banned`;
-- `deleted` (soft delete).
+- `draft`
+- `upcoming`
+- `active`
+- `finished`
 
-### active
+Status behavior:
 
-Полный доступ согласно роли.
+- `draft`: admin-only setup state.
+- `upcoming`: visible before start; users can join, leave, or switch teams where allowed.
+- `active`: registration is closed; participants can submit results.
+- `finished`: results, awards, and winner are fixed.
 
-### banned
+The scheduler may transition tournaments by time. Admins can also publish, start, and finish where the backend allows it.
 
-- нельзя участвовать в турнирах;
-- нельзя отправлять результаты;
-- можно просматривать турниры и доказательства.
+## 7. Participation
 
-### deleted (soft delete с анонимизацией)
+Rules:
 
-- пользователь не может войти в систему;
-- статус меняется на `deleted`;
-- имя очищается и заменяется на «Пользователь удален»;
-- аватарка удаляется и заменяется на системную заглушку;
-- персональные данные (город, возраст и др.) очищаются;
-- видео-доказательства пользователя физически удаляются из хранилища;
-- результаты, награды и участие в турнирах сохраняются для целостности статистики;
-- жалобы и история модерации сохраняются.
+- A user may participate in multiple tournaments.
+- A user may have only one participation per tournament.
+- A participation belongs to exactly one team.
+- A user can switch teams only before the active phase.
+- Leaving a tournament is allowed only before the active phase.
+- If a user is deleted during or after a tournament, participation records remain.
 
----
+The database enforces one participation per tournament/user pair.
 
-## 1.8. Удаление аккаунта
+## 8. Results And Proofs
 
-Удаление аккаунта реализуется как soft delete.
+A result can be submitted only by a participant of an active tournament.
 
-Процесс удаления:
+Result data:
 
-1. Пользователь подтверждает действие вводом слова "УДАЛИТЬ".
-2. Статус меняется на `deleted`.
-3. Все активные сессии инвалидируются.
-4. Пользователь разлогинивается.
-5. Происходит редирект на страницу авторизации.
+- repetitions
+- final repetitions
+- video metadata or uploaded video path
+- submitted timestamp
+- video edited flag
+- optional moderation adjustment fields
 
-Последствия удаления:
+Rules:
 
-- результаты остаются в турнирах;
-- лайки и дизлайки пользователя сохраняются ;
-- история модерации сохраняется.
+- One participation has at most one result.
+- `repetitions` is the user's submitted value.
+- `finalRepetitions` is used for scoring.
+- Admin moderation may reduce `finalRepetitions`.
+- Normal users cannot change results after tournament finish.
+- Video replacement sets the video edited flag.
 
----
+If result deletion is allowed during active tournaments, resubmission is allowed until the submission window closes. After finish, deletion is blocked.
 
-# 2. Турниры — жизненный цикл и состояния
+## 9. Team Scoring
 
-## 2.1. Общая модель турнира
+The scoring method is selected when the tournament is created.
 
-Турнир — это сущность с фиксированной датой начала и ограниченным окном сдачи результатов.
+Supported methods:
 
-Каждый турнир:
+- `SUM`: team score is the sum of final repetitions.
+- `AVERAGE`: team score is the average final repetitions among users who submitted results.
 
-- всегда включает ровно две команды (Команда A синие и Команда B красные);
-- количество команд фиксировано и не может быть изменено;
-- команды создаются автоматически при создании турнира из заранее записавшихся участников;
-- турнир не может существовать без двух команд;
-- имеет одно упражнение;
-- имеет статус;
-- имеет дату и время начала;
-- имеет длительность окна сдачи результата (например, 24 часа).
+Individual ranking always uses personal final repetitions, independent of team scoring method.
 
----
+Tie-breaking should be explicit before implementation. A reasonable default is highest individual final repetition, then earliest submission time.
 
-## 2.2. Статусы турнира
+## 10. Finishing A Tournament
 
-Возможные статусы турнира:
+When a tournament is finished:
 
-- `draft` (черновик);
+1. Validate that finishing is allowed.
+2. Compute team scores from `finalRepetitions`.
+3. Set the winning team.
+4. Determine the top three individual participants.
+5. Award achievements.
+6. Write audit/outbox records when configured.
+7. Mark the tournament as `finished`.
 
-- `registration_open` (открыта регистрация);
+After finish:
 
-- `active` (идёт);
+- normal result changes are blocked
+- awards are fixed
+- ranking points are derived from awarded achievements
+- the frontend should display final score, winning team, and top participants
 
-- `review` (на проверке)
+## 11. Achievements And Points
 
-- `finished` (завершён);
+Achievements:
 
-### draft
+- `GOLD`
+- `SILVER`
+- `BRONZE`
+- `TEAM_CUP`
 
-- турнир виден только администраторам;
-- регистрация недоступна.
+Point values:
 
-### registration\_open
+- Team cup: 1 point
+- Bronze: 3 points
+- Silver: 4 points
+- Gold: 5 points
 
-- пользователи могут записываться в команды;
-- можно менять команду;
-- можно покинуть турнир.
+Ranking views:
 
-### active
+- weekly leaders
+- monthly leaders
+- all-time top
 
-- регистрация закрыта;
-- смена команды запрещена;
-- участники могут отправлять результат;
-- результат можно отправить только один раз.
+Ratings should be computed from fixed achievement records. Store awards once at tournament finish and aggregate for leaderboard views.
 
-### finished
+## 12. Voting And Reports
 
-- отправка результатов закрыта;
-- определяется победившая команда;
-- фиксируются индивидуальные места и медали.
+Vote rules:
 
----
+- One vote per user per result.
+- A user cannot vote on their own result.
+- Like and dislike are mutually exclusive.
+- Likes can be removed.
+- Dislikes require a reason and are connected to moderation.
 
-## 2.3. Участие в турнире
+Dislike/report reasons:
 
-Правила участия:
+- incorrect repetition count, with the proposed correct number
+- incorrect exercise execution, with text explanation
+- violation, with text explanation
 
-1. Пользователь может участвовать в нескольких турнирах одновременно.
-2. В рамках одного турнира пользователь может состоять только в одной команде.
-3. Пользователь может менять команду только до начала турнира (пока статус `registration_open`).
-4. После перехода турнира в статус `active` смена команды запрещена.
+Reports:
 
-Если пользователь покидает турнир до начала — его участие полностью удаляется.
+- are visible in admin moderation
+- cannot automatically change results
+- require admin action for score adjustment, rejection, ban, or deletion
+- keep a review status and resolution
 
-Если пользователь удаляет аккаунт во время активного или завершённого турнира — его участие и результат сохраняются для целостности статистики.
+## 13. Administration
 
----
+Admins can:
 
-## 2.4. Победа и подсчёт результатов
+- create and edit tournaments
+- duplicate tournaments
+- publish, start, and finish tournaments
+- manage exercises
+- manage users
+- review reports
+- adjust results downward
+- ban and unban users
 
-Каждый турнир имеет параметр «Тип определения победителя команды».
+Superusers can additionally:
 
-Возможные варианты:
+- change roles
+- soft-delete users administratively
+- access audit logs
+- perform high-risk cleanup actions
 
-- `sum` — по сумме повторений всех участников команды;
-- `average` — по среднему количеству повторений на одного участника команды.
+Administrative changes that affect user status, roles, results, tournaments, or reports should be audited.
 
-Тип расчёта выбирается администратором при создании турнира и не может быть изменён после перехода турнира в статус `active`.
+## 14. Next.js Frontend Rules
 
-### Режим `sum`
+The website must preserve these business rules by calling the backend API.
 
-Победа команды определяется суммой подтверждённых повторений всех участников команды.
-
-### Режим `average`
-
-Победа команды определяется средним значением повторений:
-
-- суммарные повторения команды делятся на количество участников команды, отправивших результат;
-- учитываются только финальные (модерированные) значения повторений.
-
-Общие правила:
-
-- если результат был изменён администратором — учитывается новое значение;
-- при равенстве показателей может быть предусмотрено дополнительное правило (например, победа по наибольшему индивидуальному результату — уточняется позже).
-
-После завершения турнира:
-
-- фиксируется победившая команда;
-- определяется топ-3 участников по количеству повторений (индивидуальный рейтинг всегда определяется по личному количеству повторений, независимо от режима расчёта команды);
-- участникам начисляются медали и командные кубки.
-
-# 3. Результаты и доказательства
-
-## 3.1. Отправка результата
-
-Результат может отправить только участник турнира со статусом турнира `active`.
-
-Ограничения:
-
-- один пользователь может иметь только один активный результат в рамках одного турнира;
-- результат можно отправить повторно (редактировать) до завершения турнира;
-- после перехода турнира в статус `finished` редактирование запрещено.
-
-Результат состоит из:
-
-- количества повторений (целое число);
-- видео-доказательства.
-
----
-
-## 3.2. Редактирование результата
-
-Правила:
-
-1. Пользователь может изменить количество повторений во время активного турнира.
-2. Пользователь может заменить видео во время активного турнира.
-3. Старое видео не сохраняется.
-4. История изменений количества повторений не хранится.
-
-При изменении видео может отображаться технический флаг «Видео изменено», но предыдущая версия видео в базе не сохраняется.
-
----
-
-## 3.3. Удаление результата
-
-Во время активного турнира пользователь может удалить свой результат.
-
-При удалении:
-
-- запись результата удаляется;
-- повторная отправка разрешена до окончания турнира.
-
-После перехода турнира в статус `finished` удаление результата запрещено.
-
----
-
-## 3.4. Статус результата
-
-Каждый результат имеет статус:
-
-- `submitted` — отправлен;
-- `rejected` — отклонён.
-
-Результат по умолчанию считается действительным до момента вмешательства администратора.
-
----
-
-## 3.5. Модерация результата
-
-Администратор может:
-
-- снизить количество повторений;
-- заблокировать пользователя;
-- удалить результат.
-
-История изменений количества повторений не хранится.
-
-Если количество повторений было изменено администратором — в расчётах турнира используется новое значение.
-
-# 4. Голосование и жалобы
-
-## 4.1. Общие правила голосования
-
-- Один пользователь может оставить только одну реакцию на один результат.
-- Лайк и дизлайк взаимоисключающие.
-- Пользователь не может голосовать за свой собственный результат.
-
-Если пользователь поставил лайк — он может убрать лайк.
-
-Если пользователь отправил дизлайк (жалобу) — удалить или изменить её нельзя.
-
----
-
-## 4.2. Лайки
-
-Лайк является простой положительной реакцией.
-
-Особенности:
-
-- можно поставить один лайк;
-- можно убрать лайк;
-- повторное нажатие снимает лайк;
-- лайк не создаёт сущность жалобы.
-
----
-
-## 4.3. Дизлайк и жалобы
-
-Дизлайк является формой жалобы.
-
-При выборе дизлайка пользователь обязан указать причину:
-
-1. Неправильное количество повторений — с обязательным вводом корректного числа.
-2. Неправильно делает упражнение — текстовое описание.
-3. Нарушение — текстовое описание.
-
-Каждый дизлайк создаёт запись жалобы.
-
-Жалоба:
-
-- не может быть изменена пользователем после отправки;
-- не может быть удалена пользователем;
-- всегда отображается в списке модерации у администратора.
-
----
-
-## 4.4. Модерация жалоб
-
-Все жалобы отображаются в разделе модерации администратора.
-
-Администратор может:
-
-- снизить количество повторений;
-- отклонить жалобу;
-- заблокировать пользователя;
-- удалить результат.
-
-Жалоба должна иметь статус (например: `new`, `reviewed`, `resolved`).
-
-Решение администратора фиксируется.
-
----
-
-## 4.5. Влияние жалоб на турнир
-
-Жалобы автоматически не изменяют результат.
-
-Изменение количества повторений возможно только после действия администратора.
-
-# 5. Рейтинг и награды
-
-## 5.1. Фиксация результатов турнира
-
-После перехода турнира в статус `finished`:
-
-- результаты становятся неизменяемыми;
-- изменение количества повторений запрещено;
-- удаление результатов запрещено;
-- турнирные данные считаются зафиксированными.
-
-Если турнир находится в статусе `finished`, любые изменения результатов невозможны.
-
----
-
-## 5.2. Определение победителей
-
-По завершении турнира автоматически выполняется:
-
-1. Подсчёт суммарных повторений по каждой команде.
-2. Определение победившей команды.
-3. Определение топ-3 участников по количеству повторений.
-
-Места распределяются по убыванию количества повторений.
-
----
-
-## 5.3. Начисление наград
-
-Награды начисляются автоматически в момент завершения турнира.
-
-### Индивидуальные медали
-
-- 1 место — 🥇 золото;
-- 2 место — 🥈 серебро;
-- 3 место — 🥉 бронза.
-
-Медаль начисляется на основе итогового количества повторений.
-
-### Командный кубок
-
-- 🏆 Командный кубок начисляется всем участникам победившей команды.
-
----
-
-## 5.4. Система очков
-
-Рейтинг участников рассчитывается на основе очков.
-
-Начисление очков:
-
-- 🏆 Командный кубок — 1 очко;
-- 🥉 Бронза — 3 очка;
-- 🥈 Серебро — 4 очка;
-- 🥇 Золото — 5 очков.
-
-Очки суммируются.
-
----
-
-## 5.5. Виды рейтингов
-
-Существуют три типа рейтинга:
-
-- Лидеры недели;
-- Лидеры месяца;
-- Топ за всё время.
-
-### Лидеры недели
-
-Учитываются очки, полученные за турниры, завершённые в пределах текущей недели.
-
-### Лидеры месяца
-
-Учитываются очки за турниры, завершённые в пределах текущего месяца.
-
-### Топ за всё время
-
-Учитываются все начисленные очки за всю историю.
-
----
-
-## 5.6. Стратегия расчёта рейтинга
-
-Гибридная модель:
-
-1. Награды и очки фиксируются в базе в момент завершения турнира.
-2. Рейтинг рассчитывается на основе начисленных очков.
-
-Причины выбора:
-
-- После статуса `finished` данные турнира неизменяемы.
-- Очки начисляются один раз и не требуют пересчёта.
-- Это упрощает логику и снижает нагрузку на чтение.
-
-Реализация на уровне БД (будет уточнена при проектировании):
-
-- хранение записей о начисленных наградах и очках;
-- агрегирование очков через SUM по пользователю;
-- для списков «Топ недели» и «Топ месяца» — фильтрация по дате завершения турнира;
-- возможно использование materialized view или кэширования для ускорения выдачи топ-100.
-
-Таким образом:
-
-- сами награды и очки хранятся;
-- итоговые позиции в рейтинге не хранятся как отдельные поля, а вычисляются из агрегированных данных.
-
-# 6. Администрирование и управление пользователями
-
-## 6.1. Бан пользователя
-
-Бан является постоянным до момента ручной разблокировки администратором.
-
-При бане:
-
-- статус пользователя меняется на `banned`;
-- пользователь не может участвовать в турнирах;
-- пользователь не может отправлять результаты;
-- пользователь не может голосовать;
-- существующие активные сессии становятся недействительными.
-
-Разбан возможен вручную администратором.
-
-При разбане:
-
-- статус пользователя меняется на `active`;
-- доступ полностью восстанавливается.
-
----
-
-## 6.2. Удаление пользователя администратором
-
-Удалить пользователя может только `superadmin`.
-
-Удаление выполняется как расширенный soft delete с анонимизацией.
-
-При удалении:
-
-- статус пользователя меняется на `deleted`;
-- вход в систему становится невозможным;
-- все видео пользователя (доказательства) физически удаляются из хранилища;
-- имя пользователя очищается и заменяется на значение «Пользователь удален»;
-- аватарка удаляется и заменяется на системную заглушку;
-- персональные данные (город, возраст и т.д.) очищаются.
-
-При этом:
-
-- записи о результатах остаются в базе данных (без видео);
-- начисленные награды и очки сохраняются;
-- участие в турнирах сохраняется для целостности статистики;
-- жалобы и история модерации сохраняются.
-
----
-
-## 6.3. Управление ролями
-
-- `admin` не может назначать роль `superadmin`.
-- Назначение и изменение ролей администраторов доступно только `superadmin`.
-
----
-
-## 6.4. Управление турнирами
-
-Администратор может:
-
-- создавать турниры;
-- Копировать турниры;
-- редактировать турниры;
-- менять статус турнира вручную;
-- принудительно завершить турнир;
-- удалять турнир после может только superadmin ` registration_open` (открыта регистрация);
-
-При ручном переводе турнира в статус `finished` автоматически запускается механизм начисления наград.
-
----
-
-## 6.5. Лог действий администратора
-
-На текущем этапе отдельный audit log не реализуется.
-
-Возможность добавления аудита в будущем должна быть учтена при проектировании структуры БД (например, через расширяемость схемы).
-
-
-
+The Next.js app may do client-side validation for UX, but the backend remains authoritative. Do not implement separate tournament scoring, award issuance, moderation effects, or role checks only in the frontend.
