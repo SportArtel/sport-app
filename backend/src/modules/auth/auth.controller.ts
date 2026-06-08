@@ -35,8 +35,14 @@ export async function oauthStart(
   let authUrl: string
 
   if (provider === 'google') {
+    if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
+      return Errors.OAUTH_PROVIDER_NOT_CONFIGURED(reply)
+    }
     authUrl = svc.buildGoogleAuthUrl(state)
   } else {
+    if (!env.TELEGRAM_BOT_USERNAME || !env.TELEGRAM_BOT_TOKEN) {
+      return Errors.OAUTH_PROVIDER_NOT_CONFIGURED(reply)
+    }
     // Telegram uses Login Widget — we return the bot username so the frontend
     // can render the widget; no server-side redirect URL needed.
     return sendOk(reply, {
