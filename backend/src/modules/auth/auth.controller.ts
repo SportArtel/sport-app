@@ -173,6 +173,30 @@ export async function logout(
 }
 
 // ---------------------------------------------------------------------------
+// POST /auth/dev/login  (development only)
+// ---------------------------------------------------------------------------
+
+export async function devLogin(
+  this: FastifyInstance,
+  request: FastifyRequest<{ Body: { email: string } }>,
+  reply: FastifyReply,
+) {
+  if (env.NODE_ENV === 'production') return reply.status(403).send({ error: 'Forbidden' })
+
+  const { email } = request.body ?? {}
+  if (!email) return reply.status(400).send({ error: 'email is required' })
+
+  try {
+    const { accessToken, refreshTokenRaw } = await svc.devLoginByEmail(this, email)
+    svc.setRefreshCookie(this, reply, refreshTokenRaw)
+    return sendOk(reply, { accessToken, expiresInSec: env.JWT_ACCESS_TTL_SEC })
+  } catch (err) {
+    if (err instanceof svc.UserDeletedError) return Errors.USER_DELETED(reply)
+    return reply.status(404).send({ error: 'User not found' })
+  }
+}
+
+// ---------------------------------------------------------------------------
 // GET /auth/me
 // ---------------------------------------------------------------------------
 

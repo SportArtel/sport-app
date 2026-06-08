@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react'
-import { useSearchParams } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { TrophyIcon, TelegramIcon, GoogleIcon } from '@/components/ui/Icons'
-import { api } from '@/lib/api'
+import { api, setAccessToken } from '@/lib/api'
+import type { UserProfile } from '@/types'
 
 declare global {
   interface Window {
@@ -9,15 +10,43 @@ declare global {
   }
 }
 
+const DEV_USERS = [
+  { label: 'Admin',           email: 'admin@sport.local' },
+  { label: 'Иван Петров',     email: 'ivan@sport.local' },
+  { label: 'Мария Сидорова',  email: 'maria@sport.local' },
+  { label: 'Алексей Козлов',  email: 'alexei@sport.local' },
+  { label: 'Дмитрий Волков',  email: 'dmitry@sport.local' },
+]
+
 export default function AuthPage() {
   const searchParams = useSearchParams() ?? new URLSearchParams()
+  const router = useRouter()
   const error = searchParams.get('error')
 
   const [telegramState, setTelegramState] = useState<{ botUsername: string; state: string } | null>(null)
   const [loadingGoogle, setLoadingGoogle] = useState(false)
   const [loadingTelegram, setLoadingTelegram] = useState(false)
   const [providerError, setProviderError] = useState<string | null>(null)
+  const [devLoading, setDevLoading] = useState<string | null>(null)
   const telegramScriptRef = useRef<HTMLDivElement>(null)
+
+  const handleDevLogin = async (email: string) => {
+    setDevLoading(email)
+    try {
+      const res = await api.post<{ accessToken: string }>('/auth/dev/login', { email })
+      setAccessToken(res.data.accessToken)
+      const me = await api.get<UserProfile>('/me')
+      if (!me.data.displayName) {
+        router.replace(`/onboarding?hint=${encodeURIComponent(me.data.displayName ?? '')}`)
+      } else {
+        router.replace('/tournaments')
+      }
+    } catch {
+      setProviderError('Dev login failed')
+    } finally {
+      setDevLoading(null)
+    }
+  }
 
   const errorMessage = error === 'deleted'
     ? 'Аккаунт удалён'
@@ -152,6 +181,25 @@ export default function AuthPage() {
           {!telegramState && <div ref={telegramScriptRef} />}
 
           <div className="mt-6 border-t border-neutral-200" />
+
+          {process.env.NODE_ENV === 'development' && (
+            <div className="mt-4">
+              <p className="text-xs font-medium text-neutral-400 mb-2">⚙ Dev login</p>
+              <div className="flex flex-wrap gap-2">
+                {DEV_USERS.map((u) => (
+                  <button
+                    key={u.email}
+                    onClick={() => handleDevLogin(u.email)}
+                    disabled={devLoading !== null}
+                    className="px-3 py-1 text-xs rounded-md bg-neutral-100 text-neutral-700 hover:bg-neutral-200 transition disabled:opacity-50"
+                  >
+                    {devLoading === u.email ? '...' : u.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <p className="mt-4 text-xs text-neutral-500 text-center">
             Регистрируясь, вы соглашаетесь с&nbsp;условиями использования&nbsp;сервиса
           </p>

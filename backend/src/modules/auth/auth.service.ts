@@ -237,6 +237,23 @@ export async function createAndStoreRefreshToken(
   return raw
 }
 
+// ---------------------------------------------------------------------------
+// Dev-only login (NODE_ENV !== 'production')
+// ---------------------------------------------------------------------------
+
+export async function devLoginByEmail(
+  app: FastifyInstance,
+  email: string,
+): Promise<{ accessToken: string; refreshTokenRaw: string }> {
+  const user = await repo.findUserByEmail(app.prisma, email)
+  if (!user) throw new Error('User not found')
+  if (user.deletedAt) throw new UserDeletedError()
+  const role = user.roles[0]?.role.name ?? 'user'
+  const accessToken = buildAccessToken(app, user, role)
+  const refreshTokenRaw = await createAndStoreRefreshToken(app, user.id)
+  return { accessToken, refreshTokenRaw }
+}
+
 export function hashToken(raw: string): string {
   return crypto.createHash('sha256').update(raw).digest('hex')
 }

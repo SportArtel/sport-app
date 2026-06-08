@@ -152,3 +152,13 @@ export async function findUserById(
     include: { roles: { include: { role: true } } },
   })
 }
+
+export async function findUserByEmail(
+  prisma: PrismaClient,
+  email: string,
+): Promise<UserRow | null> {
+  return prisma.user.findUnique({
+    where: { email },
+    include: { roles: { include: { role: true } } },
+  })
+}
