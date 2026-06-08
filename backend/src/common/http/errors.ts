@@ -11,6 +11,7 @@ export function sendError(
 
 export const Errors = {
   INVALID_PROVIDER:      (r: FastifyReply) => sendError(r, 400, 'INVALID_PROVIDER', 'Unsupported OAuth provider'),
+  OAUTH_PROVIDER_NOT_CONFIGURED: (r: FastifyReply) => sendError(r, 503, 'OAUTH_PROVIDER_NOT_CONFIGURED', 'OAuth provider is not configured'),
   INVALID_REDIRECT_URI:  (r: FastifyReply) => sendError(r, 400, 'INVALID_REDIRECT_URI', 'Invalid redirect_uri'),
   OAUTH_CODE_INVALID:    (r: FastifyReply) => sendError(r, 400, 'OAUTH_CODE_INVALID', 'OAuth code is missing or invalid'),
   OAUTH_EXCHANGE_FAILED: (r: FastifyReply) => sendError(r, 401, 'OAUTH_EXCHANGE_FAILED', 'Failed to exchange OAuth code'),
