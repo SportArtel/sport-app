@@ -9,7 +9,6 @@ dist
 
 # IDE / tools
 .vscode/
-.claude/
 memory/
 
 # OS
