@@ -109,6 +109,31 @@ export interface TournamentDetail extends TournamentListItem {
   finishedAt?: string | null
 }
 
+/** Конвейер регулярных турниров: сам создаёт следующий, пока его не остановят. */
+export interface TournamentSchedule {
+  id: number
+  title: string
+  description: string | null
+  exerciseId: number
+  exerciseName: string | null
+  scoringMethod: ScoringMethod
+  teamAName: string
+  teamBName: string
+  intervalDays: number
+  durationMinutes: number
+  createAheadDays: number
+  nextStartAt: string
+  nextEndAt: string
+  /** Как будет называться следующий турнир после подстановок в шаблон. */
+  nextTitle: string
+  /** Когда конвейер создаст следующий турнир. */
+  nextCreateAt: string
+  isActive: boolean
+  lastTournamentId: number | null
+  lastRunAt: string | null
+  createdAt: string
+}
+
 export interface PaginatedResponse<T> {
   items: T[]
   page: { limit: number; nextCursor: string | null }

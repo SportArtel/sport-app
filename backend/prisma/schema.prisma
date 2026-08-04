@@ -86,6 +86,7 @@ model User {
   oauthIdentities  OauthIdentity[]
   refreshTokens    RefreshToken[]
   createdTournaments Tournament[]   @relation("CreatedBy")
+  createdSchedules   TournamentSchedule[] @relation("ScheduleCreatedBy")
 
   @@unique([email])
   @@index([status])
@@ -137,9 +138,48 @@ model Exercise {
   deletedAt   DateTime? @map("deleted_at") @db.Timestamptz
 
   tournaments Tournament[]
+  schedules   TournamentSchedule[]
 
   @@index([isActive])
   @@map("exercises")
+}
+
+// ---------------------------------------------------------------------------
+// Tournament schedules («конвейер»: сам создаёт следующий турнир)
+// ---------------------------------------------------------------------------
+
+model TournamentSchedule {
+  id              Int           @id @default(autoincrement())
+  /// Шаблон названия. Поддерживает подстановки {дата} и {период}.
+  title           String        @db.VarChar(200)
+  description     String?       @db.Text
+  exerciseId      Int           @map("exercise_id")
+  scoringMethod   ScoringMethod @default(DEVIATION_SUM) @map("scoring_method")
+  teamAName       String        @default("Команда A") @map("team_a_name") @db.VarChar(64)
+  teamBName       String        @default("Команда B") @map("team_b_name") @db.VarChar(64)
+  /// Через сколько дней повторять. 7 — еженедельно.
+  intervalDays    Int           @default(7) @map("interval_days")
+  /// Длительность турнира от старта до конца приёма результатов.
+  durationMinutes Int           @map("duration_minutes")
+  /// За сколько дней до старта создавать турнир, чтобы он успел повисеть анонсом.
+  createAheadDays Int           @default(7) @map("create_ahead_days")
+  /// Старт следующего турнира. Двигается вперёд после каждого создания.
+  nextStartAt     DateTime      @map("next_start_at") @db.Timestamptz
+  /// Конвейер работает, пока не остановлен вручную.
+  isActive        Boolean       @default(true) @map("is_active")
+  lastTournamentId Int?         @map("last_tournament_id")
+  lastRunAt       DateTime?     @map("last_run_at") @db.Timestamptz
+  createdBy       Int?          @map("created_by")
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt       DateTime?     @map("deleted_at") @db.Timestamptz
+
+  exercise Exercise @relation(fields: [exerciseId], references: [id], onDelete: Restrict)
+  creator  User?    @relation("ScheduleCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@index([isActive, nextStartAt])
+  @@index([deletedAt])
+  @@map("tournament_schedules")
 }
 
 // ---------------------------------------------------------------------------

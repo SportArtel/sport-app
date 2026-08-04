@@ -8,6 +8,9 @@ import {
   adminUploadUserAvatar,
   adminCreateParticipation, adminRemoveParticipation, adminUpdateParticipation,
 } from './admin.controller.js'
+import {
+  listSchedules, createSchedule, patchSchedule, setScheduleActive, runScheduleNow, deleteSchedule,
+} from './schedules.controller.js'
 
 export default async function adminRoutes(app: FastifyInstance) {
   const pre = '/api/v1/admin'
@@ -35,6 +38,43 @@ export default async function adminRoutes(app: FastifyInstance) {
     schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
     preHandler: adminGuard,
     handler: duplicateTournament.bind(app) as RouteHandlerMethod,
+  })
+
+  // Конвейер регулярных турниров
+  app.get(`${pre}/tournament-schedules`, {
+    schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
+    preHandler: adminGuard,
+    handler: listSchedules.bind(app) as RouteHandlerMethod,
+  })
+  app.post(`${pre}/tournament-schedules`, {
+    schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
+    preHandler: adminGuard,
+    handler: createSchedule.bind(app) as RouteHandlerMethod,
+  })
+  app.patch(`${pre}/tournament-schedules/:scheduleId`, {
+    schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
+    preHandler: adminGuard,
+    handler: patchSchedule.bind(app) as RouteHandlerMethod,
+  })
+  app.post(`${pre}/tournament-schedules/:scheduleId/start`, {
+    schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
+    preHandler: adminGuard,
+    handler: setScheduleActive(true).bind(app) as RouteHandlerMethod,
+  })
+  app.post(`${pre}/tournament-schedules/:scheduleId/stop`, {
+    schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
+    preHandler: adminGuard,
+    handler: setScheduleActive(false).bind(app) as RouteHandlerMethod,
+  })
+  app.post(`${pre}/tournament-schedules/:scheduleId/run-now`, {
+    schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
+    preHandler: adminGuard,
+    handler: runScheduleNow.bind(app) as RouteHandlerMethod,
+  })
+  app.delete(`${pre}/tournament-schedules/:scheduleId`, {
+    schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
+    preHandler: adminGuard,
+    handler: deleteSchedule.bind(app) as RouteHandlerMethod,
   })
 
   // Admin participation management

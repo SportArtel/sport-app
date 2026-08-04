@@ -16,6 +16,7 @@ import AdminDashboardPage from '@/pages/admin/AdminDashboardPage'
 import AdminTournamentsPage from '@/pages/admin/AdminTournamentsPage'
 import AdminTournamentDetailPage from '@/pages/admin/AdminTournamentDetailPage'
 import AdminTournamentNewPage from '@/pages/admin/AdminTournamentNewPage'
+import AdminSchedulesPage from '@/pages/admin/AdminSchedulesPage'
 import AdminUsersPage from '@/pages/admin/AdminUsersPage'
 import AdminUserDetailPage from '@/pages/admin/AdminUserDetailPage'
 import AdminExercisesPage from '@/pages/admin/AdminExercisesPage'
@@ -119,6 +120,7 @@ export default function App() {
           <Route path="tournaments" element={<AdminTournamentsPage />} />
           <Route path="tournaments/new" element={<AdminTournamentNewPage />} />
           <Route path="tournaments/:id" element={<AdminTournamentDetailPage />} />
+          <Route path="schedules" element={<AdminSchedulesPage />} />
           <Route path="users" element={<AdminUsersPage />} />
           <Route path="users/:userId" element={<AdminUserDetailPage />} />
           <Route path="exercises" element={<AdminExercisesPage />} />

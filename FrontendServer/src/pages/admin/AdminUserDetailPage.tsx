@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from 'react-query'
 import { api } from '@/lib/api'
@@ -85,14 +85,36 @@ export default function AdminUserDetailPage() {
     { onSuccess: () => { queryClient.invalidateQueries(['admin-user', userId]); setShowDeleteModal(false) } },
   )
 
+  const [pasteHint, setPasteHint] = useState<string | null>(null)
+
   const avatarMut = useMutation(
-    async (file: File) => {
+    async (file: Blob) => {
       const formData = new FormData()
-      formData.append('avatar', file)
+      const name = file instanceof File ? file.name : `pasted-${Date.now()}.png`
+      formData.append('avatar', file, name)
       await api.post(`/admin/users/${userId}/avatar`, formData)
     },
-    { onSuccess: () => queryClient.invalidateQueries(['admin-user', userId]) },
+    {
+      onSuccess: () => { setPasteHint(null); queryClient.invalidateQueries(['admin-user', userId]) },
+      onError: () => setPasteHint('Не удалось загрузить изображение'),
+    },
   )
+
+  // Вставка картинки из буфера: Ctrl+V где угодно на странице пользователя.
+  // Избавляет от лишнего шага «сохранить в файл, потом выбрать файл».
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const item = Array.from(e.clipboardData?.items ?? []).find((i) => i.type.startsWith('image/'))
+      if (!item) return
+      const blob = item.getAsFile()
+      if (!blob) return
+      e.preventDefault()
+      setPasteHint('Загружаю вставленное изображение…')
+      avatarMut.mutate(blob)
+    }
+    document.addEventListener('paste', onPaste)
+    return () => document.removeEventListener('paste', onPaste)
+  }, [userId])
 
   if (!user) {
     return (
@@ -133,7 +155,7 @@ export default function AdminUserDetailPage() {
                 type="button"
                 onClick={() => avatarInputRef.current?.click()}
                 disabled={avatarMut.isLoading}
-                title="Изменить аватар"
+                title="Нажмите, чтобы выбрать файл, либо вставьте картинку из буфера (Ctrl+V)"
                 className="relative h-24 w-24 rounded-full overflow-hidden bg-neutral-200 flex items-center justify-center text-2xl font-semibold text-neutral-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:opacity-50"
               >
                 {user.avatarUrl ? (
@@ -159,6 +181,9 @@ export default function AdminUserDetailPage() {
                   e.target.value = ''
                 }}
               />
+              <p className="mt-2 w-24 text-center text-[11px] leading-tight text-neutral-500">
+                {avatarMut.isLoading ? 'Загрузка…' : pasteHint ?? 'Ctrl+V — вставить из буфера'}
+              </p>
             </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-3">
