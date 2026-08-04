@@ -9,6 +9,7 @@ import TournamentActivePage from '@/pages/TournamentActivePage'
 import TournamentFinishedPage from '@/pages/TournamentFinishedPage'
 import TournamentParticipationPage from '@/pages/TournamentParticipationPage'
 import TopParticipantsPage from '@/pages/TopParticipantsPage'
+import StatsPage from '@/pages/StatsPage'
 import ProofViewPage from '@/pages/ProofViewPage'
 import ProfilePage from '@/pages/ProfilePage'
 import AdminLayout from '@/pages/admin/AdminLayout'
@@ -106,6 +107,9 @@ export default function App() {
         } />
         <Route path="/top" element={
           <RequireOnboarded><TopParticipantsPage /></RequireOnboarded>
+        } />
+        <Route path="/stats" element={
+          <RequireOnboarded><StatsPage /></RequireOnboarded>
         } />
         <Route path="/results/:resultId/proof" element={
           <RequireOnboarded><ProofViewPage /></RequireOnboarded>

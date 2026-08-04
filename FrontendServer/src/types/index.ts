@@ -297,3 +297,45 @@ export interface AdminReportItem {
 export interface AdminReportDetail extends AdminReportItem {
   resolution: string | null
 }
+
+// ─── Статистика ──────────────────────────────────────────────────────────────
+
+export interface StatsExercise {
+  id: number
+  name: string
+  tournaments: number
+  results: number
+}
+
+export interface ExerciseStats {
+  exercise: { id: number; name: string }
+  totals: {
+    tournaments: number
+    participants: number
+    totalReps: number
+    record: { reps: number; displayName: string } | null
+  }
+  my: {
+    results: { tournamentId: number; title: string; finishedAt: string | null; reps: number }[]
+    /** Среднее последних пяти результатов. null, если результатов ещё нет. */
+    level: number | null
+    best: number | null
+    inScoring: boolean
+  }
+  levels: {
+    userId: number
+    displayName: string
+    level: number
+    resultsCount: number
+    best: number
+    inScoring: boolean
+  }[]
+  tournaments: {
+    id: number
+    title: string
+    finishedAt: string | null
+    participants: number
+    totalReps: number
+  }[]
+  calibrationTournaments: number
+}

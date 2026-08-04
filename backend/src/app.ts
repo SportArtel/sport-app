@@ -19,6 +19,7 @@ import { votesRoutes }          from './modules/votes/index.js'
 import { reportsRoutes }        from './modules/reports/index.js'
 import { achievementsRoutes }   from './modules/achievements/index.js'
 import { adminRoutes }          from './modules/admin/index.js'
+import { statsRoutes }          from './modules/stats/index.js'
 
 export async function buildApp() {
   const app = Fastify({ logger: true })
@@ -51,6 +52,7 @@ export async function buildApp() {
   await app.register(votesRoutes)
   await app.register(reportsRoutes)
   await app.register(achievementsRoutes)
+  await app.register(statsRoutes)
   await app.register(adminRoutes)
 
   return app
