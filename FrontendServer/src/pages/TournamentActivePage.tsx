@@ -74,7 +74,8 @@ export default function TournamentActivePage() {
   // крупно привычную сумму повторений, под ней — прирост, который и определяет победителя.
   const handicap = tournament.score?.handicap ?? 0
   const isHandicapMode = tournament.score?.appliedMethod?.startsWith('DEVIATION') ?? false
-  const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1))
+  // Два знака: доля повторения решает исход, округление до десятых её теряет.
+  const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2))
   const signed = (n: number) => (n > 0 ? `+${fmt(n)}` : fmt(n))
   const gainA = tournament.score?.teamA.score ?? 0
   const gainB = tournament.score?.teamB.score ?? 0

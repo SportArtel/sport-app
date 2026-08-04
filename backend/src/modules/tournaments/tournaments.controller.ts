@@ -5,7 +5,7 @@ import { sendOk, sendCreated, sendNoContent } from '../../common/http/reply.js'
 import * as repo from './tournaments.repo.js'
 import * as svc  from './tournaments.service.js'
 import { finishTournament as finishTournamentService } from '../../services/tournamentFinish.service.js'
-import { deviationOf, scoreTournament, toScoringRows } from '../../services/scoring.service.js'
+import { deviationOf, round2, scoreTournament, toScoringRows } from '../../services/scoring.service.js'
 
 // GET /api/v1/tournaments
 export async function listTournaments(this: FastifyInstance, request: FastifyRequest<{ Querystring: { status?: string; exerciseId?: string; limit?: string; cursor?: string } }>, reply: FastifyReply) {
@@ -177,7 +177,7 @@ export async function getLeaderboard(this: FastifyInstance, request: FastifyRequ
         baseline,
         baselineN:        p?.baselineN ?? 0,
         inScoring:        weight > 0,
-        contribution:     deviationOf({ teamId: r.teamId, finalRepetitions: r.finalRepetitions, baseline, weight }),
+        contribution:     round2(deviationOf({ teamId: r.teamId, finalRepetitions: r.finalRepetitions, baseline, weight })),
       }
     }),
     page: { limit, nextCursor: hasMore ? String(page[page.length - 1].id) : null },

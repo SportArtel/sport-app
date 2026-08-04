@@ -11,7 +11,7 @@ import type { PrismaClient, Prisma, ScoringMethod } from '@prisma/client'
  * Это же защищает от накрутки — новый аккаунт исхода не решает.
  */
 export const CALIBRATION_TOURNAMENTS = 3
-/** Сколько последних результатов берём в личную медиану. */
+/** Сколько последних результатов берём в личное среднее. */
 export const BASELINE_WINDOW = 5
 /** Предел прироста одного участника, доля от его уровня — чтобы выброс не решал матч. */
 export const MAX_DEVIATION_RATIO = 0.5
@@ -26,12 +26,12 @@ type Tx = PrismaClient | Prisma.TransactionClient
 
 export type BaselineSnapshot = {
   /**
-   * Уровень участника — медиана последних результатов. Используется для подсчёта прироста.
+   * Уровень участника — среднее последних результатов. Используется для подсчёта прироста.
    * null, пока результатов нет вообще.
    */
   baseline: number | null
   /**
-   * Прикидка силы для распределения по командам: та же медиана, но притянутая к медиане
+   * Прикидка силы для распределения по командам: то же среднее, но притянутое к медиане
    * сообщества, пока замеров мало. Нужна отдельно, потому что распределение отвечает
    * на вопрос «насколько человек силён» (про незнакомца лучшая догадка — «как все»),
    * а подсчёт — на вопрос «превзошёл ли человек себя», и там точка отсчёта только своя.
@@ -50,6 +50,14 @@ export function median(values: number[]): number {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
 }
 
+export function mean(values: number[]): number {
+  if (values.length === 0) return 0
+  return values.reduce((a, b) => a + b, 0) / values.length
+}
+
+/** Округление до сотых: доля повторения решает исход, отбрасывать её нельзя. */
+export const round2 = (n: number): number => Math.round(n * 100) / 100
+
 export function weightFor(n: number): number {
   return n >= CALIBRATION_TOURNAMENTS ? 1 : 0
 }
@@ -59,8 +67,9 @@ function toNumber(value: Prisma.Decimal | number | null): number {
 }
 
 /**
- * Медиана по упражнению — используется как prior, пока у участника мало своей истории.
- * Если по упражнению данных ещё нет, берём медиану по всем упражнениям сразу.
+ * Опорный уровень сообщества — используется как prior, пока у участника мало своей истории.
+ * Здесь именно медиана, а не среднее: это статистика по популяции, где есть и 3 повторения,
+ * и 34, и среднее по ней перекашивается. Величина внутренняя, участникам не показывается.
  */
 async function cohortPrior(tx: Tx, exerciseId: number, before?: Date): Promise<number> {
   const finished = { status: 'finished' as const, ...(before ? { finishedAt: { lt: before } } : {}) }
@@ -114,12 +123,12 @@ export async function computeBaseline(
     cohortPrior(tx, exerciseId, before),
   ])
 
-  const own    = median(recent.map((r) => r.finalRepetitions))
+  const own    = mean(recent.map((r) => r.finalRepetitions))
   const shrunk = (own * baselineN + prior * SHRINKAGE_K) / (baselineN + SHRINKAGE_K)
 
   return {
-    baseline:           baselineN > 0 ? Math.max(MIN_BASELINE, own) : null,
-    assignmentBaseline: Math.max(MIN_BASELINE, Math.round(shrunk * 100) / 100),
+    baseline:           baselineN > 0 ? round2(Math.max(MIN_BASELINE, own)) : null,
+    assignmentBaseline: round2(Math.max(MIN_BASELINE, shrunk)),
     baselineN,
     weight:             weightFor(baselineN),
   }
@@ -210,8 +219,6 @@ export function deviationOf(row: ScoringRow): number {
   const raw = Math.min(cap, Math.max(-cap, row.finalRepetitions - row.baseline))
   return row.weight * raw
 }
-
-const round2 = (n: number) => Math.round(n * 100) / 100
 
 /**
  * Считает счёт обеих команд.
