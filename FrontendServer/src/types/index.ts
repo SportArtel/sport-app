@@ -330,6 +330,12 @@ export interface ExerciseStats {
     best: number
     inScoring: boolean
   }[]
+  /** Прогресс каждого участника по общей шкале турниров: index — позиция турнира. */
+  series: {
+    userId: number
+    displayName: string
+    points: { index: number; reps: number }[]
+  }[]
   tournaments: {
     id: number
     title: string

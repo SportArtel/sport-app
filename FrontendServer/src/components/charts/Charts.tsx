@@ -149,6 +149,135 @@ export function ProgressChart({ points, level, title, hint }: {
   )
 }
 
+// ─── Все участники на одной шкале ────────────────────────────────────────────
+
+export type Series = { userId: number; displayName: string; points: { index: number; reps: number }[] }
+
+/**
+ * Четырнадцать линий нельзя раскрасить четырнадцатью цветами — под дальтонизмом они
+ * неразличимы, да и без него это каша. Поэтому применён приём выделения: все линии
+ * приглушены, выбранная идёт акцентом. Выбор — наведением на линию или кликом по имени.
+ */
+export function AllProgressChart({ series, labels, meId, selected, onSelect, title, hint }: {
+  series: Series[]; labels: string[]; meId?: number
+  selected: number | null; onSelect: (userId: number) => void
+  title: string; hint?: string
+}) {
+  const [hover, setHover] = useState<number | null>(null)
+  const active = hover ?? selected
+
+  const W = 720, H = 300, PAD_L = 34, PAD_R = 12, PAD_T = 12, PAD_B = 26
+  const plotW = W - PAD_L - PAD_R, plotH = H - PAD_T - PAD_B
+  const n = Math.max(labels.length, 1)
+
+  const maxV = Math.max(...series.flatMap((s) => s.points.map((p) => p.reps)), 1)
+  const ticks = niceTicks(maxV)
+  const top = ticks[ticks.length - 1]
+  const x = (i: number) => PAD_L + (n === 1 ? plotW / 2 : (i * plotW) / (n - 1))
+  const y = (v: number) => PAD_T + plotH - (v / top) * plotH
+
+  // Разрывы честнее прямой линии через турниры, где человек не выступал.
+  const pathOf = (s: Series) => {
+    let d = '', prev = -99
+    for (const p of s.points) {
+      d += `${p.index === prev + 1 ? 'L' : 'M'}${x(p.index)},${y(p.reps)} `
+      prev = p.index
+    }
+    return d.trim()
+  }
+
+  const labelEvery = Math.max(1, Math.ceil(n / 8))
+  const activeSeries = series.find((s) => s.userId === active)
+
+  return (
+    <ChartFrame
+      title={title}
+      hint={hint}
+      table={
+        <table className="w-full text-sm">
+          <thead><tr className="text-xs text-neutral-500 text-left">
+            <th className="pb-1.5">Участник</th><th className="pb-1.5 text-right">Результаты по турнирам</th>
+          </tr></thead>
+          <tbody className="divide-y divide-neutral-100">
+            {series.map((s) => (
+              <tr key={s.userId}>
+                <td className="py-1.5 pr-3 whitespace-nowrap">{s.displayName}</td>
+                <td className="py-1.5 text-right tabular-nums">{s.points.map((p) => p.reps).join(', ')}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      }
+    >
+      <div className="relative">
+        <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto" role="img" aria-label={title}>
+          {ticks.map((t) => (
+            <g key={t}>
+              <line x1={PAD_L} x2={W - PAD_R} y1={y(t)} y2={y(t)} stroke={GRID} strokeWidth={1} />
+              <text x={PAD_L - 6} y={y(t) + 4} textAnchor="end" className={LABEL_CLASS}>{t}</text>
+            </g>
+          ))}
+
+          {/* Сначала фон, потом выделенная линия — иначе её перекроют соседние */}
+          {series.filter((s) => s.userId !== active).map((s) => (
+            <g key={s.userId}>
+              <path d={pathOf(s)} fill="none" stroke={MUTED_MARK} strokeWidth={1.5}
+                    opacity={0.35} strokeLinejoin="round" strokeLinecap="round" pointerEvents="none" />
+              {/* Линия в 1.5px — слишком тонкая цель, ловим наведение широкой прозрачной копией */}
+              <path d={pathOf(s)} fill="none" stroke="transparent" strokeWidth={14}
+                    strokeLinejoin="round" strokeLinecap="round"
+                    onMouseEnter={() => setHover(s.userId)} onMouseLeave={() => setHover(null)}
+                    onClick={() => onSelect(s.userId)}
+                    style={{ cursor: 'pointer' }} />
+            </g>
+          ))}
+
+          {activeSeries && (
+            <>
+              <path d={pathOf(activeSeries)} fill="none" stroke={ACCENT} strokeWidth={2.5}
+                    strokeLinejoin="round" strokeLinecap="round" />
+              {activeSeries.points.map((p) => (
+                <circle key={p.index} cx={x(p.index)} cy={y(p.reps)} r={4}
+                        fill={ACCENT} stroke="#ffffff" strokeWidth={2} />
+              ))}
+            </>
+          )}
+
+          {labels.map((l, i) => (
+            i % labelEvery === 0 || i === labels.length - 1 ? (
+              <text key={i} x={x(i)} y={H - 8} textAnchor="middle" className={LABEL_CLASS}>{l}</text>
+            ) : null
+          ))}
+        </svg>
+
+        {/* Имена — они же переключатель: идентичность не держится на одном цвете */}
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {series.map((s) => {
+            const isActive = s.userId === active
+            return (
+              <button
+                key={s.userId}
+                type="button"
+                onMouseEnter={() => setHover(s.userId)}
+                onMouseLeave={() => setHover(null)}
+                onClick={() => onSelect(s.userId)}
+                className={`inline-flex items-center gap-1.5 h-7 px-2.5 text-xs rounded-lg border transition ${
+                  isActive
+                    ? 'bg-primary-600 text-white border-primary-600'
+                    : 'bg-white text-neutral-600 border-neutral-200 hover:bg-neutral-50'
+                }`}
+              >
+                {s.displayName}
+                {s.userId === meId && <span className={isActive ? 'text-white/70' : 'text-neutral-400'}>вы</span>}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+    </ChartFrame>
+  )
+}
+
 // ─── Уровни участников: акцент на себе, остальные приглушены ─────────────────
 
 export type LevelRow = { userId: number; displayName: string; level: number; resultsCount: number; inScoring: boolean }

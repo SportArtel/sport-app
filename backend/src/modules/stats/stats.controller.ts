@@ -104,6 +104,21 @@ export async function getExerciseStats(this: FastifyInstance, request: FastifyRe
     }))
     .sort((a, b) => b.level - a.level)
 
+  // ─── Прогресс каждого по общей шкале турниров ──────────────────────────────
+  // Общая ось нужна, чтобы линии были сопоставимы: у людей разный набор турниров,
+  // и без единой шкалы графики врали бы о том, кто когда выступал.
+  const tournamentIndex = new Map(tournaments.map((t, i) => [t.id, i]))
+  const series = [...byUser.entries()]
+    .filter(([, v]) => !v.deleted)
+    .map(([userId, v]) => ({
+      userId,
+      displayName: v.name,
+      points: results
+        .filter((r) => r.userId === userId)
+        .map((r) => ({ index: tournamentIndex.get(r.tournamentId) ?? 0, reps: r.finalRepetitions })),
+    }))
+    .sort((a, b) => b.points.length - a.points.length)
+
   // ─── Личный прогресс ───────────────────────────────────────────────────────
   const mine = results.filter((r) => r.userId === payload.sub)
   const my = {
@@ -128,6 +143,7 @@ export async function getExerciseStats(this: FastifyInstance, request: FastifyRe
     },
     my,
     levels,
+    series,
     tournaments,
     calibrationTournaments: CALIBRATION_TOURNAMENTS,
   })

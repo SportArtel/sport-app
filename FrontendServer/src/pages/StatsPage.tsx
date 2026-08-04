@@ -3,7 +3,7 @@ import { useQuery } from 'react-query'
 import MainLayout from '@/components/layout/MainLayout'
 import { api } from '@/lib/api'
 import { useAuth } from '@/context/AuthContext'
-import { ProgressChart, LevelsChart, TournamentsChart, StatTile } from '@/components/charts/Charts'
+import { ProgressChart, AllProgressChart, LevelsChart, TournamentsChart, StatTile } from '@/components/charts/Charts'
 import type { ExerciseStats, StatsExercise } from '@/types'
 
 function shortDate(iso: string | null): string {
@@ -14,6 +14,8 @@ function shortDate(iso: string | null): string {
 export default function StatsPage() {
   const { user } = useAuth()
   const [exerciseId, setExerciseId] = useState<number | null>(null)
+  // Кого показывать в личном графике. null — «меня», если я выступал.
+  const [personId, setPersonId] = useState<number | null>(null)
 
   const { data: exercises } = useQuery<{ items: StatsExercise[] }>(
     ['stats-exercises'],
@@ -28,6 +30,17 @@ export default function StatsPage() {
   )
 
   const items = exercises?.items ?? []
+
+  // При смене упражнения выбранный человек может в нём не выступать — тогда возвращаемся к себе.
+  const selectedId = (() => {
+    if (!stats) return null
+    const candidates = [personId, user?.id, stats.series[0]?.userId]
+    return candidates.find((id) => id != null && stats.series.some((s) => s.userId === id)) ?? null
+  })()
+
+  const person = stats?.series.find((s) => s.userId === selectedId) ?? null
+  const personLevel = stats?.levels.find((l) => l.userId === selectedId) ?? null
+  const isMe = selectedId === user?.id
 
   return (
     <MainLayout>
@@ -76,19 +89,31 @@ export default function StatsPage() {
             />
           </div>
 
-          {stats.my.results.length > 0 ? (
+          {stats.series.length > 0 && (
+            <AllProgressChart
+              title="Все участники"
+              hint="Выберите человека — линия выделится, а под графиком откроется его личный прогресс."
+              series={stats.series}
+              labels={stats.tournaments.map((t) => shortDate(t.finishedAt))}
+              meId={user?.id}
+              selected={selectedId}
+              onSelect={setPersonId}
+            />
+          )}
+
+          {person && personLevel ? (
             <ProgressChart
-              title="Мой прогресс"
+              title={isMe ? 'Мой прогресс' : `Прогресс: ${person.displayName}`}
               hint={
-                stats.my.inScoring
-                  ? `Пунктир — ваш текущий уровень. Лучший результат: ${stats.my.best}.`
-                  : `Пунктир — ваш текущий уровень. Ещё ${stats.calibrationTournaments - stats.my.results.length} турнир(а) до конца калибровки.`
+                personLevel.inScoring
+                  ? `Пунктир — текущий уровень. Лучший результат: ${personLevel.best}, замеров: ${personLevel.resultsCount}.`
+                  : `Пунктир — текущий уровень. Ещё ${stats.calibrationTournaments - personLevel.resultsCount} турнир(а) до конца калибровки.`
               }
-              level={stats.my.level}
-              points={stats.my.results.map((r) => ({
-                label: shortDate(r.finishedAt),
-                value: r.reps,
-                title: r.title,
+              level={personLevel.level}
+              points={person.points.map((p) => ({
+                label: shortDate(stats.tournaments[p.index]?.finishedAt ?? null),
+                value: p.reps,
+                title: stats.tournaments[p.index]?.title ?? '',
               }))}
             />
           ) : (
