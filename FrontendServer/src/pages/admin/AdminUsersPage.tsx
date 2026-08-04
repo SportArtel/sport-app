@@ -100,8 +100,10 @@ export default function AdminUsersPage() {
                       <td className="px-4 py-3 text-neutral-500">#{u.id}</td>
                       <td className="px-4 py-3">
                         <Link to={`/admin/users/${u.id}`} className="flex items-center gap-3">
-                          <div className="h-8 w-8 rounded-full bg-neutral-200 flex items-center justify-center text-xs font-medium text-neutral-600">
-                            {getInitials(u.displayName)}
+                          <div className="h-8 w-8 rounded-full bg-neutral-200 overflow-hidden flex items-center justify-center text-xs font-medium text-neutral-600 flex-shrink-0">
+                            {u.avatarUrl
+                              ? <img src={u.avatarUrl} alt="" className="h-full w-full object-cover" />
+                              : getInitials(u.displayName)}
                           </div>
                           <span className="font-medium text-neutral-900 hover:text-primary-600 transition">{u.displayName}</span>
                         </Link>

@@ -86,6 +86,7 @@ export default function AdminUserDetailPage() {
   )
 
   const [pasteHint, setPasteHint] = useState<string | null>(null)
+  const [avatarMenuOpen, setAvatarMenuOpen] = useState(false)
 
   const avatarMut = useMutation(
     async (file: Blob) => {
@@ -95,26 +96,41 @@ export default function AdminUserDetailPage() {
       await api.post(`/admin/users/${userId}/avatar`, formData)
     },
     {
-      onSuccess: () => { setPasteHint(null); queryClient.invalidateQueries(['admin-user', userId]) },
+      onSuccess: () => {
+        setPasteHint(null)
+        setAvatarMenuOpen(false)
+        queryClient.invalidateQueries(['admin-user', userId])
+      },
       onError: () => setPasteHint('Не удалось загрузить изображение'),
     },
   )
 
-  // Вставка картинки из буфера: Ctrl+V где угодно на странице пользователя.
-  // Избавляет от лишнего шага «сохранить в файл, потом выбрать файл».
+  // Вставка из буфера работает только когда меню аватара открыто. Глобальный слушатель
+  // затирал бы аватарку от случайного Ctrl+V где угодно на странице.
   useEffect(() => {
+    if (!avatarMenuOpen) return
+
     const onPaste = (e: ClipboardEvent) => {
       const item = Array.from(e.clipboardData?.items ?? []).find((i) => i.type.startsWith('image/'))
-      if (!item) return
+      if (!item) {
+        setPasteHint('В буфере нет картинки')
+        return
+      }
       const blob = item.getAsFile()
       if (!blob) return
       e.preventDefault()
-      setPasteHint('Загружаю вставленное изображение…')
+      setPasteHint('Загружаю…')
       avatarMut.mutate(blob)
     }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setAvatarMenuOpen(false) }
+
     document.addEventListener('paste', onPaste)
-    return () => document.removeEventListener('paste', onPaste)
-  }, [userId])
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('paste', onPaste)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [avatarMenuOpen, userId])
 
   if (!user) {
     return (
@@ -153,7 +169,7 @@ export default function AdminUserDetailPage() {
             <div className="relative shrink-0 group">
               <button
                 type="button"
-                onClick={() => avatarInputRef.current?.click()}
+                onClick={() => { setAvatarMenuOpen((v) => !v); setPasteHint(null) }}
                 disabled={avatarMut.isLoading}
                 title="Нажмите, чтобы выбрать файл, либо вставьте картинку из буфера (Ctrl+V)"
                 className="relative h-24 w-24 rounded-full overflow-hidden bg-neutral-200 flex items-center justify-center text-2xl font-semibold text-neutral-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:opacity-50"
@@ -181,9 +197,33 @@ export default function AdminUserDetailPage() {
                   e.target.value = ''
                 }}
               />
-              <p className="mt-2 w-24 text-center text-[11px] leading-tight text-neutral-500">
-                {avatarMut.isLoading ? 'Загрузка…' : pasteHint ?? 'Ctrl+V — вставить из буфера'}
-              </p>
+              {avatarMenuOpen && (
+                <div className="absolute left-0 top-full z-20 mt-2 w-56 rounded-xl border border-neutral-200 bg-white shadow-lg p-3">
+                  <p className="text-xs font-medium text-neutral-900 mb-2">Новый аватар</p>
+                  <button
+                    type="button"
+                    onClick={() => avatarInputRef.current?.click()}
+                    disabled={avatarMut.isLoading}
+                    className="w-full inline-flex items-center justify-center h-9 px-3 text-sm font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition disabled:opacity-50"
+                  >
+                    Выбрать файл
+                  </button>
+                  <div className="mt-2 rounded-lg border border-dashed border-neutral-300 bg-neutral-50 px-3 py-2.5 text-center">
+                    <p className="text-xs text-neutral-600">
+                      {avatarMut.isLoading
+                        ? 'Загрузка…'
+                        : pasteHint ?? <>Нажмите <kbd className="px-1 py-0.5 rounded bg-white border border-neutral-300 text-[10px]">Ctrl+V</kbd>, чтобы вставить картинку из буфера</>}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAvatarMenuOpen(false)}
+                    className="mt-2 w-full text-xs text-neutral-500 hover:text-neutral-900 transition"
+                  >
+                    Отмена
+                  </button>
+                </div>
+              )}
             </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-3">
