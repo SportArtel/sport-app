@@ -49,7 +49,7 @@ export const CreateTournamentBodySchema = {
     endAt:             { type: 'string', format: 'date-time' },
     submissionOpenAt:  { type: 'string', format: 'date-time' },
     submissionCloseAt: { type: 'string', format: 'date-time' },
-    scoringMethod:     { type: 'string', enum: ['SUM', 'AVERAGE'] },
+    scoringMethod:     { type: 'string', enum: ['DEVIATION_SUM', 'DEVIATION_AVG', 'SUM', 'AVERAGE'] },
     teams: {
       type: 'array',
       minItems: 2,
@@ -70,7 +70,7 @@ export const PatchTournamentBodySchema = {
     endAt:             { type: 'string', format: 'date-time' },
     submissionOpenAt:  { type: 'string', format: 'date-time' },
     submissionCloseAt: { type: 'string', format: 'date-time' },
-    scoringMethod:     { type: 'string', enum: ['SUM', 'AVERAGE'] },
+    scoringMethod:     { type: 'string', enum: ['DEVIATION_SUM', 'DEVIATION_AVG', 'SUM', 'AVERAGE'] },
     status:            { type: 'string', enum: ['draft', 'upcoming', 'active', 'finished'] },
   },
   additionalProperties: false,

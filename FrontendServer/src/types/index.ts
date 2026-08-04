@@ -79,12 +79,31 @@ export interface TournamentListItem {
   submissionCloseAt: string | null
 }
 
+export type ScoringMethod = 'DEVIATION_SUM' | 'DEVIATION_AVG' | 'SUM' | 'AVERAGE'
+
+export interface TeamScore {
+  sum: number
+  avg: number
+  /** Ожидание по составу: Σ вес × baseline. Есть только у режимов с гандикапом. */
+  expected: number
+  /** Итог по режиму подсчёта — по нему определяется победитель. */
+  score: number
+}
+
 export interface TournamentDetail extends TournamentListItem {
   exercise: { id: number; name: string }
   teams: TournamentTeam[]
   score?: {
-    teamA: { sum: number; avg: number }
-    teamB: { sum: number; avg: number }
+    teamA: TeamScore
+    teamB: TeamScore
+    /** Фора, начисленная более слабой по составу команде. */
+    handicap: number
+    handicapTeamId: number | null
+    appliedMethod: ScoringMethod
+    /** true — истории не хватило, считаем по сырой сумме. */
+    isCalibration: boolean
+    /** Кто ведёт прямо сейчас (или победитель, если турнир завершён). */
+    leaderTeamId: number | null
   }
   winnerTeamId?: number | null
   finishedAt?: string | null
@@ -104,6 +123,13 @@ export interface Participation {
   teamId: number
   joinedAt: string
   leftAt: string | null
+  team?: { id: number; name: string; ordinal: number } | null
+  /** Ожидаемый результат участника на момент вступления. null у старых участий. */
+  baseline?: number | null
+  /** Сколько прошлых замеров легло в оценку. 0 — участник ещё калибруется. */
+  baselineN?: number
+  /** Вклад в командный счёт: n / (n + 2). */
+  weight?: number
 }
 
 // ─── Results ─────────────────────────────────────────────────────────────────

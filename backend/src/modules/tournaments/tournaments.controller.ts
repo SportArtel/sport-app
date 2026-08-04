@@ -4,6 +4,8 @@ import { Errors } from '../../common/http/errors.js'
 import { sendOk, sendCreated, sendNoContent } from '../../common/http/reply.js'
 import * as repo from './tournaments.repo.js'
 import * as svc  from './tournaments.service.js'
+import { finishTournament as finishTournamentService } from '../../services/tournamentFinish.service.js'
+import { scoreTournament, toScoringRows } from '../../services/scoring.service.js'
 
 // GET /api/v1/tournaments
 export async function listTournaments(this: FastifyInstance, request: FastifyRequest<{ Querystring: { status?: string; exerciseId?: string; limit?: string; cursor?: string } }>, reply: FastifyReply) {
@@ -25,19 +27,25 @@ export async function getTournament(this: FastifyInstance, request: FastifyReque
   if (!t) return Errors.TOURNAMENT_NOT_FOUND(reply)
   const detail = svc.toTournamentDetail(t)
 
-  // Compute live score per team
-  const teams = t.teams
-  if (teams.length >= 2) {
-    const results = await this.prisma.result.findMany({ where: { tournamentId: id }, select: { teamId: true, finalRepetitions: true } })
-    const teamA = teams.find((tm) => tm.ordinal === 0)
-    const teamB = teams.find((tm) => tm.ordinal === 1)
-    const rA = teamA ? results.filter((r) => r.teamId === teamA.id) : []
-    const rB = teamB ? results.filter((r) => r.teamId === teamB.id) : []
-    const sumA = rA.reduce((a, r) => a + r.finalRepetitions, 0)
-    const sumB = rB.reduce((a, r) => a + r.finalRepetitions, 0)
+  // Живой счёт по командам — с той же формулой, по которой турнир будет завершён,
+  // чтобы таблица во время недели не расходилась с итогом.
+  const teamA = t.teams.find((tm) => tm.ordinal === 0)
+  const teamB = t.teams.find((tm) => tm.ordinal === 1)
+  if (teamA && teamB) {
+    const results = await this.prisma.result.findMany({
+      where:   { tournamentId: id },
+      select:  { teamId: true, finalRepetitions: true, participation: { select: { baseline: true, weight: true } } },
+    })
+    const score = scoreTournament(t.scoringMethod, [teamA.id, teamB.id], toScoringRows(results))
+    const [a, b] = score.teams
     ;(detail as Record<string, unknown>).score = {
-      teamA: { sum: sumA, avg: rA.length ? sumA / rA.length : 0 },
-      teamB: { sum: sumB, avg: rB.length ? sumB / rB.length : 0 },
+      teamA: { sum: a.rawSum, avg: a.membersCount ? a.rawSum / a.membersCount : 0, expected: a.expected, score: a.score },
+      teamB: { sum: b.rawSum, avg: b.membersCount ? b.rawSum / b.membersCount : 0, expected: b.expected, score: b.score },
+      handicap:       score.handicap,
+      handicapTeamId: score.handicapTeamId,
+      appliedMethod:  score.appliedMethod,
+      isCalibration:  score.isCalibration,
+      leaderTeamId:   score.winnerTeamId,
     }
   }
 
@@ -57,7 +65,7 @@ export async function createTournament(this: FastifyInstance, request: FastifyRe
   const t = await repo.createTournament(this.prisma, {
     title: b.title, description: b.description, exerciseId: b.exerciseId,
     startAt, endAt, submissionOpenAt, submissionCloseAt,
-    scoringMethod: (b.scoringMethod ?? 'SUM') as ScoringMethod,
+    scoringMethod: (b.scoringMethod ?? 'DEVIATION_SUM') as ScoringMethod,
     createdBy: payload.sub,
     teams: b.teams.map((tm, i) => ({ name: tm.name, ordinal: i })),
   })
@@ -125,57 +133,20 @@ export async function finishTournament(this: FastifyInstance, request: FastifyRe
   if (!svc.canTransition(t.status, 'finished')) return Errors.INVALID_STATUS_TRANSITION(reply)
   if (!request.body?.force && new Date() < t.endAt) return Errors.END_TIME_NOT_REACHED(reply)
 
-  // Compute winner
-  const teams = await this.prisma.team.findMany({ where: { tournamentId: id } })
-  const results = await this.prisma.result.findMany({ where: { tournamentId: id } })
+  // Общая логика с планировщиком: подсчёт с гандикапом, снимки и награды.
+  const score = await finishTournamentService(this.prisma, id)
+  if (!score) return Errors.TOURNAMENT_NOT_FOUND(reply)
 
-  let winnerTeamId: number | undefined
-  if (teams.length === 2) {
-    const scores = teams.map((team) => {
-      const teamResults = results.filter((r) => r.teamId === team.id)
-      const sum         = teamResults.reduce((a, r) => a + r.finalRepetitions, 0)
-      const avg         = teamResults.length ? sum / teamResults.length : 0
-      return { teamId: team.id, score: t.scoringMethod === 'SUM' ? sum : avg }
-    })
-    scores.sort((a, b) => b.score - a.score)
-    winnerTeamId = scores[0].teamId
-  }
-
-  await this.prisma.$transaction(async (tx) => {
-    await tx.tournament.update({
-      where: { id },
-      data:  { status: 'finished', finishedAt: new Date(), winnerTeamId: winnerTeamId ?? null },
-    })
-    // Award achievements
-    if (winnerTeamId) {
-      const winners = results.filter((r) => r.teamId === winnerTeamId)
-      for (const r of winners) {
-        await tx.achievement.upsert({
-          where:  { userId_tournamentId_type: { userId: r.userId, tournamentId: id, type: 'TEAM_CUP' } },
-          create: { userId: r.userId, tournamentId: id, type: 'TEAM_CUP' },
-          update: {},
-        })
-      }
-    }
-    const sorted = [...results].sort((a, b) => b.finalRepetitions - a.finalRepetitions)
-    const medals = ['GOLD', 'SILVER', 'BRONZE'] as const
-    for (let i = 0; i < Math.min(3, sorted.length); i++) {
-      await tx.achievement.upsert({
-        where:  { userId_tournamentId_type: { userId: sorted[i].userId, tournamentId: id, type: medals[i] } },
-        create: { userId: sorted[i].userId, tournamentId: id, type: medals[i] },
-        update: {},
-      })
-    }
-    await tx.outboxEvent.create({
-      data: {
-        type:         'tournament.finished',
-        tournamentId: id,
-        payloadJson:  { tournamentId: id, winnerTeamId: winnerTeamId ?? null },
-      },
-    })
+  return sendOk(reply, {
+    tournamentId:  id,
+    status:        'finished',
+    winnerTeamId:  score.winnerTeamId,
+    appliedMethod: score.appliedMethod,
+    isCalibration: score.isCalibration,
+    handicap:      score.handicap,
+    handicapTeamId: score.handicapTeamId,
+    teams:         score.teams,
   })
-
-  return sendOk(reply, { tournamentId: id, status: 'finished', winnerTeamId: winnerTeamId ?? null })
 }
 
 // GET /api/v1/tournaments/:tournamentId/leaderboard

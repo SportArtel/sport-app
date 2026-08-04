@@ -42,6 +42,9 @@ export const Errors = {
   PARTICIPATION_NOT_FOUND:   (r: FastifyReply) => sendError(r, 404, 'PARTICIPATION_NOT_FOUND', 'Participation not found'),
   CANNOT_LEAVE:              (r: FastifyReply) => sendError(r, 409, 'CANNOT_LEAVE_AFTER_START', 'Cannot leave after tournament has started'),
   CANNOT_SWITCH:             (r: FastifyReply) => sendError(r, 409, 'CANNOT_SWITCH_AFTER_START', 'Cannot switch team after tournament has started'),
+  REGISTRATION_NOT_REQUIRED: (r: FastifyReply) => sendError(r, 409, 'REGISTRATION_NOT_REQUIRED', 'Tournaments no longer require registration: submit a result and a team is assigned automatically'),
+  PARTICIPATION_IMMUTABLE:   (r: FastifyReply) => sendError(r, 409, 'PARTICIPATION_IMMUTABLE', 'Team assignment is final: it cannot be changed or withdrawn'),
+  TOURNAMENT_NOT_ACTIVE:     (r: FastifyReply) => sendError(r, 409, 'TOURNAMENT_NOT_ACTIVE', 'Tournament is not accepting results right now'),
   // Results
   RESULT_NOT_FOUND:          (r: FastifyReply) => sendError(r, 404, 'RESULT_NOT_FOUND', 'Result not found'),
   RESULT_ALREADY_SUBMITTED:  (r: FastifyReply) => sendError(r, 409, 'RESULT_ALREADY_SUBMITTED', 'Result already submitted'),

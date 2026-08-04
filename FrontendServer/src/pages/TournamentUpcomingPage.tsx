@@ -24,47 +24,8 @@ export default function TournamentUpcomingPage() {
     { enabled: !!id },
   )
 
-  // My participation
-  const { data: myParticipation } = useQuery<{ teamId: number; teamOrdinal: number; teamName: string } | null>(
-    ['myParticipation', id],
-    async () => {
-      if (!user || !tournament) return null
-      try {
-        const res = await api.get(`/tournaments/${id}/participations/me`)
-        const teamId = res.data.teamId
-        const team = tournament.teams.find((tm) => tm.id === teamId)
-        return team ? { teamId, teamOrdinal: team.ordinal, teamName: team.name } : null
-      } catch {
-        return null
-      }
-    },
-    { enabled: !!user && !!tournament },
-  )
-
-  // Fetch participations to render the participant list
-  const { data: participationsData } = useQuery(
-    ['participations', id],
-    async () => {
-      const res = await api.get(`/tournaments/${id}/participations`, { params: { limit: 200 } })
-      return res.data
-    },
-    { enabled: !!id },
-  )
-
   const startDate = tournament ? new Date(tournament.startAt) : new Date()
   const { days, hours, minutes, seconds } = useCountdown(startDate)
-
-  const teamA = tournament?.teams.find((tm) => tm.ordinal === 0)
-  const teamB = tournament?.teams.find((tm) => tm.ordinal === 1)
-
-  const participants: Array<{ name: string; team: 'A' | 'B' }> = (participationsData?.items ?? []).map((p: any) => ({
-    name: p.user.displayName ?? 'Участник',
-    team: tournament?.teams.find((tm) => tm.id === p.teamId)?.ordinal === 0 ? 'A' : 'B',
-  }))
-
-  const teamAParticipants = participants.filter((p) => p.team === 'A')
-  const teamBParticipants = participants.filter((p) => p.team === 'B')
-  const rows = Math.max(teamAParticipants.length, teamBParticipants.length)
 
   const displayName = user?.displayName ?? 'Пользователь'
   const avatarSrc =
@@ -113,13 +74,6 @@ export default function TournamentUpcomingPage() {
               <span className="inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium bg-neutral-100 text-neutral-700">
                 Предстоящий
               </span>
-              {myParticipation && (
-                <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${
-                  myParticipation.teamOrdinal === 0 ? 'bg-blue-100 text-blue-700' : 'bg-red-100 text-red-700'
-                }`}>
-                  Вы в команде {myParticipation.teamName}
-                </span>
-              )}
             </div>
             <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-neutral-900">
               {tournament.title}
@@ -173,68 +127,23 @@ export default function TournamentUpcomingPage() {
             </div>
           </div>
 
-          {/* Список участников */}
-          {rows > 0 && (
-            <div>
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-neutral-900">Участники</h2>
-                <span className="text-sm text-neutral-500">{participants.length} человек</span>
-              </div>
-
-              <div className="grid grid-cols-2 mb-3">
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium bg-blue-100 text-blue-700">
-                    {teamA?.name ?? 'Команда A'}
-                  </span>
-                  <span className="text-xs text-neutral-500">{teamAParticipants.length} чел.</span>
-                </div>
-                <div className="flex items-center justify-end gap-2">
-                  <span className="text-xs text-neutral-500">{teamBParticipants.length} чел.</span>
-                  <span className="inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium bg-red-100 text-red-700">
-                    {teamB?.name ?? 'Команда Б'}
-                  </span>
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-neutral-200 bg-white shadow-sm overflow-hidden divide-y divide-neutral-100">
-                {Array.from({ length: rows }).map((_, i) => {
-                  const a = teamAParticipants[i]
-                  const b = teamBParticipants[i]
-                  return (
-                    <div key={i} className="grid grid-cols-2">
-                      {a ? (
-                        <div className="flex items-center gap-2.5 px-4 py-3 border-r border-neutral-100">
-                          <img
-                            src={`https://ui-avatars.com/api/?name=${encodeURIComponent(a.name)}&background=2563eb&color=fff&size=36`}
-                            alt=""
-                            className="h-9 w-9 rounded-full object-cover ring-2 ring-blue-500 flex-shrink-0"
-                          />
-                          <div className="min-w-0">
-                            <div className="text-sm font-medium text-neutral-900 truncate">{a.name}</div>
-                            <div className="text-xs text-blue-600">{teamA?.name ?? 'Команда A'}</div>
-                          </div>
-                        </div>
-                      ) : <div className="border-r border-neutral-100" />}
-
-                      {b ? (
-                        <div className="flex items-center justify-end gap-2.5 px-4 py-3">
-                          <div className="min-w-0 text-right">
-                            <div className="text-sm font-medium text-neutral-900 truncate">{b.name}</div>
-                            <div className="text-xs text-red-600">{teamB?.name ?? 'Команда Б'}</div>
-                          </div>
-                          <img
-                            src={`https://ui-avatars.com/api/?name=${encodeURIComponent(b.name)}&background=dc2626&color=fff&size=36`}
-                            alt=""
-                            className="h-9 w-9 rounded-full object-cover ring-2 ring-red-500 flex-shrink-0"
-                          />
-                        </div>
-                      ) : <div />}
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
-          )}
+          {/* Как принять участие */}
+          <div className="rounded-xl border border-neutral-200 bg-white shadow-sm p-4 sm:p-5">
+            <h2 className="text-base font-semibold text-neutral-900 mb-2">Как принять участие</h2>
+            <p className="text-sm text-neutral-600">
+              Записываться заранее не нужно — этого шага больше нет. Когда турнир начнётся,
+              отправьте результат с видео, и система сама определит вас в команду.
+            </p>
+            <p className="mt-2 text-sm text-neutral-600">
+              Команда подбирается так, чтобы составы получились равными по ожидаемой силе.
+              Выбрать её нельзя, поэтому уйти в лидирующую команду не получится ни у кого.
+            </p>
+            <p className="mt-2 text-xs text-neutral-500">
+              Если составы всё же выйдут неравными, более слабой команде начислят фору — счёт
+              сравнивается с её учётом, и побеждает та команда, которая сильнее превзошла
+              свой обычный уровень.
+            </p>
+          </div>
 
         </div>
       </main>

@@ -27,6 +27,8 @@ enum TournamentStatus {
 enum ScoringMethod {
   SUM
   AVERAGE
+  DEVIATION_SUM
+  DEVIATION_AVG
 }
 
 enum VoteType {
@@ -150,7 +152,7 @@ model Tournament {
   description         String?          @db.Text
   exerciseId          Int              @map("exercise_id")
   status              TournamentStatus @default(draft)
-  scoringMethod       ScoringMethod    @default(SUM) @map("scoring_method")
+  scoringMethod       ScoringMethod    @default(DEVIATION_SUM) @map("scoring_method")
   startAt             DateTime         @map("start_at") @db.Timestamptz
   endAt               DateTime         @map("end_at") @db.Timestamptz
   submissionOpenAt    DateTime         @map("submission_open_at") @db.Timestamptz
@@ -188,6 +190,11 @@ model Team {
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz
 
+  // Снимки подсчёта, фиксируются при завершении турнира (см. logics.md 2.4)
+  expectedScore Decimal? @map("expected_score") @db.Decimal(8, 2) // Σ вес × baseline
+  actualScore   Decimal? @map("actual_score")   @db.Decimal(8, 2) // Σ вес × финальные повторения
+  finalScore    Decimal? @map("final_score")    @db.Decimal(8, 2) // итог по режиму подсчёта
+
   tournament     Tournament    @relation("TournamentTeams", fields: [tournamentId], references: [id], onDelete: Cascade)
   participations Participation[]
   results        Result[]
@@ -209,6 +216,12 @@ model Participation {
   teamId       Int       @map("team_id")
   joinedAt     DateTime  @default(now()) @map("joined_at") @db.Timestamptz
   leftAt       DateTime? @map("left_at") @db.Timestamptz
+
+  // Снимок оценки уровня на момент вступления — больше не пересчитывается (см. logics.md 2.5).
+  // NULL у участий, созданных до перехода на автоматическое назначение команд.
+  baseline     Decimal?  @db.Decimal(6, 2)                       // ожидаемый результат
+  baselineN    Int       @default(0) @map("baseline_n")          // сколько прошлых замеров учтено
+  weight       Decimal   @default(0) @db.Decimal(4, 3)           // n / (n + K), вклад в командный счёт
 
   tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
   user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -233,6 +246,9 @@ model Result {
   teamId           Int       @map("team_id")
   repetitions      Int
   finalRepetitions Int       @map("final_repetitions")
+  // вес × (финальные повторения − baseline), с обрезкой по MAX_DEVIATION.
+  // Фиксируется при завершении турнира, до этого NULL.
+  deviation        Decimal?  @db.Decimal(7, 2)
   isVideoEdited    Boolean   @default(false) @map("is_video_edited")
   videoEditedAt    DateTime? @map("video_edited_at") @db.Timestamptz
   videoProvider    String?   @map("video_provider") @db.VarChar(50)

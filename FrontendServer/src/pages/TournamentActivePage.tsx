@@ -69,6 +69,17 @@ export default function TournamentActivePage() {
   const scoreA = tournament.score?.teamA.sum ?? 0
   const scoreB = tournament.score?.teamB.sum ?? 0
 
+  // Сырая сумма и решающий счёт живут в разных единицах: сумма считается по головам,
+  // а счёт — по взвешенным отклонениям. Складывать их нельзя, поэтому показываем раздельно:
+  // крупно привычную сумму повторений, под ней — прирост, который и определяет победителя.
+  const handicap = tournament.score?.handicap ?? 0
+  const isHandicapMode = tournament.score?.appliedMethod?.startsWith('DEVIATION') ?? false
+  const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1))
+  const signed = (n: number) => (n > 0 ? `+${fmt(n)}` : fmt(n))
+  const gainA = tournament.score?.teamA.score ?? 0
+  const gainB = tournament.score?.teamB.score ?? 0
+  const leaderTeamId = tournament.score?.leaderTeamId ?? null
+
   const leaderboard = leaderboardData?.items ?? []
   const submittedA = leaderboard.filter((e) => e.teamId === teamA?.id).length
   const submittedB = leaderboard.filter((e) => e.teamId === teamB?.id).length
@@ -113,15 +124,22 @@ export default function TournamentActivePage() {
       <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 pb-24 sm:pb-10">
         <div className="space-y-6 sm:space-y-8">
 
-          {/* Кнопка участия */}
-          {isParticipant && (
-            <Link
-              to={`/tournaments/${id}/participate`}
-              className="flex items-center justify-center gap-2.5 w-full h-14 px-5 text-base font-semibold rounded-xl bg-primary-600 text-white hover:bg-primary-700 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 shadow-sm"
-            >
-              <PlayIcon className="h-5 w-5" />
-              Участвовать
-            </Link>
+          {/* Кнопка участия — доступна всем, предварительная запись не нужна */}
+          {user && (
+            <div>
+              <Link
+                to={`/tournaments/${id}/participate`}
+                className="flex items-center justify-center gap-2.5 w-full h-14 px-5 text-base font-semibold rounded-xl bg-primary-600 text-white hover:bg-primary-700 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 shadow-sm"
+              >
+                <PlayIcon className="h-5 w-5" />
+                {isParticipant ? 'Мой результат' : 'Участвовать'}
+              </Link>
+              {!isParticipant && (
+                <p className="mt-2 text-center text-xs text-neutral-500">
+                  Команда назначится автоматически при отправке результата
+                </p>
+              )}
+            </div>
           )}
 
           {/* Шапка */}
@@ -150,6 +168,11 @@ export default function TournamentActivePage() {
                 <div className="text-xs font-medium opacity-80 mb-1">{teamA?.name ?? 'Команда A'}</div>
                 <div className="text-4xl font-bold tabular-nums">{scoreA}</div>
                 <div className="text-xs opacity-75 mt-1">повторений</div>
+                {isHandicapMode && (
+                  <div className={`mt-2 text-sm font-semibold tabular-nums ${leaderTeamId === teamA?.id ? 'opacity-100' : 'opacity-70'}`}>
+                    {signed(gainA)} к своему уровню
+                  </div>
+                )}
                 {totalA > 0 && (
                   <div className="text-xs opacity-60 mt-1.5">{submittedA} из {totalA} сдали</div>
                 )}
@@ -161,11 +184,28 @@ export default function TournamentActivePage() {
                 <div className="text-xs font-medium opacity-80 mb-1">{teamB?.name ?? 'Команда Б'}</div>
                 <div className="text-4xl font-bold tabular-nums">{scoreB}</div>
                 <div className="text-xs opacity-75 mt-1">повторений</div>
+                {isHandicapMode && (
+                  <div className={`mt-2 text-sm font-semibold tabular-nums ${leaderTeamId === teamB?.id ? 'opacity-100' : 'opacity-70'}`}>
+                    {signed(gainB)} к своему уровню
+                  </div>
+                )}
                 {totalB > 0 && (
                   <div className="text-xs opacity-60 mt-1.5">{submittedB} из {totalB} сдали</div>
                 )}
               </div>
             </div>
+            {isHandicapMode && (
+              <p className="mt-2 text-xs text-neutral-500">
+                Побеждает не команда с большей суммой, а та, что сильнее превзошла свой обычный
+                уровень{handicap > 0 && ` — составы вышли неравными по силе, и разница в ${fmt(handicap)} уже учтена`}.
+              </p>
+            )}
+            {tournament.score?.isCalibration && (
+              <p className="mt-2 text-xs text-neutral-500">
+                Калибровочный турнир: у участников пока нет истории по этому упражнению,
+                поэтому счёт идёт по сырой сумме повторений.
+              </p>
+            )}
           </div>
 
           {/* Результаты */}

@@ -1,31 +1,15 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useQuery, useMutation, useQueryClient } from 'react-query'
+import { useQuery } from 'react-query'
 import MainLayout from '@/components/layout/MainLayout'
-import { CheckIcon } from '@/components/ui/Icons'
 import { api } from '@/lib/api'
-import { useAuth } from '@/context/AuthContext'
-import type { TournamentListItem, TournamentDetail, PaginatedResponse } from '@/types'
+import type { TournamentListItem, PaginatedResponse } from '@/types'
 
 type Tab = 'upcoming' | 'active' | 'finished'
 
 const STATUS_UPCOMING = ['upcoming']
 const STATUS_ACTIVE = ['active']
 const STATUS_FINISHED = ['finished']
-
-function TeamBadge({ teamName, ordinal }: { teamName: string; ordinal: number }) {
-  return ordinal === 0 ? (
-    <span className="inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium bg-blue-100 text-blue-700 mb-2">
-      <CheckIcon className="mr-1 h-3 w-3" />
-      Вы в команде {teamName}
-    </span>
-  ) : (
-    <span className="inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium bg-red-100 text-red-700 mb-2">
-      <CheckIcon className="mr-1 h-3 w-3" />
-      Вы в команде {teamName}
-    </span>
-  )
-}
 
 function useAllTournaments() {
   return useQuery<PaginatedResponse<TournamentListItem>>(
@@ -40,88 +24,10 @@ function useAllTournaments() {
 
 
 function UpcomingCard({ t }: { t: TournamentListItem }) {
-  const { user } = useAuth()
-  const qc = useQueryClient()
-
-  // Fetch tournament detail for teams
-  const { data: detail } = useQuery<TournamentDetail>(
-    ['tournamentDetail', t.id],
-    async () => {
-      const res = await api.get(`/tournaments/${t.id}`)
-      return res.data
-    },
-  )
-
-  // Fetch my participation
-  const { data: myParticipation } = useQuery<{ teamId: number; teamOrdinal: number; teamName: string } | null>(
-    ['myParticipation', t.id],
-    async () => {
-      if (!user) return null
-      try {
-        const res = await api.get(`/tournaments/${t.id}/participations/me`)
-        const teamId = res.data.teamId
-        const team = detail?.teams.find((tm) => tm.id === teamId)
-        return team ? { teamId, teamOrdinal: team.ordinal, teamName: team.name } : null
-      } catch {
-        return null
-      }
-    },
-    { enabled: !!user && !!detail },
-  )
-
-  const joinMutation = useMutation(
-    async (teamId: number) => {
-      await api.post(`/tournaments/${t.id}/participations`, { teamId })
-    },
-    {
-      onSuccess: () => {
-        qc.invalidateQueries(['myParticipation', t.id])
-        qc.invalidateQueries(['tournamentDetail', t.id])
-      },
-    },
-  )
-
-  const leaveMutation = useMutation(
-    async () => {
-      await api.delete(`/tournaments/${t.id}/participations/me`)
-    },
-    {
-      onSuccess: () => {
-        qc.invalidateQueries(['myParticipation', t.id])
-        qc.invalidateQueries(['tournamentDetail', t.id])
-      },
-    },
-  )
-
-  const switchMutation = useMutation(
-    async (teamId: number) => {
-      await api.patch(`/tournaments/${t.id}/participations/me`, { teamId })
-    },
-    {
-      onSuccess: () => {
-        qc.invalidateQueries(['myParticipation', t.id])
-      },
-    },
-  )
-
-  const teams = detail?.teams ?? []
-  const teamA = teams.find((tm) => tm.ordinal === 0)
-  const teamB = teams.find((tm) => tm.ordinal === 1)
-  const isRegistrationOpen = t.status === 'upcoming'
-
-  const borderClass = myParticipation
-    ? myParticipation.teamOrdinal === 0
-      ? 'border-blue-300 bg-blue-100'
-      : 'border-red-300 bg-red-100'
-    : 'border-neutral-200 bg-white'
-
   return (
-    <div className={`rounded-xl border shadow-sm p-4 sm:p-5 ${borderClass}`}>
+    <div className="rounded-xl border border-neutral-200 bg-white shadow-sm p-4 sm:p-5">
       <div className="flex items-start justify-between gap-3">
         <div className="flex-1 min-w-0">
-          {myParticipation && (
-            <TeamBadge teamName={myParticipation.teamName} ordinal={myParticipation.teamOrdinal} />
-          )}
           <Link
             to={`/tournaments/${t.id}/upcoming`}
             className="block text-base sm:text-lg font-semibold text-neutral-900 hover:text-primary-600 transition"
@@ -138,67 +44,16 @@ function UpcomingCard({ t }: { t: TournamentListItem }) {
         </span>
       </div>
 
-      {isRegistrationOpen && user && (
-        <div className="mt-4 flex flex-row gap-2">
-          {!myParticipation ? (
-            <>
-              {teamA && (
-                <button
-                  type="button"
-                  disabled={joinMutation.isLoading}
-                  onClick={() => joinMutation.mutate(teamA.id)}
-                  className="inline-flex items-center justify-center gap-2 h-10 px-4 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 flex-1 disabled:opacity-50"
-                >
-                  Записаться в команду A
-                </button>
-              )}
-              {teamB && (
-                <button
-                  type="button"
-                  disabled={joinMutation.isLoading}
-                  onClick={() => joinMutation.mutate(teamB.id)}
-                  className="inline-flex items-center justify-center gap-2 h-10 px-4 text-sm font-medium rounded-lg bg-red-600 text-white hover:bg-red-700 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2 flex-1 disabled:opacity-50"
-                >
-                  Записаться в команду Б
-                </button>
-              )}
-            </>
-          ) : (
-            <>
-              {myParticipation.teamOrdinal === 0 && teamB ? (
-                <button
-                  type="button"
-                  disabled={switchMutation.isLoading}
-                  onClick={() => switchMutation.mutate(teamB.id)}
-                  className="inline-flex items-center justify-center gap-2 h-10 px-4 text-sm font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition flex-1 disabled:opacity-50"
-                >
-                  Перейти в команду Б
-                </button>
-              ) : teamA ? (
-                <button
-                  type="button"
-                  disabled={switchMutation.isLoading}
-                  onClick={() => switchMutation.mutate(teamA.id)}
-                  className="inline-flex items-center justify-center gap-2 h-10 px-4 text-sm font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition flex-1 disabled:opacity-50"
-                >
-                  Перейти в команду A
-                </button>
-              ) : null}
-              <button
-                type="button"
-                disabled={leaveMutation.isLoading}
-                onClick={() => leaveMutation.mutate()}
-                className="inline-flex items-center justify-center gap-2 h-10 px-4 text-sm font-medium rounded-lg bg-transparent text-red-600 hover:bg-red-100 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2 sm:flex-none disabled:opacity-50"
-              >
-                Покинуть турнир
-              </button>
-            </>
-          )}
-        </div>
-      )}
+      <div className="mt-4 rounded-lg bg-neutral-50 border border-neutral-200 px-3 py-2.5">
+        <p className="text-xs text-neutral-600">
+          Записываться не нужно. Когда турнир начнётся, просто отправьте результат — команда
+          подберётся автоматически, чтобы составы получились равными по силе.
+        </p>
+      </div>
     </div>
   )
 }
+
 
 export default function TournamentsPage() {
   const [activeTab, setActiveTab] = useState<Tab>('upcoming')

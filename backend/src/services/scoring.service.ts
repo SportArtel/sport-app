@@ -1,0 +1,264 @@
+import type { PrismaClient, Prisma, ScoringMethod } from '@prisma/client'
+
+/**
+ * Оценка уровня участника и подсчёт командного счёта с гандикапом.
+ * Формулы и обоснование — docs/logics.md, разделы 2.3-2.5.
+ */
+
+/** Сила байесовской усадки baseline к медиане сообщества. */
+export const SHRINKAGE_K = 2
+/** Сколько последних результатов берём в личную медиану. */
+export const BASELINE_WINDOW = 5
+/** Предел отклонения одного участника, доля от его baseline. */
+export const MAX_DEVIATION_RATIO = 0.5
+/** Нижняя граница baseline, чтобы не делить на ноль и не раздувать вес новичков. */
+export const MIN_BASELINE = 1
+/** Ограничение выборки для медианы по упражнению. */
+const COHORT_SAMPLE = 500
+
+type Tx = PrismaClient | Prisma.TransactionClient
+
+export type BaselineSnapshot = {
+  /** Ожидаемый результат участника в этом упражнении. */
+  baseline: number
+  /** Сколько прошлых замеров легло в оценку. */
+  baselineN: number
+  /** n / (n + K) — вклад участника в командный счёт. */
+  weight: number
+}
+
+export function median(values: number[]): number {
+  if (values.length === 0) return 0
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+export function weightFor(n: number): number {
+  return n / (n + SHRINKAGE_K)
+}
+
+function toNumber(value: Prisma.Decimal | number | null): number {
+  return value === null ? 0 : Number(value)
+}
+
+/**
+ * Медиана по упражнению — используется как prior, пока у участника мало своей истории.
+ * Если по упражнению данных ещё нет, берём медиану по всем упражнениям сразу.
+ */
+async function cohortPrior(tx: Tx, exerciseId: number, before?: Date): Promise<number> {
+  const finished = { status: 'finished' as const, ...(before ? { finishedAt: { lt: before } } : {}) }
+
+  const byExercise = await tx.result.findMany({
+    where:   { tournament: { exerciseId, ...finished } },
+    select:  { finalRepetitions: true },
+    orderBy: { submittedAt: 'desc' },
+    take:    COHORT_SAMPLE,
+  })
+  if (byExercise.length > 0) return median(byExercise.map((r) => r.finalRepetitions))
+
+  const overall = await tx.result.findMany({
+    where:   { tournament: finished },
+    select:  { finalRepetitions: true },
+    orderBy: { submittedAt: 'desc' },
+    take:    COHORT_SAMPLE,
+  })
+  return overall.length > 0 ? median(overall.map((r) => r.finalRepetitions)) : MIN_BASELINE
+}
+
+/**
+ * Оценка уровня участника перед вступлением в турнир.
+ *
+ * Учитываются только результаты в ЗАВЕРШЁННЫХ турнирах — текущий результат в расчёт не идёт
+ * никогда. Иначе отправку можно было бы использовать как разведку: послать заниженное число,
+ * посмотреть назначение, исправить вверх.
+ *
+ * `before` нужен только для проигрывания истории задним числом (scripts/replay-scoring.ts):
+ * без него replay видел бы результаты турниров, которые на тот момент ещё не прошли.
+ */
+export async function computeBaseline(
+  tx: Tx,
+  userId: number,
+  exerciseId: number,
+  before?: Date,
+): Promise<BaselineSnapshot> {
+  const where = {
+    userId,
+    tournament: { exerciseId, status: 'finished' as const, ...(before ? { finishedAt: { lt: before } } : {}) },
+  }
+
+  const [baselineN, recent, prior] = await Promise.all([
+    tx.result.count({ where }),
+    tx.result.findMany({
+      where,
+      select:  { finalRepetitions: true },
+      orderBy: { submittedAt: 'desc' },
+      take:    BASELINE_WINDOW,
+    }),
+    cohortPrior(tx, exerciseId, before),
+  ])
+
+  const own      = median(recent.map((r) => r.finalRepetitions))
+  const shrunk   = (own * baselineN + prior * SHRINKAGE_K) / (baselineN + SHRINKAGE_K)
+  const baseline = Math.max(MIN_BASELINE, Math.round(shrunk * 100) / 100)
+
+  return { baseline, baselineN, weight: Math.round(weightFor(baselineN) * 1000) / 1000 }
+}
+
+/** Детерминированный выбор команды при равных суммах — воспроизводим и проверяем. */
+export function hashPick(tournamentId: number, userId: number): number {
+  let h = 2166136261
+  for (const value of [tournamentId, userId]) {
+    h = Math.imul(h ^ value, 16777619)
+  }
+  return (h >>> 0) % 2
+}
+
+/**
+ * Назначает команду новому участнику: ту, где меньше суммарная ожидаемая сила.
+ *
+ * Вызывать только внутри транзакции, где строка турнира уже заблокирована
+ * (см. lockTournament) — иначе одновременные отправки могут попасть в одну команду.
+ */
+export async function pickTeamForJoin(tx: Tx, tournamentId: number, userId: number): Promise<number | null> {
+  const teams = await tx.team.findMany({ where: { tournamentId }, orderBy: { ordinal: 'asc' } })
+  if (teams.length !== 2) return null
+
+  const sums = await tx.participation.groupBy({
+    by:    ['teamId'],
+    where: { tournamentId, leftAt: null },
+    _sum:  { baseline: true },
+  })
+  const expected = teams.map((team) => {
+    const row = sums.find((s) => s.teamId === team.id)
+    return toNumber(row?._sum.baseline ?? null)
+  })
+
+  if (expected[0] === expected[1]) return teams[hashPick(tournamentId, userId)].id
+  return expected[0] < expected[1] ? teams[0].id : teams[1].id
+}
+
+/** Блокирует строку турнира до конца транзакции, чтобы сериализовать назначение команд. */
+export async function lockTournament(tx: Prisma.TransactionClient, tournamentId: number): Promise<void> {
+  await tx.$queryRaw`SELECT id FROM tournaments WHERE id = ${tournamentId} FOR UPDATE`
+}
+
+// ─── Подсчёт командного счёта ────────────────────────────────────────────────
+
+export type ScoringRow = {
+  teamId: number
+  finalRepetitions: number
+  baseline: number | null
+  weight: number
+}
+
+export type TeamScore = {
+  teamId: number
+  /** Σ вес × baseline — ожидание по составу. */
+  expected: number
+  /** Σ вес × финальные повторения. */
+  actual: number
+  /** Итог по выбранному режиму подсчёта. */
+  score: number
+  /** Сырая сумма повторений, для отображения. */
+  rawSum: number
+  membersCount: number
+}
+
+export type TournamentScore = {
+  teams: TeamScore[]
+  winnerTeamId: number | null
+  /** Фора, начисленная более слабой по составу команде. */
+  handicap: number
+  handicapTeamId: number | null
+  /** Метод, по которому фактически посчитали (может отличаться из-за отката на SUM). */
+  appliedMethod: ScoringMethod
+  /** true — истории не хватило, турнир посчитан как калибровочный по сырой сумме. */
+  isCalibration: boolean
+}
+
+function isDeviationMethod(method: ScoringMethod): boolean {
+  return method === 'DEVIATION_SUM' || method === 'DEVIATION_AVG'
+}
+
+/** Взвешенное отклонение от baseline с обрезкой, чтобы один выброс не решал матч. */
+export function deviationOf(row: ScoringRow): number {
+  if (row.baseline === null || row.weight === 0) return 0
+  const cap = Math.max(MIN_BASELINE, row.baseline * MAX_DEVIATION_RATIO)
+  const raw = Math.min(cap, Math.max(-cap, row.finalRepetitions - row.baseline))
+  return row.weight * raw
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100
+
+/**
+ * Считает счёт обеих команд.
+ *
+ * Откат на SUM происходит, если у выбранного режима нет данных: суммарный вес обеих команд
+ * равен нулю (все участники без истории — например, первый турнир по новому упражнению).
+ * Без отката такой турнир вырождался бы в 0:0.
+ */
+export function scoreTournament(
+  method: ScoringMethod,
+  teamIds: number[],
+  rows: ScoringRow[],
+): TournamentScore {
+  const totalWeight   = rows.reduce((acc, r) => acc + r.weight, 0)
+  const isCalibration = isDeviationMethod(method) && totalWeight === 0
+  const appliedMethod: ScoringMethod = isCalibration ? 'SUM' : method
+
+  const teams: TeamScore[] = teamIds.map((teamId) => {
+    const teamRows = rows.filter((r) => r.teamId === teamId)
+    const expected = teamRows.reduce((acc, r) => acc + r.weight * (r.baseline ?? 0), 0)
+    const actual   = teamRows.reduce((acc, r) => acc + r.weight * r.finalRepetitions, 0)
+    const rawSum   = teamRows.reduce((acc, r) => acc + r.finalRepetitions, 0)
+    const weightSum = teamRows.reduce((acc, r) => acc + r.weight, 0)
+    const deviation = teamRows.reduce((acc, r) => acc + deviationOf(r), 0)
+
+    let score: number
+    switch (appliedMethod) {
+      case 'DEVIATION_SUM': score = deviation; break
+      case 'DEVIATION_AVG': score = weightSum > 0 ? deviation / weightSum : 0; break
+      case 'AVERAGE':       score = teamRows.length > 0 ? rawSum / teamRows.length : 0; break
+      default:              score = rawSum
+    }
+
+    return {
+      teamId,
+      expected:     round2(expected),
+      actual:       round2(actual),
+      score:        round2(score),
+      rawSum,
+      membersCount: teamRows.length,
+    }
+  })
+
+  const [a, b] = teams
+  let winnerTeamId: number | null = null
+  if (teams.length === 2 && a.score !== b.score) {
+    winnerTeamId = a.score > b.score ? a.teamId : b.teamId
+  }
+
+  // Фора начисляется команде с меньшим ожиданием — это отображаемая форма того же
+  // сравнения отклонений, по которому определён победитель.
+  let handicap = 0
+  let handicapTeamId: number | null = null
+  if (teams.length === 2 && !isCalibration && isDeviationMethod(appliedMethod)) {
+    handicap = round2(Math.abs(a.expected - b.expected))
+    if (handicap > 0) handicapTeamId = a.expected < b.expected ? a.teamId : b.teamId
+  }
+
+  return { teams, winnerTeamId, handicap, handicapTeamId, appliedMethod, isCalibration }
+}
+
+/** Превращает результаты турнира в строки для подсчёта. */
+export function toScoringRows(
+  results: { teamId: number; finalRepetitions: number; participation: { baseline: Prisma.Decimal | null; weight: Prisma.Decimal } | null }[],
+): ScoringRow[] {
+  return results.map((r) => ({
+    teamId:           r.teamId,
+    finalRepetitions: r.finalRepetitions,
+    baseline:         r.participation?.baseline == null ? null : Number(r.participation.baseline),
+    weight:           r.participation ? Number(r.participation.weight) : 0,
+  }))
+}

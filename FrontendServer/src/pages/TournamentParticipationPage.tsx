@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from 'react-query'
 import MainLayout from '@/components/layout/MainLayout'
 import { ArrowLeftIcon } from '@/components/ui/Icons'
 import { api } from '@/lib/api'
-import type { TournamentDetail, Result } from '@/types'
+import type { TournamentDetail, Result, Participation } from '@/types'
 
 const UploadIcon = () => (
   <svg className="h-6 w-6 text-neutral-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="1.5" stroke="currentColor">
@@ -63,6 +63,20 @@ export default function TournamentParticipationPage() {
     { enabled: !!id },
   )
 
+  // Участие появляется только после отправки результата — до этого команды у пользователя нет.
+  const { data: myParticipation } = useQuery<Participation | null>(
+    ['myParticipation', id],
+    async () => {
+      try {
+        const res = await api.get(`/tournaments/${id}/participations/me`)
+        return res.data
+      } catch {
+        return null
+      }
+    },
+    { enabled: !!id },
+  )
+
   useEffect(() => {
     if (myResult) {
       setReps(String(myResult.repetitions))
@@ -78,6 +92,9 @@ export default function TournamentParticipationPage() {
     },
     {
       onSuccess: async () => {
+        // Команда назначена сервером в момент отправки — перечитываем участие.
+        qc.invalidateQueries(['myParticipation', id])
+        qc.invalidateQueries(['tournamentDetail', id])
         // 2. Upload video if selected
         if (videoFile) {
           await uploadVideoFile()
@@ -160,8 +177,41 @@ export default function TournamentParticipationPage() {
         <span className="inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium bg-emerald-100 text-emerald-700">
           Активный
         </span>
+        {myParticipation?.team && (
+          <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${
+            myParticipation.team.ordinal === 0 ? 'bg-blue-100 text-blue-700' : 'bg-red-100 text-red-700'
+          }`}>
+            Вы в команде {myParticipation.team.name}
+          </span>
+        )}
         <span className="text-sm text-neutral-600">{tournament?.title ?? ''}</span>
       </div>
+
+      {/* Как работает назначение — до отправки команды ещё нет */}
+      {!submitted && (
+        <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4 mb-6">
+          <p className="text-sm text-neutral-700">
+            Записываться заранее не нужно. Команду подберёт система в момент отправки результата —
+            вас определят в ту, где сейчас слабее состав, чтобы силы были равными.
+          </p>
+          <p className="mt-1.5 text-xs text-neutral-500">
+            Выбрать команду или перейти в другую нельзя: именно это и делает счёт честным.
+          </p>
+        </div>
+      )}
+
+      {/* Калибровка — пока истории мало, результат не влияет на командный счёт */}
+      {myParticipation && (myParticipation.baselineN ?? 0) < 3 && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 mb-6">
+          <p className="text-sm text-amber-800">
+            Калибровка {myParticipation.baselineN ?? 0} из 3
+          </p>
+          <p className="mt-1 text-xs text-amber-700">
+            Пока система не знает ваш обычный уровень, ваш результат идёт в личный зачёт,
+            но почти не влияет на счёт команды. С каждым турниром влияние растёт.
+          </p>
+        </div>
+      )}
 
       {/* Exercise info */}
       {exercise && (
@@ -316,7 +366,7 @@ export default function TournamentParticipationPage() {
             <p className="text-xs text-neutral-500">
               {submitted
                 ? 'Количество повторений нельзя изменить после первой отправки'
-                : 'Введите точное количество — изменить после отправки будет нельзя'}
+                : 'Введите точное количество — после отправки его изменить нельзя, и в этот же момент назначится команда'}
             </p>
           </div>
 
