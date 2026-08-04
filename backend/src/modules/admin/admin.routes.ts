@@ -5,6 +5,7 @@ import {
   getDashboardStats, getDashboardActivity,
   listAdminTournaments, duplicateTournament,
   getAdminUser, getUserParticipations, getUserResults, getUserAchievements,
+  adminUploadUserAvatar,
   adminCreateParticipation, adminRemoveParticipation, adminUpdateParticipation,
 } from './admin.controller.js'
 
@@ -78,6 +79,11 @@ export default async function adminRoutes(app: FastifyInstance) {
     schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
     preHandler: adminGuard,
     handler: getUserAchievements.bind(app) as RouteHandlerMethod,
+  })
+  app.post(`${pre}/users/:userId/avatar`, {
+    schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
+    preHandler: adminGuard,
+    handler: adminUploadUserAvatar.bind(app) as RouteHandlerMethod,
   })
   app.post(`${pre}/users/:userId/ban`, {
     schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },

@@ -1,6 +1,7 @@
 import type { FastifyRequest, FastifyReply, FastifyInstance } from 'fastify'
 import { Errors } from '../../common/http/errors.js'
 import { sendOk, sendCreated, sendNoContent } from '../../common/http/reply.js'
+import { storeAvatarUpload } from '../users/users.service.js'
 
 function toUserDto(u: { id: number; fullName: string; avatarUrl: string | null; rating: number | null; status: string; bannedAt: Date | null; banReason: string | null; deletedAt: Date | null; roles: { role: { name: string } }[] }) {
   const role = u.roles[0]?.role.name ?? 'user'
@@ -250,6 +251,21 @@ export async function getAdminUser(this: FastifyInstance, request: FastifyReques
   })
   if (!u) return Errors.USER_NOT_FOUND(reply)
   return sendOk(reply, toUserDetailDto(u))
+}
+
+export async function adminUploadUserAvatar(this: FastifyInstance, request: FastifyRequest<{ Params: { userId: string } }>, reply: FastifyReply) {
+  const id = parseInt(request.params.userId, 10)
+  const u  = await this.prisma.user.findUnique({ where: { id } })
+  if (!u || u.deletedAt) return Errors.USER_NOT_FOUND(reply)
+
+  const result = await storeAvatarUpload(this.prisma, request, id)
+  if ('error' in result) return Errors.VALIDATION_ERROR(reply, result.error)
+
+  const updated = await this.prisma.user.findUnique({
+    where:   { id },
+    include: { roles: { include: { role: true } } },
+  })
+  return sendOk(reply, toUserDetailDto(updated!))
 }
 
 export async function getUserParticipations(this: FastifyInstance, request: FastifyRequest<{ Params: { userId: string }; Querystring: { limit?: string; cursor?: string } }>, reply: FastifyReply) {
