@@ -86,7 +86,10 @@ export async function submitResult(this: FastifyInstance, request: FastifyReques
       p = await tx.participation.create({
         data: {
           tournamentId, userId: payload.sub, teamId,
-          baseline: snapshot.baseline, baselineN: snapshot.baselineN, weight: snapshot.weight,
+          baseline:           snapshot.baseline,
+          assignmentBaseline: snapshot.assignmentBaseline,
+          baselineN:          snapshot.baselineN,
+          weight:             snapshot.weight,
         },
       })
     }

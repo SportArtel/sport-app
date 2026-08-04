@@ -102,6 +102,16 @@ export default function TournamentsPage() {
       {/* Предстоящие */}
       {activeTab === 'upcoming' && (
         <div className="space-y-3 sm:space-y-4">
+          {/* Объяснение живёт на вкладке, а не в карточке: запись отменена во всей системе,
+              и увидеть это надо в том числе когда предстоящих турниров ещё нет. */}
+          <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4">
+            <p className="text-sm font-medium text-neutral-900">Записываться заранее не нужно</p>
+            <p className="mt-1 text-sm text-neutral-600">
+              Раньше в команду надо было записаться до начала турнира. Теперь этого шага нет:
+              когда турнир начнётся, просто отправьте результат — команду подберёт система,
+              чтобы составы вышли равными по силе.
+            </p>
+          </div>
           {upcomingItems.length === 0 && (
             <p className="text-sm text-neutral-500 text-center py-8">Нет предстоящих турниров</p>
           )}

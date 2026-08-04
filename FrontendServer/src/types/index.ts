@@ -156,6 +156,14 @@ export interface LeaderboardEntry {
   repetitions: number
   finalRepetitions: number
   resultId: number
+  /** Уровень участника — медиана его последних результатов. null, если истории нет. */
+  baseline?: number | null
+  /** Сколько прошлых замеров учтено. Меньше 3 — участник ещё калибруется. */
+  baselineN?: number
+  /** Учитывается ли участник в командном счёте. */
+  inScoring?: boolean
+  /** Вклад в счёт команды: результат минус его уровень. */
+  contribution?: number
 }
 
 // ─── Votes ───────────────────────────────────────────────────────────────────

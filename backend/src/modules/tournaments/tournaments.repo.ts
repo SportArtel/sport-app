@@ -92,6 +92,7 @@ export async function findLeaderboard(
     where,
     take:    opts.limit + 1,
     orderBy: { finalRepetitions: 'desc' },
-    include: { user: true },
+    // Участие нужно, чтобы показать разбор подсчёта: уровень участника и его прирост.
+    include: { user: true, participation: { select: { baseline: true, baselineN: true, weight: true } } },
   })
 }

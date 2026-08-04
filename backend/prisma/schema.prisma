@@ -219,9 +219,10 @@ model Participation {
 
   // Снимок оценки уровня на момент вступления — больше не пересчитывается (см. logics.md 2.5).
   // NULL у участий, созданных до перехода на автоматическое назначение команд.
-  baseline     Decimal?  @db.Decimal(6, 2)                       // ожидаемый результат
-  baselineN    Int       @default(0) @map("baseline_n")          // сколько прошлых замеров учтено
-  weight       Decimal   @default(0) @db.Decimal(4, 3)           // n / (n + K), вклад в командный счёт
+  baseline           Decimal? @db.Decimal(6, 2)                  // уровень: медиана последних результатов
+  assignmentBaseline Decimal? @map("assignment_baseline") @db.Decimal(6, 2) // прикидка силы для распределения
+  baselineN          Int      @default(0) @map("baseline_n")     // сколько прошлых замеров учтено
+  weight             Decimal  @default(0) @db.Decimal(4, 3)      // 1 — в зачёте, 0 — калибровка
 
   tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
   user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)

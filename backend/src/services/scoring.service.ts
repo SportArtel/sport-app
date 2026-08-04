@@ -5,25 +5,41 @@ import type { PrismaClient, Prisma, ScoringMethod } from '@prisma/client'
  * Формулы и обоснование — docs/logics.md, разделы 2.3-2.5.
  */
 
-/** Сила байесовской усадки baseline к медиане сообщества. */
-export const SHRINKAGE_K = 2
+/**
+ * Сколько турниров занимает калибровка. Пока замеров меньше, уровень участника
+ * не определён: он выступает и борется в личном зачёте, но на командный счёт не влияет.
+ * Это же защищает от накрутки — новый аккаунт исхода не решает.
+ */
+export const CALIBRATION_TOURNAMENTS = 3
 /** Сколько последних результатов берём в личную медиану. */
 export const BASELINE_WINDOW = 5
-/** Предел отклонения одного участника, доля от его baseline. */
+/** Предел прироста одного участника, доля от его уровня — чтобы выброс не решал матч. */
 export const MAX_DEVIATION_RATIO = 0.5
-/** Нижняя граница baseline, чтобы не делить на ноль и не раздувать вес новичков. */
+/** Нижняя граница уровня, чтобы не делить на ноль. */
 export const MIN_BASELINE = 1
+/** Сила усадки к медиане сообщества — только для прикидки силы при распределении. */
+const SHRINKAGE_K = 2
 /** Ограничение выборки для медианы по упражнению. */
 const COHORT_SAMPLE = 500
 
 type Tx = PrismaClient | Prisma.TransactionClient
 
 export type BaselineSnapshot = {
-  /** Ожидаемый результат участника в этом упражнении. */
-  baseline: number
-  /** Сколько прошлых замеров легло в оценку. */
+  /**
+   * Уровень участника — медиана последних результатов. Используется для подсчёта прироста.
+   * null, пока результатов нет вообще.
+   */
+  baseline: number | null
+  /**
+   * Прикидка силы для распределения по командам: та же медиана, но притянутая к медиане
+   * сообщества, пока замеров мало. Нужна отдельно, потому что распределение отвечает
+   * на вопрос «насколько человек силён» (про незнакомца лучшая догадка — «как все»),
+   * а подсчёт — на вопрос «превзошёл ли человек себя», и там точка отсчёта только своя.
+   */
+  assignmentBaseline: number
+  /** Сколько прошлых замеров учтено. */
   baselineN: number
-  /** n / (n + K) — вклад участника в командный счёт. */
+  /** 1 — участник в зачёте, 0 — ещё калибруется. */
   weight: number
 }
 
@@ -35,7 +51,7 @@ export function median(values: number[]): number {
 }
 
 export function weightFor(n: number): number {
-  return n / (n + SHRINKAGE_K)
+  return n >= CALIBRATION_TOURNAMENTS ? 1 : 0
 }
 
 function toNumber(value: Prisma.Decimal | number | null): number {
@@ -98,11 +114,15 @@ export async function computeBaseline(
     cohortPrior(tx, exerciseId, before),
   ])
 
-  const own      = median(recent.map((r) => r.finalRepetitions))
-  const shrunk   = (own * baselineN + prior * SHRINKAGE_K) / (baselineN + SHRINKAGE_K)
-  const baseline = Math.max(MIN_BASELINE, Math.round(shrunk * 100) / 100)
+  const own    = median(recent.map((r) => r.finalRepetitions))
+  const shrunk = (own * baselineN + prior * SHRINKAGE_K) / (baselineN + SHRINKAGE_K)
 
-  return { baseline, baselineN, weight: Math.round(weightFor(baselineN) * 1000) / 1000 }
+  return {
+    baseline:           baselineN > 0 ? Math.max(MIN_BASELINE, own) : null,
+    assignmentBaseline: Math.max(MIN_BASELINE, Math.round(shrunk * 100) / 100),
+    baselineN,
+    weight:             weightFor(baselineN),
+  }
 }
 
 /** Детерминированный выбор команды при равных суммах — воспроизводим и проверяем. */
@@ -124,14 +144,16 @@ export async function pickTeamForJoin(tx: Tx, tournamentId: number, userId: numb
   const teams = await tx.team.findMany({ where: { tournamentId }, orderBy: { ordinal: 'asc' } })
   if (teams.length !== 2) return null
 
+  // Балансируем по прикидке силы, а не по уровню для подсчёта: у калибрующихся участников
+  // уровня ещё нет, но в команду их распределить всё равно надо.
   const sums = await tx.participation.groupBy({
     by:    ['teamId'],
     where: { tournamentId, leftAt: null },
-    _sum:  { baseline: true },
+    _sum:  { assignmentBaseline: true },
   })
   const expected = teams.map((team) => {
     const row = sums.find((s) => s.teamId === team.id)
-    return toNumber(row?._sum.baseline ?? null)
+    return toNumber(row?._sum.assignmentBaseline ?? null)
   })
 
   if (expected[0] === expected[1]) return teams[hashPick(tournamentId, userId)].id
@@ -203,8 +225,11 @@ export function scoreTournament(
   teamIds: number[],
   rows: ScoringRow[],
 ): TournamentScore {
-  const totalWeight   = rows.reduce((acc, r) => acc + r.weight, 0)
-  const isCalibration = isDeviationMethod(method) && totalWeight === 0
+  const totalWeight = rows.reduce((acc, r) => acc + r.weight, 0)
+  // rows.length > 0 обязательно: у пустого турнира суммарный вес тоже ноль, но это значит
+  // «ещё никто не сдал», а не «ни у кого нет истории». Без этой проверки любой турнир
+  // до первого результата объявлялся калибровочным.
+  const isCalibration = isDeviationMethod(method) && rows.length > 0 && totalWeight === 0
   const appliedMethod: ScoringMethod = isCalibration ? 'SUM' : method
 
   const teams: TeamScore[] = teamIds.map((teamId) => {

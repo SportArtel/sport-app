@@ -5,7 +5,7 @@ import { sendOk, sendCreated, sendNoContent } from '../../common/http/reply.js'
 import * as repo from './tournaments.repo.js'
 import * as svc  from './tournaments.service.js'
 import { finishTournament as finishTournamentService } from '../../services/tournamentFinish.service.js'
-import { scoreTournament, toScoringRows } from '../../services/scoring.service.js'
+import { deviationOf, scoreTournament, toScoringRows } from '../../services/scoring.service.js'
 
 // GET /api/v1/tournaments
 export async function listTournaments(this: FastifyInstance, request: FastifyRequest<{ Querystring: { status?: string; exerciseId?: string; limit?: string; cursor?: string } }>, reply: FastifyReply) {
@@ -163,13 +163,23 @@ export async function getLeaderboard(this: FastifyInstance, request: FastifyRequ
   const hasMore = items.length > limit
   const page    = hasMore ? items.slice(0, limit) : items
   return sendOk(reply, {
-    items: page.map((r) => ({
-      user:             { id: r.user.id, displayName: r.user.fullName },
-      teamId:           r.teamId,
-      repetitions:      r.repetitions,
-      finalRepetitions: r.finalRepetitions,
-      resultId:         r.id,
-    })),
+    items: page.map((r) => {
+      const p        = r.participation
+      const baseline = p?.baseline == null ? null : Number(p.baseline)
+      const weight   = p ? Number(p.weight) : 0
+      return {
+        user:             { id: r.user.id, displayName: r.user.fullName },
+        teamId:           r.teamId,
+        repetitions:      r.repetitions,
+        finalRepetitions: r.finalRepetitions,
+        resultId:         r.id,
+        // Разбор подсчёта: уровень участника, его прирост и учтён ли он в счёте команды.
+        baseline,
+        baselineN:        p?.baselineN ?? 0,
+        inScoring:        weight > 0,
+        contribution:     deviationOf({ teamId: r.teamId, finalRepetitions: r.finalRepetitions, baseline, weight }),
+      }
+    }),
     page: { limit, nextCursor: hasMore ? String(page[page.length - 1].id) : null },
   })
 }

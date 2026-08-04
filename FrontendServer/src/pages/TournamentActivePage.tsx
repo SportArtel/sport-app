@@ -202,11 +202,84 @@ export default function TournamentActivePage() {
             )}
             {tournament.score?.isCalibration && (
               <p className="mt-2 text-xs text-neutral-500">
-                Калибровочный турнир: у участников пока нет истории по этому упражнению,
-                поэтому счёт идёт по сырой сумме повторений.
+                Калибровочный турнир: ни у кого из сдавших пока нет достаточной истории
+                по этому упражнению, поэтому счёт идёт по сырой сумме повторений.
               </p>
             )}
           </div>
+
+          {/* Разбор подсчёта — чтобы цифры не приходилось объяснять на словах */}
+          {isHandicapMode && leaderboard.length > 0 && (
+            <div>
+              <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-neutral-900 mb-2">
+                Как считается счёт
+              </h2>
+              <p className="text-sm text-neutral-600 mb-4">
+                Уровень — медиана последних пяти результатов участника. Вклад в команду — насколько
+                он превзошёл этот уровень. Первые три турнира уровень ещё определяется, поэтому
+                результат идёт только в личный зачёт.
+              </p>
+
+              <div className="rounded-xl border border-neutral-200 bg-white shadow-sm overflow-x-auto">
+                <table className="w-full text-sm min-w-[34rem]">
+                  <thead>
+                    <tr className="border-b border-neutral-200 text-xs text-neutral-500">
+                      <th className="text-left font-medium px-4 py-2.5">Участник</th>
+                      <th className="text-right font-medium px-3 py-2.5">Сделал</th>
+                      <th className="text-right font-medium px-3 py-2.5">Его уровень</th>
+                      <th className="text-right font-medium px-4 py-2.5">Вклад</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-100">
+                    {leaderboard.map((r) => {
+                      const isTeamA = r.teamId === teamA?.id
+                      const counted = r.inScoring ?? false
+                      return (
+                        <tr key={r.resultId}>
+                          <td className="px-4 py-2.5">
+                            <span className={isTeamA ? 'text-blue-700' : 'text-red-700'}>
+                              {r.user.displayName ?? 'Участник'}
+                            </span>
+                          </td>
+                          <td className="text-right tabular-nums px-3 py-2.5">{r.finalRepetitions}</td>
+                          <td className="text-right tabular-nums px-3 py-2.5 text-neutral-500">
+                            {counted ? fmt(r.baseline ?? 0) : '—'}
+                          </td>
+                          <td className="text-right tabular-nums px-4 py-2.5 font-medium">
+                            {counted ? (
+                              signed(r.contribution ?? 0)
+                            ) : (
+                              <span className="text-xs font-normal text-amber-600">
+                                калибровка {r.baselineN ?? 0}/3
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                  <tfoot className="border-t border-neutral-200 bg-neutral-50">
+                    <tr>
+                      <td className="px-4 py-2.5 text-xs text-neutral-500" colSpan={3}>
+                        {teamA?.name ?? 'Команда A'} — сумма вкладов
+                      </td>
+                      <td className="text-right tabular-nums px-4 py-2.5 font-semibold text-blue-700">
+                        {signed(gainA)}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-2.5 text-xs text-neutral-500" colSpan={3}>
+                        {teamB?.name ?? 'Команда Б'} — сумма вкладов
+                      </td>
+                      <td className="text-right tabular-nums px-4 py-2.5 font-semibold text-red-700">
+                        {signed(gainB)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+          )}
 
           {/* Результаты */}
           {leaderboard.length > 0 && (
