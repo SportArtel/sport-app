@@ -18,12 +18,6 @@ const SendIcon = () => (
   </svg>
 )
 
-const LockIcon = () => (
-  <svg className="h-4 w-4 text-neutral-400" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
-    <path fillRule="evenodd" d="M10 1a4.5 4.5 0 0 0-4.5 4.5V9H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-.5V5.5A4.5 4.5 0 0 0 10 1Zm3 8V5.5a3 3 0 1 0-6 0V9h6Z" clipRule="evenodd" />
-  </svg>
-)
-
 const CheckIcon = () => (
   <svg className="h-5 w-5 text-emerald-500" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
     <path fillRule="evenodd" d="M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16Zm3.857-9.809a.75.75 0 0 0-1.214-.882l-3.483 4.79-1.88-1.88a.75.75 0 1 0-1.06 1.061l2.5 2.5a.75.75 0 0 0 1.137-.089l4-5.5Z" clipRule="evenodd" />
@@ -147,14 +141,14 @@ export default function TournamentParticipationPage() {
     e.preventDefault()
     setError(null)
     if (!canSubmit) return
-    if (submitted) {
-      // Already submitted — only upload new video
-      if (videoFile) {
-        uploadVideoFile()
-      }
-    } else {
-      submitMutation.mutate()
+    // Улучшение идёт тем же запросом, что и первая отправка: сервер сам решает,
+    // создать результат или обновить, и отклоняет значение не больше прежнего.
+    if (submitted && Number(reps) === myResult?.repetitions) {
+      if (videoFile) uploadVideoFile()
+      else setError('Введите результат больше прежнего или выберите новое видео')
+      return
     }
+    submitMutation.mutate()
   }
 
   const exercise = tournament?.exercise
@@ -341,39 +335,25 @@ export default function TournamentParticipationPage() {
               Количество повторений
               <span className="text-red-500 ml-0.5">*</span>
             </label>
-            {submitted ? (
-              <div className="relative">
-                <input
-                  type="number"
-                  value={reps}
-                  readOnly
-                  className="h-10 w-full rounded-lg border border-neutral-200 bg-neutral-100 px-3 text-sm text-neutral-700 cursor-not-allowed"
-                />
-                <div className="absolute inset-y-0 right-3 flex items-center pointer-events-none">
-                  <LockIcon />
-                </div>
-              </div>
-            ) : (
-              <input
-                type="number"
-                value={reps}
-                onChange={(e) => setReps(e.target.value)}
-                placeholder="Введите число повторений"
-                min={1}
-                className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm text-neutral-900 placeholder:text-neutral-400 hover:border-neutral-300 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
-              />
-            )}
+            <input
+              type="number"
+              value={reps}
+              onChange={(e) => setReps(e.target.value)}
+              placeholder="Введите число повторений"
+              min={submitted ? (myResult?.repetitions ?? 0) + 1 : 1}
+              className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm text-neutral-900 placeholder:text-neutral-400 hover:border-neutral-300 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+            />
             <p className="text-xs text-neutral-500">
               {submitted
-                ? 'Количество повторений нельзя изменить после первой отправки'
-                : 'Введите точное количество — после отправки его изменить нельзя, и в этот же момент назначится команда'}
+                ? `Сейчас засчитано ${myResult?.repetitions}. За неделю можно улучшить результат — отправьте новое, большее число с новым видео.`
+                : 'Введите точное количество. В этот же момент вам назначится команда.'}
             </p>
           </div>
 
           {/* Submit */}
           <button
             type="submit"
-            disabled={(!canSubmit && !submitted) || isLoading || (submitted && !videoFile)}
+            disabled={!canSubmit || isLoading}
             className="inline-flex items-center justify-center gap-2 w-full h-12 px-5 text-base font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:opacity-50 disabled:pointer-events-none"
           >
             <SendIcon />
@@ -382,7 +362,7 @@ export default function TournamentParticipationPage() {
               : isLoading
                 ? 'Отправка...'
                 : submitted
-                  ? 'Загрузить видео'
+                  ? 'Улучшить результат'
                   : 'Отправить результат'}
           </button>
 

@@ -92,6 +92,12 @@ function HowItWorks() {
         решает исход.
       </p>
 
+      <h3 className="mt-4 text-sm font-semibold text-neutral-900">Можно улучшить результат</h3>
+      <p className="mt-1 text-sm text-neutral-600">
+        Пока турнир идёт, результат разрешено пересдавать — отправьте новое, большее число
+        с новым видео. Засчитается лучшая попытка. В меньшую сторону поменять нельзя.
+      </p>
+
       <h3 className="mt-4 text-sm font-semibold text-neutral-900">Если вы только начали</h3>
       <p className="mt-1 text-sm text-neutral-600">
         Первые три турнира ваш уровень ещё определяется. Вы полноценно участвуете, попадаете

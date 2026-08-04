@@ -59,6 +59,12 @@ export async function getResultById(this: FastifyInstance, request: FastifyReque
  * назначается автоматически по ожидаемой силе составов (docs/logics.md 2.3). Всё это делается
  * в одной транзакции с блокировкой турнира, иначе две одновременные отправки увидят одинаковые
  * суммы и уедут в одну и ту же команду.
+ *
+ * Повторная отправка засчитывается, если результат больше предыдущего: за неделю человек
+ * тренируется и может улучшиться. Только вверх — понижение позволяло бы занижать свой уровень
+ * ради лёгкого прироста в следующих турнирах.
+ *
+ * Улучшение не трогает команду и снимок уровня: они зафиксированы первой отправкой.
  */
 export async function submitResult(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string }; Body: { repetitions: number; video?: VideoInput } }>, reply: FastifyReply) {
   const tournamentId = parseInt(request.params.tournamentId, 10)
@@ -95,7 +101,24 @@ export async function submitResult(this: FastifyInstance, request: FastifyReques
     }
 
     const existing = await tx.result.findUnique({ where: { participationId: p.id } })
-    if (existing) return { error: 'ALREADY_SUBMITTED' as const }
+
+    if (existing) {
+      // Исправленный модератором результат обратно не поднимаем: разбирается администратор.
+      if (existing.adjustedAt) return { error: 'ADJUSTED' as const }
+      if (request.body.repetitions <= existing.repetitions) {
+        return { error: 'NOT_AN_IMPROVEMENT' as const, current: existing.repetitions }
+      }
+      const result = await tx.result.update({
+        where: { id: existing.id },
+        data:  {
+          repetitions:      request.body.repetitions,
+          finalRepetitions: request.body.repetitions,
+          submittedAt:      new Date(),
+          ...(request.body.video ? videoFields(request.body.video) : {}),
+        },
+      })
+      return { result, participation: p, improvedFrom: existing.repetitions }
+    }
 
     const result = await tx.result.create({
       data: {
@@ -105,22 +128,25 @@ export async function submitResult(this: FastifyInstance, request: FastifyReques
         ...(request.body.video ? videoFields(request.body.video) : {}),
       },
     })
-    return { result, participation: p }
+    return { result, participation: p, improvedFrom: null }
   })
 
   if ('error' in outcome) {
-    return outcome.error === 'NO_TEAMS'
-      ? Errors.TEAM_NOT_FOUND(reply)
-      : Errors.RESULT_ALREADY_SUBMITTED(reply)
+    if (outcome.error === 'NO_TEAMS') return Errors.TEAM_NOT_FOUND(reply)
+    if (outcome.error === 'ADJUSTED') return Errors.RESULT_ADJUSTED(reply)
+    return Errors.NOT_AN_IMPROVEMENT(reply, outcome.current ?? 0)
   }
 
   const team = await this.prisma.team.findUnique({ where: { id: outcome.participation.teamId } })
-  return sendCreated(reply, {
+  const body = {
     ...toResultDto(outcome.result),
     team: team ? { id: team.id, name: team.name, ordinal: team.ordinal } : null,
-    baseline: snapshot.baseline,
-    baselineN: snapshot.baselineN,
-  })
+    // Снимок уровня берётся из участия: при улучшении он остался от первой отправки.
+    baseline:     outcome.participation.baseline === null ? null : Number(outcome.participation.baseline),
+    baselineN:    outcome.participation.baselineN,
+    improvedFrom: outcome.improvedFrom,
+  }
+  return outcome.improvedFrom === null ? sendCreated(reply, body) : sendOk(reply, body)
 }
 
 export async function getMyResult(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string } }>, reply: FastifyReply) {

@@ -49,6 +49,8 @@ export const Errors = {
   // Results
   RESULT_NOT_FOUND:          (r: FastifyReply) => sendError(r, 404, 'RESULT_NOT_FOUND', 'Result not found'),
   RESULT_ALREADY_SUBMITTED:  (r: FastifyReply) => sendError(r, 409, 'RESULT_ALREADY_SUBMITTED', 'Result already submitted'),
+  NOT_AN_IMPROVEMENT:        (r: FastifyReply, current: number) => sendError(r, 409, 'NOT_AN_IMPROVEMENT', `Результат можно только улучшить: сейчас засчитано ${current}`),
+  RESULT_ADJUSTED:           (r: FastifyReply) => sendError(r, 409, 'RESULT_ADJUSTED', 'Результат исправлен администратором, изменить его может только он'),
   SUBMISSION_WINDOW_CLOSED:  (r: FastifyReply) => sendError(r, 409, 'SUBMISSION_WINDOW_CLOSED', 'Submission window is closed'),
   FINAL_EXCEEDS_ORIGINAL:    (r: FastifyReply) => sendError(r, 400, 'FINAL_EXCEEDS_ORIGINAL', 'finalRepetitions cannot exceed repetitions'),
   TOURNAMENT_FINISHED:       (r: FastifyReply) => sendError(r, 409, 'TOURNAMENT_FINISHED_IMMUTABLE', 'Tournament is finished and immutable'),
