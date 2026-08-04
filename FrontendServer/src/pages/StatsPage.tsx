@@ -106,8 +106,8 @@ export default function StatsPage() {
               title={isMe ? 'Мой прогресс' : `Прогресс: ${person.displayName}`}
               hint={
                 personLevel.inScoring
-                  ? `Пунктир — текущий уровень. Лучший результат: ${personLevel.best}, замеров: ${personLevel.resultsCount}.`
-                  : `Пунктир — текущий уровень. Ещё ${stats.calibrationTournaments - personLevel.resultsCount} турнир(а) до конца калибровки.`
+                  ? `Пунктир — текущий уровень ${personLevel.level.toFixed(2)}. Лучший результат: ${personLevel.best}, замеров: ${personLevel.resultsCount}.`
+                  : `Пунктир — текущий уровень ${personLevel.level.toFixed(2)}. Ещё ${stats.calibrationTournaments - personLevel.resultsCount} турнир(а) до конца калибровки.`
               }
               level={personLevel.level}
               points={person.points.map((p) => ({

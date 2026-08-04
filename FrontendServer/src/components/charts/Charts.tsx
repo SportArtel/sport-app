@@ -22,8 +22,11 @@ function niceTicks(max: number, count = 4): number[] {
   const raw = max / count
   const mag = Math.pow(10, Math.floor(Math.log10(raw)))
   const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? mag * 10
+  // Верх округляем ВВЕРХ до шага: иначе последняя отметка оказывалась ниже максимума
+  // и данные над ней обрезались краем области.
+  const top = Math.ceil(max / step) * step
   const ticks: number[] = []
-  for (let v = 0; v <= max + step * 0.001; v += step) ticks.push(Math.round(v * 100) / 100)
+  for (let v = 0; v <= top + step * 0.001; v += step) ticks.push(Math.round(v * 100) / 100)
   return ticks
 }
 
@@ -105,16 +108,8 @@ export function ProgressChart({ points, level, title, hint }: {
           ))}
 
           {level !== null && (
-            <>
-              <line x1={PAD_L} x2={W - PAD_R} y1={y(level)} y2={y(level)}
-                    stroke={INK_MUTED} strokeWidth={2} strokeDasharray="5 4" />
-              {/* Слева и с белой обводкой: справа подпись ложилась ровно на последнюю точку,
-                  когда результат совпадал с уровнем. */}
-              <text x={PAD_L + 6} y={y(level) - 8} textAnchor="start" className={LABEL_CLASS}
-                    stroke="#ffffff" strokeWidth={3} paintOrder="stroke">
-                уровень {level.toFixed(2)}
-              </text>
-            </>
+            <line x1={PAD_L} x2={W - PAD_R} y1={y(level)} y2={y(level)}
+                  stroke={INK_MUTED} strokeWidth={2} strokeDasharray="5 4" />
           )}
 
           <path d={path} fill="none" stroke={ACCENT} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
@@ -126,7 +121,10 @@ export function ProgressChart({ points, level, title, hint }: {
 
           {points.map((p, i) => (
             i % labelEvery === 0 || i === points.length - 1 ? (
-              <text key={i} x={x(i)} y={H - 8} textAnchor="middle" className={LABEL_CLASS}>{p.label}</text>
+              <text key={i} x={x(i)} y={H - 8} className={LABEL_CLASS}
+                    textAnchor={i === 0 ? 'start' : i === points.length - 1 ? 'end' : 'middle'}>
+                {p.label}
+              </text>
             ) : null
           ))}
 
@@ -245,7 +243,10 @@ export function AllProgressChart({ series, labels, meId, selected, onSelect, tit
 
           {labels.map((l, i) => (
             i % labelEvery === 0 || i === labels.length - 1 ? (
-              <text key={i} x={x(i)} y={H - 8} textAnchor="middle" className={LABEL_CLASS}>{l}</text>
+              <text key={i} x={x(i)} y={H - 8} className={LABEL_CLASS}
+                    textAnchor={i === 0 ? 'start' : i === labels.length - 1 ? 'end' : 'middle'}>
+                {l}
+              </text>
             ) : null
           ))}
         </svg>
