@@ -2,11 +2,15 @@ version: '3.9'
 
 services:
   db:
-    image: postgres
+    # Версия зафиксирована: на проде postgres:16, без пина локально можно поймать
+    # расхождение поведения с продом.
+    image: postgres:16
     container_name: postgres-sport
     environment:
       POSTGRES_USER: myuser
-      POSTGRES_PASSWORD: 0000
+      # Кавычки обязательны: без них YAML читает 0000 как число и пароль становится "0",
+      # из-за чего подключение с хоста падает с "Authentication failed".
+      POSTGRES_PASSWORD: "0000"
       POSTGRES_DB: db_sport
     ports:
       - "127.0.0.1:5432:5432"
