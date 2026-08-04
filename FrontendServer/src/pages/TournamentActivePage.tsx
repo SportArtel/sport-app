@@ -299,7 +299,7 @@ export default function TournamentActivePage() {
                       {isTeamA ? (
                         <>
                           <div className="flex items-center gap-2.5 flex-1 min-w-0">
-                            <img src={`https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=2563eb&color=fff&size=36`} alt="" className="h-9 w-9 rounded-full object-cover ring-2 ring-blue-500 flex-shrink-0" />
+                            <img src={r.user.avatarUrl ?? `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=2563eb&color=fff&size=36`} alt="" className="h-9 w-9 rounded-full object-cover ring-2 ring-blue-500 flex-shrink-0" />
                             <div className="min-w-0">
                               <div className="text-sm font-medium text-blue-700 truncate">{name}</div>
                               <div className="text-xs text-neutral-500">{teamA?.name ?? 'Команда A'}</div>
@@ -317,7 +317,7 @@ export default function TournamentActivePage() {
                               <div className="text-sm font-medium text-red-700 truncate">{name}</div>
                               <div className="text-xs text-neutral-500">{teamB?.name ?? 'Команда Б'}</div>
                             </div>
-                            <img src={`https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=dc2626&color=fff&size=36`} alt="" className="h-9 w-9 rounded-full object-cover ring-2 ring-red-500 flex-shrink-0" />
+                            <img src={r.user.avatarUrl ?? `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=dc2626&color=fff&size=36`} alt="" className="h-9 w-9 rounded-full object-cover ring-2 ring-red-500 flex-shrink-0" />
                             <ChevronRight />
                           </div>
                         </>

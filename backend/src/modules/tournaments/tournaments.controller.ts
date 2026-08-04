@@ -168,7 +168,7 @@ export async function getLeaderboard(this: FastifyInstance, request: FastifyRequ
       const baseline = p?.baseline == null ? null : Number(p.baseline)
       const weight   = p ? Number(p.weight) : 0
       return {
-        user:             { id: r.user.id, displayName: r.user.fullName },
+        user:             { id: r.user.id, displayName: r.user.fullName, avatarUrl: r.user.avatarUrl },
         teamId:           r.teamId,
         repetitions:      r.repetitions,
         finalRepetitions: r.finalRepetitions,

@@ -50,7 +50,7 @@ export async function listParticipations(this: FastifyInstance, request: Fastify
   return sendOk(reply, {
     items: page.map((p) => ({
       id: p.id, userId: p.userId, teamId: p.teamId,
-      user: { id: p.user.id, displayName: p.user.fullName },
+      user: { id: p.user.id, displayName: p.user.fullName, avatarUrl: p.user.avatarUrl },
       joinedAt: p.joinedAt.toISOString(),
     })),
     page: { limit, nextCursor: hasMore ? String(page[page.length - 1].id) : null },

@@ -23,6 +23,88 @@ function useAllTournaments() {
 }
 
 
+/**
+ * Инструкция с разобранным примером. Механику распределения и подсчёта иначе пришлось бы
+ * каждый раз объяснять в чате, поэтому она описана там же, где человек ждёт следующий турнир.
+ */
+function HowItWorks() {
+  return (
+    <div className="rounded-xl border border-neutral-200 bg-white shadow-sm p-4 sm:p-5">
+      <h2 className="text-base font-semibold text-neutral-900">Записываться заранее не нужно</h2>
+      <p className="mt-1.5 text-sm text-neutral-600">
+        Раньше в команду надо было записаться до начала турнира, и кто не успел — пропускал неделю.
+        Теперь этого шага нет: когда турнир начнётся, просто отправьте результат с видео.
+        Команду выберет система в тот же момент.
+      </p>
+
+      <h3 className="mt-4 text-sm font-semibold text-neutral-900">Как вас определяют в команду</h3>
+      <p className="mt-1 text-sm text-neutral-600">
+        У каждого есть <span className="font-medium">уровень</span> — среднее его последних пяти
+        результатов. Система складывает уровни тех, кто уже сдал, и отправляет вас в ту команду,
+        где сумма меньше. Так составы получаются равными по силе.
+      </p>
+      <div className="mt-2 rounded-lg bg-neutral-50 border border-neutral-200 p-3 text-sm text-neutral-700 space-y-1">
+        <p className="text-xs font-medium uppercase tracking-wide text-neutral-500">Пример</p>
+        <p>В синей команде уже сдали двое с уровнями 30.40 и 16.00 — сумма 46.40.</p>
+        <p>В красной — двое с уровнями 25.33 и 19.00 — сумма 44.33.</p>
+        <p className="font-medium text-neutral-900">
+          Вы отправляете результат → у красных сумма меньше → вы в красной команде.
+        </p>
+      </div>
+      <p className="mt-2 text-xs text-neutral-500">
+        Выбрать команду или перейти в другую нельзя — именно поэтому никто не может перебежать
+        к тем, кто выигрывает.
+      </p>
+
+      <h3 className="mt-4 text-sm font-semibold text-neutral-900">Как считается победа</h3>
+      <p className="mt-1 text-sm text-neutral-600">
+        Побеждает не команда с большей суммой повторений, а та, что сильнее превзошла свой
+        обычный уровень. Ваш вклад — это результат минус ваш уровень.
+      </p>
+      <div className="mt-2 rounded-lg bg-neutral-50 border border-neutral-200 p-3 overflow-x-auto">
+        <table className="w-full text-sm min-w-[22rem]">
+          <thead>
+            <tr className="text-xs text-neutral-500">
+              <th className="text-left font-medium pb-1.5">Участник</th>
+              <th className="text-right font-medium pb-1.5">Сделал</th>
+              <th className="text-right font-medium pb-1.5">Уровень</th>
+              <th className="text-right font-medium pb-1.5">Вклад</th>
+            </tr>
+          </thead>
+          <tbody className="text-neutral-700">
+            <tr><td className="py-0.5 text-blue-700">Синий 1</td><td className="text-right tabular-nums">31</td><td className="text-right tabular-nums">30.40</td><td className="text-right tabular-nums">+0.60</td></tr>
+            <tr><td className="py-0.5 text-blue-700">Синий 2</td><td className="text-right tabular-nums">17</td><td className="text-right tabular-nums">16.00</td><td className="text-right tabular-nums">+1.00</td></tr>
+            <tr className="border-t border-neutral-200 font-medium text-blue-700">
+              <td className="py-1">Синие</td><td className="text-right tabular-nums">48</td><td /><td className="text-right tabular-nums">+1.60</td>
+            </tr>
+            <tr><td className="py-0.5 pt-2 text-red-700">Красный 1</td><td className="text-right tabular-nums pt-2">26</td><td className="text-right tabular-nums pt-2">25.33</td><td className="text-right tabular-nums pt-2">+0.67</td></tr>
+            <tr><td className="py-0.5 text-red-700">Красный 2</td><td className="text-right tabular-nums">19</td><td className="text-right tabular-nums">19.00</td><td className="text-right tabular-nums">+0.00</td></tr>
+            <tr><td className="py-0.5 text-red-700">Красный 3</td><td className="text-right tabular-nums">16</td><td className="text-right tabular-nums">15.40</td><td className="text-right tabular-nums">+0.60</td></tr>
+            <tr className="border-t border-neutral-200 font-medium text-red-700">
+              <td className="py-1">Красные</td><td className="text-right tabular-nums">61</td><td /><td className="text-right tabular-nums">+1.27</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 text-sm text-neutral-600">
+        Красные сделали на 13 повторений больше, но <span className="font-medium">выигрывают синие</span>:
+        они превзошли себя на 1.60, а красные на 1.27. Считается до сотых — доля повторения
+        решает исход.
+      </p>
+
+      <h3 className="mt-4 text-sm font-semibold text-neutral-900">Если вы только начали</h3>
+      <p className="mt-1 text-sm text-neutral-600">
+        Первые три турнира ваш уровень ещё определяется. Вы полноценно участвуете, попадаете
+        в команду и боретесь за медали по количеству повторений, но на командный счёт пока
+        не влияете — иначе было бы нечестно, ведь ваш обычный результат системе ещё неизвестен.
+      </p>
+      <p className="mt-2 text-xs text-neutral-500">
+        Разбор с реальными числами каждого турнира — на его странице, в блоке «Как считается счёт».
+      </p>
+    </div>
+  )
+}
+
 function UpcomingCard({ t }: { t: TournamentListItem }) {
   return (
     <div className="rounded-xl border border-neutral-200 bg-white shadow-sm p-4 sm:p-5">
@@ -104,14 +186,7 @@ export default function TournamentsPage() {
         <div className="space-y-3 sm:space-y-4">
           {/* Объяснение живёт на вкладке, а не в карточке: запись отменена во всей системе,
               и увидеть это надо в том числе когда предстоящих турниров ещё нет. */}
-          <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4">
-            <p className="text-sm font-medium text-neutral-900">Записываться заранее не нужно</p>
-            <p className="mt-1 text-sm text-neutral-600">
-              Раньше в команду надо было записаться до начала турнира. Теперь этого шага нет:
-              когда турнир начнётся, просто отправьте результат — команду подберёт система,
-              чтобы составы вышли равными по силе.
-            </p>
-          </div>
+          <HowItWorks />
           {upcomingItems.length === 0 && (
             <p className="text-sm text-neutral-500 text-center py-8">Нет предстоящих турниров</p>
           )}
