@@ -15,7 +15,52 @@ import { unitLabel } from '@/types'
  * Таблиц две, потому что одна не может быть честной для всех сразу: в «Абсолюте» выигрывает
  * самый сильный, в «Прогрессе» — тот, кто сильнее превзошёл свой обычный уровень.
  */
-function Table({ rows, mode, meId }: { rows: WeeklyEntry[]; mode: 'absolute' | 'progress'; meId?: number }) {
+function Row({ e, mode, meId, side }: {
+  e: WeeklyEntry; mode: 'absolute' | 'progress'; meId?: number; side: 'left' | 'right'
+}) {
+  const value = mode === 'absolute'
+    ? String(e.best)
+    : (e.gain ?? 0) > 0 ? `+${e.gain?.toFixed(2)}` : `${e.gain?.toFixed(2)}`
+  const name = (
+    <div className="min-w-0">
+      <div className={`text-sm font-medium truncate ${side === 'left' ? 'text-blue-700' : 'text-red-700'}`}>
+        {e.displayName}{e.userId === meId && <span className="text-neutral-400"> — вы</span>}
+      </div>
+      <div className="text-xs text-neutral-500">
+        {mode === 'absolute' ? `подходов ${e.sets}` : `уровень ${e.level?.toFixed(2) ?? '—'}`}
+      </div>
+    </div>
+  )
+  const avatar = (
+    <img
+      src={e.avatarUrl ?? `https://ui-avatars.com/api/?name=${encodeURIComponent(e.displayName)}&background=${side === 'left' ? '2563eb' : 'dc2626'}&color=fff&size=36`}
+      alt="" className={`h-9 w-9 rounded-full object-cover flex-shrink-0 ring-2 ${side === 'left' ? 'ring-blue-500' : 'ring-red-500'}`}
+    />
+  )
+
+  return side === 'left' ? (
+    <div className="flex items-center gap-2.5 px-3 py-2.5 border-r border-neutral-100">
+      {avatar}{name}
+      <div className="ml-auto text-sm font-semibold tabular-nums text-blue-700">{value}</div>
+    </div>
+  ) : (
+    <div className="flex items-center gap-2.5 px-3 py-2.5">
+      <div className="text-sm font-semibold tabular-nums text-red-700">{value}</div>
+      <div className="ml-auto flex items-center gap-2.5 min-w-0">
+        <div className="text-right min-w-0">{name}</div>
+        {avatar}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Участники разнесены по колонкам: слева синие, справа красные. Одним списком с колонкой
+ * «команда» противостояние не читается — а именно оно тут главное.
+ */
+function Table({ rows, mode, meId, teams }: {
+  rows: WeeklyEntry[]; mode: 'absolute' | 'progress'; meId?: number; teams: TeamStanding[]
+}) {
   if (rows.length === 0) {
     return (
       <p className="text-sm text-neutral-500 py-6 text-center">
@@ -26,59 +71,37 @@ function Table({ rows, mode, meId }: { rows: WeeklyEntry[]; mode: 'absolute' | '
     )
   }
 
+  const blue = rows.filter((r) => r.team === 0)
+  const red  = rows.filter((r) => r.team === 1)
+  const noTeam = rows.filter((r) => r.team === null)
+  const lines = Math.max(blue.length, red.length)
+
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-sm min-w-[26rem]">
-        <thead>
-          <tr className="border-b border-neutral-200 text-xs text-neutral-500">
-            <th className="text-left font-medium px-3 py-2 w-8">#</th>
-            <th className="text-left font-medium px-3 py-2">Участник</th>
-            <th className="text-right font-medium px-3 py-2">
-              {mode === 'absolute' ? 'Лучший подход' : 'Прирост'}
-            </th>
-            <th className="text-right font-medium px-3 py-2 hidden sm:table-cell">
-              {mode === 'absolute' ? 'Подходов' : 'Уровень'}
-            </th>
-            <th className="text-right font-medium px-3 py-2">Команда</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-neutral-100">
-          {rows.map((e, i) => (
-            <tr key={e.userId} className={e.userId === meId ? 'bg-primary-50/60' : undefined}>
-              <td className="px-3 py-2 text-neutral-500 tabular-nums">{i + 1}</td>
-              <td className="px-3 py-2">
-                <div className="flex items-center gap-2.5">
-                  <img
-                    src={e.avatarUrl ?? `https://ui-avatars.com/api/?name=${encodeURIComponent(e.displayName)}&background=6b7280&color=fff&size=32`}
-                    alt="" className="h-7 w-7 rounded-full object-cover flex-shrink-0"
-                  />
-                  <span className="text-neutral-900">{e.displayName}</span>
-                  {e.userId === meId && <span className="text-xs text-neutral-400">вы</span>}
-                </div>
-              </td>
-              <td className="px-3 py-2 text-right tabular-nums font-medium text-neutral-900">
-                {mode === 'absolute'
-                  ? e.best
-                  : (e.gain ?? 0) > 0 ? `+${e.gain?.toFixed(2)}` : e.gain?.toFixed(2)}
-              </td>
-              <td className="px-3 py-2 text-right tabular-nums text-neutral-500 hidden sm:table-cell">
-                {mode === 'absolute'
-                  ? e.sets
-                  : e.level?.toFixed(2) ?? '—'}
-              </td>
-              <td className="px-3 py-2 text-right">
-                {e.team !== null && (
-                  <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${
-                    e.team === 0 ? 'bg-blue-100 text-blue-700' : 'bg-red-100 text-red-700'
-                  }`}>
-                    {e.team === 0 ? 'Синие' : 'Красные'}
-                  </span>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div>
+      <div className="grid grid-cols-2 text-xs text-neutral-500 border-b border-neutral-200">
+        <div className="px-3 py-2 border-r border-neutral-100">
+          {teams[0]?.name ?? 'Синие'} · {blue.length} чел.
+        </div>
+        <div className="px-3 py-2 text-right">
+          {teams[1]?.name ?? 'Красные'} · {red.length} чел.
+        </div>
+      </div>
+
+      <div className="divide-y divide-neutral-100">
+        {Array.from({ length: lines }).map((_, i) => (
+          <div key={i} className="grid grid-cols-2">
+            {blue[i] ? <Row e={blue[i]} mode={mode} meId={meId} side="left" />
+                     : <div className="border-r border-neutral-100" />}
+            {red[i] ? <Row e={red[i]} mode={mode} meId={meId} side="right" /> : <div />}
+          </div>
+        ))}
+      </div>
+
+      {noTeam.length > 0 && (
+        <div className="border-t border-neutral-200 px-3 py-2 text-xs text-neutral-500">
+          Без команды: {noTeam.map((r) => r.displayName).join(', ')}
+        </div>
+      )}
     </div>
   )
 }
@@ -265,7 +288,7 @@ export default function WeeklyPage() {
           <div className="rounded-xl border border-neutral-200 bg-white shadow-sm overflow-hidden">
             {tab === 'clubs'
               ? <ClubsTable rows={data.clubs} />
-              : <Table rows={tab === 'absolute' ? data.absolute : data.progress} mode={tab} meId={user?.id} />}
+              : <Table rows={tab === 'absolute' ? data.absolute : data.progress} mode={tab} meId={user?.id} teams={data.teams} />}
           </div>
 
           <p className="mt-4 text-xs text-neutral-500">

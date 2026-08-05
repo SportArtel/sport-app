@@ -1,19 +1,15 @@
 import type { PrismaClient } from '@prisma/client'
 import { finishTournament } from '../services/tournamentFinish.service.js'
-import { runActiveSchedules } from '../services/tournamentSchedule.service.js'
 
+/**
+ * Досматривает последние турниры до конца.
+ *
+ * Новые турниры не создаются: соревнование считается по неделям автоматически. Планировщик
+ * остался только чтобы корректно завершить те, что ещё идут, — обрывать их на полуслове
+ * значит потерять результаты людей.
+ */
 export async function runTournamentScheduler(prisma: PrismaClient): Promise<void> {
   const now = new Date()
-
-  // Конвейер регулярных турниров: создаёт следующий заранее, пока его не остановят.
-  for (const result of await runActiveSchedules(prisma, now)) {
-    for (const t of result.created) {
-      console.log(`Schedule ${result.scheduleId} → created tournament ${t.tournamentId} "${t.title}"`)
-    }
-    if (result.skipped > 0) {
-      console.log(`Schedule ${result.scheduleId}: skipped ${result.skipped} past slot(s)`)
-    }
-  }
 
   // upcoming → active (when startAt is reached)
   const toActivate = await prisma.tournament.findMany({

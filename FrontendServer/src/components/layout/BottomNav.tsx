@@ -7,7 +7,7 @@ export default function BottomNav() {
   const links = [
     { to: '/log', label: 'Записать', icon: CameraIcon },
     { to: '/weekly', label: 'Неделя', icon: TrophyIcon },
-    { to: '/tournaments', label: 'Турниры', icon: TrophyIcon },
+
     { to: '/top', label: 'Топ', icon: ChartBarIcon },
     { to: '/clubs', label: 'Клубы', icon: UserIcon },
     { to: '/stats', label: 'Статистика', icon: ChartBarIcon },

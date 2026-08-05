@@ -51,6 +51,7 @@ export const Errors = {
   PARTICIPATION_IMMUTABLE:   (r: FastifyReply) => sendError(r, 409, 'PARTICIPATION_IMMUTABLE', 'Team assignment is final: it cannot be changed or withdrawn'),
   TOURNAMENT_NOT_ACTIVE:     (r: FastifyReply) => sendError(r, 409, 'TOURNAMENT_NOT_ACTIVE', 'Tournament is not accepting results right now'),
   // Results
+  TOURNAMENTS_RETIRED:       (r: FastifyReply) => sendError(r, 410, 'TOURNAMENTS_RETIRED', 'Турниры больше не проводятся: записывайте подходы, соревнование недели считается автоматически'),
   RESULT_NOT_FOUND:          (r: FastifyReply) => sendError(r, 404, 'RESULT_NOT_FOUND', 'Result not found'),
   RESULT_ALREADY_SUBMITTED:  (r: FastifyReply) => sendError(r, 409, 'RESULT_ALREADY_SUBMITTED', 'Result already submitted'),
   NOT_AN_IMPROVEMENT:        (r: FastifyReply, current: number) => sendError(r, 409, 'NOT_AN_IMPROVEMENT', `Результат можно только улучшить: сейчас засчитано ${current}`),

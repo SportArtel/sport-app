@@ -53,100 +53,14 @@ export async function getResultById(this: FastifyInstance, request: FastifyReque
 }
 
 /**
- * Отправка результата — она же вступление в турнир.
+ * Отправка результата в турнир закрыта.
  *
- * Предварительной записи нет: если участия ещё нет, оно создаётся здесь же, и команда
- * назначается автоматически по ожидаемой силе составов (docs/logics.md 2.3). Всё это делается
- * в одной транзакции с блокировкой турнира, иначе две одновременные отправки увидят одинаковые
- * суммы и уедут в одну и ту же команду.
- *
- * Повторная отправка засчитывается, если результат больше предыдущего: за неделю человек
- * тренируется и может улучшиться. Только вверх — понижение позволяло бы занижать свой уровень
- * ради лёгкого прироста в следующих турнирах.
- *
- * Улучшение не трогает команду и снимок уровня: они зафиксированы первой отправкой.
+ * Турниры больше не проводятся: соревнование считается по неделям автоматически, а результат
+ * недели складывается из записанных подходов. Эндпоинт оставлен, чтобы старые клиенты получали
+ * внятную причину, а не 404, и знали, куда идти.
  */
-export async function submitResult(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string }; Body: { repetitions: number; video?: VideoInput } }>, reply: FastifyReply) {
-  const tournamentId = parseInt(request.params.tournamentId, 10)
-  const payload      = request.user as { sub: number }
-  const t = await this.prisma.tournament.findFirst({ where: { id: tournamentId, deletedAt: null } })
-  if (!t) return Errors.TOURNAMENT_NOT_FOUND(reply)
-  if (t.status !== 'active') return Errors.TOURNAMENT_NOT_ACTIVE(reply)
-  const now = new Date()
-  if (now < t.submissionOpenAt || now > t.submissionCloseAt) return Errors.SUBMISSION_WINDOW_CLOSED(reply)
-
-  const user = await this.prisma.user.findUnique({ where: { id: payload.sub } })
-  if (!user || user.bannedAt || user.deletedAt) return Errors.USER_BANNED(reply)
-
-  // baseline считается вне транзакции: он смотрит только на завершённые турниры,
-  // поэтому отправляемый сейчас результат в него попасть не может.
-  const snapshot = await computeBaseline(this.prisma, payload.sub, t.exerciseId)
-
-  const outcome = await this.prisma.$transaction(async (tx) => {
-    await lockTournament(tx, tournamentId)
-
-    let p = await tx.participation.findUnique({ where: { tournamentId_userId: { tournamentId, userId: payload.sub } } })
-    if (!p) {
-      const teamId = await pickTeamForJoin(tx, tournamentId, payload.sub)
-      if (teamId === null) return { error: 'NO_TEAMS' as const }
-      p = await tx.participation.create({
-        data: {
-          tournamentId, userId: payload.sub, teamId,
-          baseline:           snapshot.baseline,
-          assignmentBaseline: snapshot.assignmentBaseline,
-          baselineN:          snapshot.baselineN,
-          weight:             snapshot.weight,
-        },
-      })
-    }
-
-    const existing = await tx.result.findUnique({ where: { participationId: p.id } })
-
-    if (existing) {
-      // Исправленный модератором результат обратно не поднимаем: разбирается администратор.
-      if (existing.adjustedAt) return { error: 'ADJUSTED' as const }
-      if (request.body.repetitions <= existing.repetitions) {
-        return { error: 'NOT_AN_IMPROVEMENT' as const, current: existing.repetitions }
-      }
-      const result = await tx.result.update({
-        where: { id: existing.id },
-        data:  {
-          repetitions:      request.body.repetitions,
-          finalRepetitions: request.body.repetitions,
-          submittedAt:      new Date(),
-          ...(request.body.video ? videoFields(request.body.video) : {}),
-        },
-      })
-      return { result, participation: p, improvedFrom: existing.repetitions }
-    }
-
-    const result = await tx.result.create({
-      data: {
-        tournamentId, participationId: p.id, userId: payload.sub, teamId: p.teamId,
-        repetitions:      request.body.repetitions,
-        finalRepetitions: request.body.repetitions,
-        ...(request.body.video ? videoFields(request.body.video) : {}),
-      },
-    })
-    return { result, participation: p, improvedFrom: null }
-  })
-
-  if ('error' in outcome) {
-    if (outcome.error === 'NO_TEAMS') return Errors.TEAM_NOT_FOUND(reply)
-    if (outcome.error === 'ADJUSTED') return Errors.RESULT_ADJUSTED(reply)
-    return Errors.NOT_AN_IMPROVEMENT(reply, outcome.current ?? 0)
-  }
-
-  const team = await this.prisma.team.findUnique({ where: { id: outcome.participation.teamId } })
-  const body = {
-    ...toResultDto(outcome.result),
-    team: team ? { id: team.id, name: team.name, ordinal: team.ordinal } : null,
-    // Снимок уровня берётся из участия: при улучшении он остался от первой отправки.
-    baseline:     outcome.participation.baseline === null ? null : Number(outcome.participation.baseline),
-    baselineN:    outcome.participation.baselineN,
-    improvedFrom: outcome.improvedFrom,
-  }
-  return outcome.improvedFrom === null ? sendCreated(reply, body) : sendOk(reply, body)
+export async function submitResult(this: FastifyInstance, _request: FastifyRequest, reply: FastifyReply) {
+  return Errors.TOURNAMENTS_RETIRED(reply)
 }
 
 export async function getMyResult(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string } }>, reply: FastifyReply) {

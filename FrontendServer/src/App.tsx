@@ -4,10 +4,7 @@ import AuthPage from '@/pages/AuthPage'
 import AuthCallbackPage from '@/pages/AuthCallbackPage'
 import OnboardingPage from '@/pages/OnboardingPage'
 import TournamentsPage from '@/pages/TournamentsPage'
-import TournamentUpcomingPage from '@/pages/TournamentUpcomingPage'
-import TournamentActivePage from '@/pages/TournamentActivePage'
 import TournamentFinishedPage from '@/pages/TournamentFinishedPage'
-import TournamentParticipationPage from '@/pages/TournamentParticipationPage'
 import TopParticipantsPage from '@/pages/TopParticipantsPage'
 import StatsPage from '@/pages/StatsPage'
 import LogPage from '@/pages/LogPage'
@@ -19,8 +16,6 @@ import AdminLayout from '@/pages/admin/AdminLayout'
 import AdminDashboardPage from '@/pages/admin/AdminDashboardPage'
 import AdminTournamentsPage from '@/pages/admin/AdminTournamentsPage'
 import AdminTournamentDetailPage from '@/pages/admin/AdminTournamentDetailPage'
-import AdminTournamentNewPage from '@/pages/admin/AdminTournamentNewPage'
-import AdminSchedulesPage from '@/pages/admin/AdminSchedulesPage'
 import AdminUsersPage from '@/pages/admin/AdminUsersPage'
 import AdminUserDetailPage from '@/pages/admin/AdminUserDetailPage'
 import AdminExercisesPage from '@/pages/admin/AdminExercisesPage'
@@ -96,17 +91,11 @@ export default function App() {
         <Route path="/tournaments" element={
           <RequireOnboarded><TournamentsPage /></RequireOnboarded>
         } />
-        <Route path="/tournaments/:id/upcoming" element={
-          <RequireOnboarded><TournamentUpcomingPage /></RequireOnboarded>
-        } />
-        <Route path="/tournaments/:id/active" element={
-          <RequireOnboarded><TournamentActivePage /></RequireOnboarded>
-        } />
+        <Route path="/tournaments/:id/upcoming" element={<Navigate to="/weekly" replace />} />
+        <Route path="/tournaments/:id/active" element={<Navigate to="/weekly" replace />} />
+        <Route path="/tournaments/:id/participate" element={<Navigate to="/log" replace />} />
         <Route path="/tournaments/:id/finished" element={
           <RequireOnboarded><TournamentFinishedPage /></RequireOnboarded>
-        } />
-        <Route path="/tournaments/:id/participate" element={
-          <RequireOnboarded><TournamentParticipationPage /></RequireOnboarded>
         } />
         <Route path="/top" element={
           <RequireOnboarded><TopParticipantsPage /></RequireOnboarded>
@@ -134,9 +123,7 @@ export default function App() {
         <Route path="/admin" element={<RequireAdmin><AdminLayout /></RequireAdmin>}>
           <Route index element={<AdminDashboardPage />} />
           <Route path="tournaments" element={<AdminTournamentsPage />} />
-          <Route path="tournaments/new" element={<AdminTournamentNewPage />} />
           <Route path="tournaments/:id" element={<AdminTournamentDetailPage />} />
-          <Route path="schedules" element={<AdminSchedulesPage />} />
           <Route path="users" element={<AdminUsersPage />} />
           <Route path="users/:userId" element={<AdminUserDetailPage />} />
           <Route path="exercises" element={<AdminExercisesPage />} />
