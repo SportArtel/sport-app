@@ -49,6 +49,13 @@ enum AchievementType {
   TEAM_CUP
 }
 
+/// Чем меряется упражнение. Подтягивания считаются повторениями, утренняя зарядка —
+/// минутами: заставлять её считать «повторения» бессмысленно.
+enum Measurement {
+  REPS
+  MINUTES
+}
+
 enum OutboxStatus {
   pending
   delivered
@@ -131,10 +138,13 @@ model Role {
 // ---------------------------------------------------------------------------
 
 model Exercise {
-  id          Int       @id @default(autoincrement())
-  name        String    @unique @db.VarChar(128)
-  description String?   @db.Text
-  rules       String?   @db.Text
+  id          Int         @id @default(autoincrement())
+  name        String      @unique @db.VarChar(128)
+  description String?     @db.Text
+  rules       String?     @db.Text
+  /// Единица измерения результата. Лучший результат недели считается одинаково для обеих:
+  /// больше — лучше.
+  measurement Measurement @default(REPS)
   isActive    Boolean   @default(true) @map("is_active")
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz

@@ -43,12 +43,22 @@ export interface PublicUserProfile {
 
 // ─── Exercises ───────────────────────────────────────────────────────────────
 
+export type Measurement = 'REPS' | 'MINUTES'
+
 export interface Exercise {
   id: number
   name: string
   description: string | null
   rules: string | null
   isActive: boolean
+  /** Чем меряется результат: повторениями или минутами. */
+  measurement?: Measurement
+}
+
+/** Подпись единицы измерения — упражнения меряются по-разному. */
+export function unitLabel(m: Measurement | undefined, form: 'short' | 'long' = 'short'): string {
+  if (m === 'MINUTES') return form === 'long' ? 'минут' : 'мин.'
+  return form === 'long' ? 'повторений' : 'повт.'
 }
 
 // ─── Tournaments ─────────────────────────────────────────────────────────────
@@ -406,8 +416,41 @@ export interface WeeklyEntry {
   inProgressTable: boolean
 }
 
+export interface ClubStanding {
+  clubId: number
+  name: string
+  members: number
+  /** Средний прирост участников — по нему определяется место клуба. */
+  avgGain: number
+  best: number
+  counted: number
+}
+
+export interface Club {
+  id: number
+  name: string
+  description: string | null
+  city: string | null
+  logoUrl: string | null
+  isOpen: boolean
+  links: { label: string; url: string }[]
+  members: number
+}
+
+export interface ClubsResponse {
+  items: Club[]
+  my: {
+    currentClubId: number | null
+    currentClubName: string | null
+    pendingClubId: number | null
+    hasPending: boolean
+    nextWeek: string
+    nextWeekLabel: string
+  }
+}
+
 export interface WeeklyStandings {
-  exercise: { id: number; name: string }
+  exercise: { id: number; name: string; measurement: Measurement }
   week: {
     key: string
     label: string
@@ -418,5 +461,6 @@ export interface WeeklyStandings {
   }
   absolute: WeeklyEntry[]
   progress: WeeklyEntry[]
+  clubs: ClubStanding[]
   calibrationWeeks: number
 }

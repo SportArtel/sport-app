@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@prisma/client'
 import { BASELINE_WINDOW, CALIBRATION_TOURNAMENTS, mean, round2 } from './scoring.service.js'
 import { weekEndsAt, weekKey, weekLabel, weekRange } from './week.service.js'
+import { clubsForWeek } from './club.service.js'
 
 /**
  * Недельный зачёт по упражнению.
@@ -37,11 +38,24 @@ export type WeeklyEntry = {
   inProgressTable: boolean
 }
 
+export type ClubStanding = {
+  clubId: number
+  name: string
+  members: number
+  /** Средний прирост участников клуба — по нему и определяется место. */
+  avgGain: number
+  /** Лучший результат клуба за неделю — справочно. */
+  best: number
+  /** Сколько участников клуба уже прошли калибровку и попали в счёт. */
+  counted: number
+}
+
 export type WeeklyStandings = {
-  exercise: { id: number; name: string }
+  exercise: { id: number; name: string; measurement: 'REPS' | 'MINUTES' }
   week: { key: string; label: string; from: string; to: string; endsAt: string; isCurrent: boolean }
   absolute: WeeklyEntry[]
   progress: WeeklyEntry[]
+  clubs: ClubStanding[]
   calibrationWeeks: number
 }
 
@@ -118,8 +132,36 @@ export async function getWeeklyStandings(
     })
   }
 
+  // ─── Межклубный зачёт ──────────────────────────────────────────────────────
+  // Счёт клуба — СРЕДНИЙ прирост его участников, а не сумма: иначе большой клуб выигрывал бы
+  // численностью, а не тем, как занимались люди.
+  //
+  // В счёт идут только те, у кого уровень уже определён: у остальных прироста просто нет.
+  const clubByUser = await clubsForWeek(prisma, entries.map((e) => e.userId), key)
+  const clubAgg = new Map<number, { name: string; gains: number[]; members: number; best: number }>()
+  for (const e of entries) {
+    const club = clubByUser.get(e.userId)
+    if (!club) continue
+    const row = clubAgg.get(club.id) ?? { name: club.name, gains: [], members: 0, best: 0 }
+    row.members += 1
+    row.best = Math.max(row.best, e.best)
+    if (e.gain !== null) row.gains.push(e.gain)
+    clubAgg.set(club.id, row)
+  }
+  const clubs: ClubStanding[] = [...clubAgg.entries()]
+    .map(([clubId, v]) => ({
+      clubId,
+      name:    v.name,
+      members: v.members,
+      counted: v.gains.length,
+      best:    v.best,
+      avgGain: v.gains.length ? round2(mean(v.gains)) : 0,
+    }))
+    // Клубы, где ещё никто не прошёл калибровку, показываем внизу: сравнивать их не с чем.
+    .sort((a, b) => (b.counted > 0 ? 1 : 0) - (a.counted > 0 ? 1 : 0) || b.avgGain - a.avgGain)
+
   return {
-    exercise: { id: exercise.id, name: exercise.name },
+    exercise: { id: exercise.id, name: exercise.name, measurement: exercise.measurement },
     week: {
       key,
       label:     weekLabel(when),
@@ -134,6 +176,7 @@ export async function getWeeklyStandings(
     progress: entries
       .filter((e) => e.gain !== null)
       .sort((a, b) => (b.gain ?? 0) - (a.gain ?? 0) || a.displayName.localeCompare(b.displayName)),
+    clubs,
     calibrationWeeks: CALIBRATION_TOURNAMENTS,
   }
 }

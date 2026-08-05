@@ -5,7 +5,8 @@ import MainLayout from '@/components/layout/MainLayout'
 import { api } from '@/lib/api'
 import { useAuth } from '@/context/AuthContext'
 import WeekDeadline from '@/components/WeekDeadline'
-import type { Exercise, PaginatedResponse, WeeklyStandings, WeeklyEntry } from '@/types'
+import type { Exercise, PaginatedResponse, WeeklyStandings, WeeklyEntry, ClubStanding } from '@/types'
+import { unitLabel } from '@/types'
 
 /**
  * Соревнование недели. Не создаётся администратором — неделя есть всегда, а результат
@@ -72,11 +73,52 @@ function Table({ rows, mode, meId }: { rows: WeeklyEntry[]; mode: 'absolute' | '
   )
 }
 
+function ClubsTable({ rows }: { rows: ClubStanding[] }) {
+  if (rows.length === 0) {
+    return (
+      <p className="text-sm text-neutral-500 py-6 text-center">
+        На этой неделе никто из выступавших не состоит в клубе.
+      </p>
+    )
+  }
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-sm min-w-[26rem]">
+        <thead>
+          <tr className="border-b border-neutral-200 text-xs text-neutral-500">
+            <th className="text-left font-medium px-3 py-2 w-8">#</th>
+            <th className="text-left font-medium px-3 py-2">Клуб</th>
+            <th className="text-right font-medium px-3 py-2">Средний прирост</th>
+            <th className="text-right font-medium px-3 py-2 hidden sm:table-cell">Участников</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-neutral-100">
+          {rows.map((c, i) => (
+            <tr key={c.clubId}>
+              <td className="px-3 py-2 text-neutral-500 tabular-nums">{i + 1}</td>
+              <td className="px-3 py-2 text-neutral-900">{c.name}</td>
+              <td className="px-3 py-2 text-right tabular-nums font-medium text-neutral-900">
+                {c.counted > 0 ? (c.avgGain > 0 ? `+${c.avgGain.toFixed(2)}` : c.avgGain.toFixed(2)) : '—'}
+              </td>
+              <td className="px-3 py-2 text-right tabular-nums text-neutral-500 hidden sm:table-cell">
+                {c.members}
+                {c.counted < c.members && (
+                  <span className="text-neutral-400"> (в счёте {c.counted})</span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 export default function WeeklyPage() {
   const { user } = useAuth()
   const [exerciseId, setExerciseId] = useState<number | null>(null)
   const [offset, setOffset] = useState(0)
-  const [tab, setTab] = useState<'absolute' | 'progress'>('absolute')
+  const [tab, setTab] = useState<'absolute' | 'progress' | 'clubs'>('absolute')
 
   const { data: exercises } = useQuery<PaginatedResponse<Exercise>>(
     ['exercises', 'active'],
@@ -151,7 +193,7 @@ export default function WeeklyPage() {
           )}
 
           <div className="flex border-b border-neutral-200 mb-3">
-            {([['absolute', 'Абсолют'], ['progress', 'Прогресс']] as const).map(([id, label]) => (
+            {([['absolute', 'Абсолют'], ['progress', 'Прогресс'], ['clubs', 'Клубы']] as const).map(([id, label]) => (
               <button key={id} type="button" onClick={() => setTab(id)}
                       className={`px-5 pb-2.5 pt-1 text-sm font-medium border-b-2 transition ${
                         tab === id ? 'border-primary-600 text-primary-600' : 'border-transparent text-neutral-500 hover:text-neutral-900'
@@ -163,12 +205,16 @@ export default function WeeklyPage() {
 
           <p className="text-xs text-neutral-500 mb-3">
             {tab === 'absolute'
-              ? 'По количеству повторений в лучшем подходе. Здесь выигрывает самый сильный.'
-              : `По превышению своего обычного уровня — среднего из лучших результатов прошлых недель. Здесь у новичка те же шансы, что у ветерана. Нужно минимум ${data.calibrationWeeks} недели истории.`}
+              ? `По результату лучшего подхода (${unitLabel(data.exercise.measurement, 'long')}). Здесь выигрывает самый сильный.`
+              : tab === 'progress'
+              ? `По превышению своего обычного уровня — среднего из лучших результатов прошлых недель. Здесь у новичка те же шансы, что у ветерана. Нужно минимум ${data.calibrationWeeks} недели истории.`
+              : 'Место клуба — по среднему приросту его участников, а не по сумме: иначе большой клуб выигрывал бы численностью, а не тем, как занимались люди.'}
           </p>
 
           <div className="rounded-xl border border-neutral-200 bg-white shadow-sm overflow-hidden">
-            <Table rows={tab === 'absolute' ? data.absolute : data.progress} mode={tab} meId={user?.id} />
+            {tab === 'clubs'
+              ? <ClubsTable rows={data.clubs} />
+              : <Table rows={tab === 'absolute' ? data.absolute : data.progress} mode={tab} meId={user?.id} />}
           </div>
 
           <p className="mt-4 text-xs text-neutral-500">

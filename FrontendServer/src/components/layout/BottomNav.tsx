@@ -9,6 +9,7 @@ export default function BottomNav() {
     { to: '/weekly', label: 'Неделя', icon: TrophyIcon },
     { to: '/tournaments', label: 'Турниры', icon: TrophyIcon },
     { to: '/top', label: 'Топ', icon: ChartBarIcon },
+    { to: '/clubs', label: 'Клубы', icon: UserIcon },
     { to: '/stats', label: 'Статистика', icon: ChartBarIcon },
     { to: '/profile', label: 'Профиль', icon: UserIcon },
   ]

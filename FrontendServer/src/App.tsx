@@ -12,6 +12,7 @@ import TopParticipantsPage from '@/pages/TopParticipantsPage'
 import StatsPage from '@/pages/StatsPage'
 import LogPage from '@/pages/LogPage'
 import WeeklyPage from '@/pages/WeeklyPage'
+import ClubsPage from '@/pages/ClubsPage'
 import ProofViewPage from '@/pages/ProofViewPage'
 import ProfilePage from '@/pages/ProfilePage'
 import AdminLayout from '@/pages/admin/AdminLayout'
@@ -118,6 +119,9 @@ export default function App() {
         } />
         <Route path="/weekly" element={
           <RequireOnboarded><WeeklyPage /></RequireOnboarded>
+        } />
+        <Route path="/clubs" element={
+          <RequireOnboarded><ClubsPage /></RequireOnboarded>
         } />
         <Route path="/results/:resultId/proof" element={
           <RequireOnboarded><ProofViewPage /></RequireOnboarded>

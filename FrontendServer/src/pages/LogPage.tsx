@@ -43,7 +43,7 @@ export default function LogPage() {
         Записать подход
       </h1>
       <p className="text-sm text-neutral-600 mb-5">
-        Каждый подход отдельно, со своим видео. В зачёт недели идёт лучший.
+        Каждый подход отдельно, со своим видео. В зачёт недели идёт лучший результат.
       </p>
 
       {items.length > 1 && (
@@ -73,7 +73,7 @@ export default function LogPage() {
         </p>
       )}
 
-      {selected && <WorkoutDiary exerciseId={selected.id} exerciseName={selected.name} />}
+      {selected && <WorkoutDiary exerciseId={selected.id} exerciseName={selected.name} measurement={selected.measurement} />}
 
       {selected && (
         <div className="mt-5 flex flex-wrap gap-2">

@@ -3,7 +3,8 @@ import { useQuery, useMutation, useQueryClient } from 'react-query'
 import { api } from '@/lib/api'
 import { DiaryChart, StatTile } from '@/components/charts/Charts'
 import WeekDeadline, { weekTimeLeft } from '@/components/WeekDeadline'
-import type { WorkoutLog } from '@/types'
+import type { WorkoutLog, Measurement } from '@/types'
+import { unitLabel } from '@/types'
 
 const today = () => new Date().toISOString().slice(0, 10)
 
@@ -15,7 +16,7 @@ const today = () => new Date().toISOString().slice(0, 10)
  * подходы недельный максимум не уменьшают. Это прямо написано в интерфейсе, иначе люди будут
  * бояться «испортить себе статистику» и перестанут записывать.
  */
-export default function WorkoutDiary({ exerciseId, exerciseName }: { exerciseId: number; exerciseName: string }) {
+export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: { exerciseId: number; exerciseName: string; measurement?: Measurement }) {
   const qc = useQueryClient()
   const fileRef = useRef<HTMLInputElement>(null)
   const [reps, setReps] = useState('')
@@ -80,7 +81,8 @@ export default function WorkoutDiary({ exerciseId, exerciseName }: { exerciseId:
       <form onSubmit={submit} className="rounded-xl border border-neutral-200 bg-white shadow-sm p-4 sm:p-5">
         <h2 className="text-base font-semibold text-neutral-900">Записать подход</h2>
         <p className="mt-1 text-sm text-neutral-600">
-          {exerciseName}. Подходов в день сколько угодно — каждый со своим видео.
+          {exerciseName}. {measurement === 'MINUTES' ? 'Занятий' : 'Подходов'} в день сколько угодно —
+          каждое со своим видео. Результат в {unitLabel(measurement, 'long')}.
         </p>
 
         {week && (
@@ -105,7 +107,9 @@ export default function WorkoutDiary({ exerciseId, exerciseName }: { exerciseId:
                    className="h-10 rounded-lg border border-neutral-200 px-3 text-sm" />
           </div>
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-neutral-700">Повторений</label>
+            <label className="block text-xs font-medium text-neutral-700">
+              {measurement === 'MINUTES' ? 'Минут' : 'Повторений'}
+            </label>
             <input type="number" min={0} value={reps} onChange={(e) => setReps(e.target.value)} placeholder="18"
                    className="h-10 w-28 rounded-lg border border-neutral-200 px-3 text-sm" />
           </div>
@@ -160,7 +164,7 @@ export default function WorkoutDiary({ exerciseId, exerciseName }: { exerciseId:
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <StatTile label="Тренировок за полгода" value={String(totals.trainings)} sub={`подходов: ${totals.sets}`} />
             <StatTile label="Лучший подход" value={totals.best !== null ? String(totals.best) : '—'} />
-            <StatTile label="Всего повторений" value={totals.volume.toLocaleString('ru-RU')} />
+            <StatTile label={`Всего ${unitLabel(measurement, 'long')}`} value={totals.volume.toLocaleString('ru-RU')} />
             <StatTile
               label="Лучшее за неделю"
               value={week?.best !== null && week?.best !== undefined ? String(week.best) : '—'}
