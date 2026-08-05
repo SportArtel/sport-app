@@ -1,5 +1,6 @@
 import type { FastifyRequest, FastifyReply, FastifyInstance } from 'fastify'
 import { Errors } from '../../common/http/errors.js'
+import { AWARD_POINTS } from '../../services/weeklyAwards.service.js'
 import { sendOk } from '../../common/http/reply.js'
 import * as repo from './users.repo.js'
 import * as svc from './users.service.js'
@@ -97,46 +98,68 @@ export async function getTopUsers(
 ) {
   const limit = Math.min(Math.max(parseInt(request.query.limit ?? '50', 10) || 50, 1), 100)
 
-  // Aggregate achievement counts per user
+  // Считаем по паре «вид награды + за что»: золото за силу и золото за прогресс — разные
+  // достижения, и в рейтинге их надо видеть раздельно, а не одной кучей медалей.
   const rows = await this.prisma.achievement.groupBy({
-    by: ['userId', 'type'],
-    _count: { type: true },
+    by: ['userId', 'type', 'category'],
+    _count: { _all: true },
+  })
+  if (rows.length === 0) return sendOk(reply, { items: [] })
+
+  type Counts = {
+    absolute: { gold: number; silver: number; bronze: number }
+    progress: { gold: number; silver: number; bronze: number }
+    teamCup: number
+    clubCup: number
+    points: number
+  }
+  const blank = (): Counts => ({
+    absolute: { gold: 0, silver: 0, bronze: 0 },
+    progress: { gold: 0, silver: 0, bronze: 0 },
+    teamCup: 0, clubCup: 0, points: 0,
   })
 
-  // Build map userId -> counts
-  const userMap = new Map<number, { gold: number; silver: number; bronze: number; teamCup: number }>()
+  const userMap = new Map<number, Counts>()
   for (const row of rows) {
-    if (!userMap.has(row.userId)) userMap.set(row.userId, { gold: 0, silver: 0, bronze: 0, teamCup: 0 })
-    const entry = userMap.get(row.userId)!
-    if (row.type === 'GOLD')     entry.gold     += row._count.type
-    if (row.type === 'SILVER')   entry.silver   += row._count.type
-    if (row.type === 'BRONZE')   entry.bronze   += row._count.type
-    if (row.type === 'TEAM_CUP') entry.teamCup  += row._count.type
+    const entry = userMap.get(row.userId) ?? blank()
+    const n = row._count._all
+    const league = row.category === 'PROGRESS' ? entry.progress : entry.absolute
+
+    if (row.type === 'GOLD')   { league.gold += n;   entry.points += n * (AWARD_POINTS[`${row.category}:GOLD`] ?? 0) }
+    if (row.type === 'SILVER') { league.silver += n; entry.points += n * (AWARD_POINTS[`${row.category}:SILVER`] ?? 0) }
+    if (row.type === 'BRONZE') { league.bronze += n; entry.points += n * (AWARD_POINTS[`${row.category}:BRONZE`] ?? 0) }
+    if (row.type === 'TEAM_CUP') { entry.teamCup += n; entry.points += n * (AWARD_POINTS['TEAM:TEAM_CUP'] ?? 1) }
+    if (row.type === 'CLUB_CUP') { entry.clubCup += n; entry.points += n * (AWARD_POINTS['CLUB:CLUB_CUP'] ?? 1) }
+
+    userMap.set(row.userId, entry)
   }
 
-  if (userMap.size === 0) return sendOk(reply, { items: [] })
-
-  const userIds = Array.from(userMap.keys())
   const users = await this.prisma.user.findMany({
-    where: { id: { in: userIds }, deletedAt: null },
+    where:  { id: { in: [...userMap.keys()] }, deletedAt: null },
     select: { id: true, fullName: true, avatarUrl: true },
   })
 
   const items = users
     .map((u) => {
-      const counts = userMap.get(u.id)!
+      const c = userMap.get(u.id)!
       return {
-        id: u.id,
+        id:          u.id,
         displayName: u.fullName,
-        avatarUrl: u.avatarUrl,
-        gold: counts.gold,
-        silver: counts.silver,
-        bronze: counts.bronze,
-        teamCup: counts.teamCup,
-        score: counts.gold * 3 + counts.silver * 2 + counts.bronze + counts.teamCup,
+        avatarUrl:   u.avatarUrl,
+        rating:      c.points,
+        absolute:    c.absolute,
+        progress:    c.progress,
+        teamCup:     c.teamCup,
+        clubCup:     c.clubCup,
+        achievementsSummary: {
+          gold:    c.absolute.gold + c.progress.gold,
+          silver:  c.absolute.silver + c.progress.silver,
+          bronze:  c.absolute.bronze + c.progress.bronze,
+          teamCup: c.teamCup + c.clubCup,
+        },
       }
     })
-    .sort((a, b) => b.score - a.score || b.gold - a.gold || b.silver - a.silver)
+    .sort((a, b) => b.rating - a.rating || a.displayName.localeCompare(b.displayName))
     .slice(0, limit)
 
   return sendOk(reply, { items })

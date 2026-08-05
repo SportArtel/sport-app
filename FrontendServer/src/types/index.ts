@@ -28,11 +28,19 @@ export interface UserProfile {
   createdAt: string
 }
 
+export type AchievementCategory = 'ABSOLUTE' | 'PROGRESS' | 'TEAM' | 'CLUB'
+
 export interface PublicUserProfile {
   id: number
   displayName: string | null
   avatarUrl: string | null
   rating: number | null
+  /** Медали за силу — топ-3 по результату. */
+  absolute?: { gold: number; silver: number; bronze: number }
+  /** Медали за усилие — топ-3 по приросту к своему уровню. */
+  progress?: { gold: number; silver: number; bronze: number }
+  teamCup?: number
+  clubCup?: number
   achievementsSummary?: {
     gold: number
     silver: number
@@ -213,8 +221,12 @@ export interface VoteResponse {
 
 export interface Achievement {
   id: number
-  type: 'GOLD' | 'SILVER' | 'BRONZE' | 'TEAM_CUP'
-  tournamentId: number
+  type: 'GOLD' | 'SILVER' | 'BRONZE' | 'TEAM_CUP' | 'CLUB_CUP'
+  /** За что дана награда: сила, прогресс, команда или клуб. */
+  category: AchievementCategory
+  tournamentId: number | null
+  weekKey: string | null
+  exerciseId: number | null
   awardedAt: string
 }
 

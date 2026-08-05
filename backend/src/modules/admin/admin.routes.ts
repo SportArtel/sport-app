@@ -9,7 +9,7 @@ import {
   adminCreateParticipation, adminRemoveParticipation, adminUpdateParticipation,
 } from './admin.controller.js'
 import {
-  adminListClubs, adminCreateClub, adminPatchClub, adminDeleteClub,
+  adminListClubs, adminCreateClub, adminPatchClub, adminDeleteClub, adminUploadClubLogo,
 } from './clubs.controller.js'
 
 export default async function adminRoutes(app: FastifyInstance) {
@@ -55,6 +55,11 @@ export default async function adminRoutes(app: FastifyInstance) {
     schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
     preHandler: adminGuard,
     handler: adminPatchClub.bind(app) as RouteHandlerMethod,
+  })
+  app.post(`${pre}/clubs/:clubId/logo`, {
+    schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
+    preHandler: adminGuard,
+    handler: adminUploadClubLogo.bind(app) as RouteHandlerMethod,
   })
   app.delete(`${pre}/clubs/:clubId`, {
     schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useQuery, useMutation, useQueryClient } from 'react-query'
 import { api } from '@/lib/api'
 import type { Club } from '@/types'
@@ -19,6 +19,25 @@ export default function AdminClubsPage() {
   const qc = useQueryClient()
   const [draft, setDraft] = useState<Draft | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [logo, setLogo] = useState<Blob | null>(null)
+  const [logoName, setLogoName] = useState<string | null>(null)
+  const logoRef = useRef<HTMLInputElement>(null)
+
+  // Вставка картинки работает только пока открыта форма клуба: глобальный слушатель
+  // подменял бы логотип от случайного Ctrl+V на любой странице админки.
+  useEffect(() => {
+    if (!draft) return
+    const onPaste = (e: ClipboardEvent) => {
+      const item = Array.from(e.clipboardData?.items ?? []).find((i) => i.type.startsWith('image/'))
+      const blob = item?.getAsFile()
+      if (!blob) return
+      e.preventDefault()
+      setLogo(blob)
+      setLogoName(`вставлено из буфера, ${(blob.size / 1024).toFixed(0)} КБ`)
+    }
+    document.addEventListener('paste', onPaste)
+    return () => document.removeEventListener('paste', onPaste)
+  }, [draft])
 
   const { data } = useQuery<{ items: Club[] }>(
     ['admin-clubs'],
@@ -32,10 +51,25 @@ export default function AdminClubsPage() {
         logoUrl: d.logoUrl || null, isOpen: d.isOpen,
         links: d.links.filter((l) => l.label.trim() && l.url.trim()),
       }
-      return d.id ? api.patch(`/admin/clubs/${d.id}`, body) : api.post('/admin/clubs', body)
+      // Логотип грузим после сохранения: имя файла привязано к id, а у нового клуба его ещё нет.
+      const saved = d.id
+        ? await api.patch(`/admin/clubs/${d.id}`, body)
+        : await api.post('/admin/clubs', body)
+      const clubId = d.id ?? saved.data?.id
+      if (logo && clubId) {
+        const form = new FormData()
+        form.append('logo', logo, logo instanceof File ? logo.name : 'logo.png')
+        await api.post(`/admin/clubs/${clubId}/logo`, form, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        })
+      }
+      return saved
     },
     {
-      onSuccess: () => { setDraft(null); setError(null); qc.invalidateQueries(['admin-clubs']) },
+      onSuccess: () => {
+        setDraft(null); setError(null); setLogo(null); setLogoName(null)
+        qc.invalidateQueries(['admin-clubs'])
+      },
       onError: (e: any) => setError(e.response?.data?.detail ?? 'Не удалось сохранить клуб'),
     },
   )
@@ -90,10 +124,27 @@ export default function AdminClubsPage() {
                         className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm" />
             </div>
             <div className="sm:col-span-2 space-y-1.5">
-              <label className="text-sm font-medium text-neutral-900">Ссылка на логотип</label>
-              <input value={draft.logoUrl} onChange={(e) => setField('logoUrl', e.target.value)}
-                     placeholder="https://…"
-                     className="h-10 w-full rounded-lg border border-neutral-200 px-3 text-sm" />
+              <label className="text-sm font-medium text-neutral-900">Логотип</label>
+              <div className="flex flex-wrap items-center gap-3">
+                {(logo || draft.logoUrl) && (
+                  <img
+                    src={logo ? URL.createObjectURL(logo) : draft.logoUrl}
+                    alt="" className="h-12 w-12 rounded-lg object-cover border border-neutral-200"
+                  />
+                )}
+                <button type="button" onClick={() => logoRef.current?.click()}
+                        className="h-10 px-4 text-sm font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition">
+                  Выбрать файл
+                </button>
+                <span className="text-xs text-neutral-500">
+                  {logoName ?? 'или вставьте картинку из буфера — Ctrl+V'}
+                </span>
+                <input ref={logoRef} type="file" accept="image/*" className="hidden"
+                       onChange={(e) => {
+                         const f = e.target.files?.[0]
+                         if (f) { setLogo(f); setLogoName(`${f.name}, ${(f.size / 1024).toFixed(0)} КБ`) }
+                       }} />
+              </div>
             </div>
           </div>
 

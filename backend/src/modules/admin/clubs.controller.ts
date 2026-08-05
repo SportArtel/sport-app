@@ -2,6 +2,12 @@ import type { FastifyRequest, FastifyReply, FastifyInstance } from 'fastify'
 import { Errors } from '../../common/http/errors.js'
 import { sendOk, sendCreated, sendNoContent } from '../../common/http/reply.js'
 import { weekKey } from '../../services/week.service.js'
+import { createWriteStream } from 'node:fs'
+import { mkdir, unlink } from 'node:fs/promises'
+import { join, extname } from 'node:path'
+import { pipeline } from 'node:stream/promises'
+import { randomUUID } from 'node:crypto'
+import { AVATARS_DIR } from '../users/users.service.js'
 
 type Body = {
   name?: string; description?: string | null; city?: string | null
@@ -105,4 +111,43 @@ export async function adminDeleteClub(this: FastifyInstance, request: FastifyReq
   // без клуба — clubForWeek пропускает удалённые клубы.
   await this.prisma.club.update({ where: { id }, data: { deletedAt: new Date(), isOpen: false } })
   return sendNoContent(reply)
+}
+
+/**
+ * Логотип клуба одним файлом.
+ *
+ * Лежит рядом с аватарками: это такая же маленькая картинка, отдельное хранилище ради неё
+ * заводить незачем. Файл именуется по id клуба, поэтому загрузка возможна только
+ * для уже созданного клуба.
+ */
+export async function adminUploadClubLogo(this: FastifyInstance, request: FastifyRequest<{ Params: { clubId: string } }>, reply: FastifyReply) {
+  const id = parseInt(request.params.clubId, 10)
+  const club = await this.prisma.club.findFirst({ where: { id, deletedAt: null } })
+  if (!club) return Errors.CLUB_NOT_FOUND(reply)
+
+  const file = await request.file()
+  if (!file || !file.mimetype.startsWith('image/')) {
+    return Errors.VALIDATION_ERROR(reply, 'Нужен файл изображения')
+  }
+
+  await mkdir(AVATARS_DIR, { recursive: true })
+  const fileName = `club_${id}_${randomUUID()}${extname(file.filename) || '.png'}`
+  const filePath = join(AVATARS_DIR, fileName)
+  await pipeline(file.file, createWriteStream(filePath))
+
+  if (file.file.truncated) {
+    await unlink(filePath).catch(() => {})
+    return Errors.VALIDATION_ERROR(reply, 'Файл больше 5 МБ')
+  }
+
+  // Старый логотип удаляем, только если он наш: на внешнюю ссылку прав у нас нет.
+  if (club.logoUrl?.startsWith('/uploads/avatars/')) {
+    await unlink(join(AVATARS_DIR, club.logoUrl.replace('/uploads/avatars/', ''))).catch(() => {})
+  }
+
+  const updated = await this.prisma.club.update({
+    where: { id },
+    data:  { logoUrl: `/uploads/avatars/${fileName}` },
+  })
+  return sendOk(reply, { id: updated.id, logoUrl: updated.logoUrl })
 }

@@ -8,10 +8,14 @@ interface TopUser {
   id: number
   displayName: string | null
   avatarUrl: string | null
-  gold: number
-  silver: number
-  bronze: number
-  teamCup: number
+  /** Сумма очков за все награды — по ней и строится рейтинг. */
+  rating: number
+  /** Медали за силу: топ-3 по лучшему результату недели. */
+  absolute?: { gold: number; silver: number; bronze: number }
+  /** Медали за прогресс: топ-3 по приросту к своему уровню. */
+  progress?: { gold: number; silver: number; bronze: number }
+  teamCup?: number
+  clubCup?: number
 }
 
 function useTopUsers() {
@@ -21,6 +25,19 @@ function useTopUsers() {
       const res = await api.get('/users/top', { params: { limit: 50 } })
       return res.data
     },
+  )
+}
+
+/** Медали одной лиги. Пустую лигу не рисуем — она бы только шумела. */
+function MedalGroup({ label, medals }: { label: string; medals?: { gold: number; silver: number; bronze: number } }) {
+  if (!medals || medals.gold + medals.silver + medals.bronze === 0) return null
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span className="text-xs text-neutral-400">{label}</span>
+      {medals.gold > 0 && <span>🥇 <span className="font-semibold">{medals.gold}</span></span>}
+      {medals.silver > 0 && <span>🥈 <span className="font-semibold">{medals.silver}</span></span>}
+      {medals.bronze > 0 && <span>🥉 <span className="font-semibold">{medals.bronze}</span></span>}
+    </span>
   )
 }
 
@@ -50,13 +67,19 @@ export default function TopParticipantsPage() {
       {!isLoading && leaders.length === 0 && (
         <div className="rounded-xl border border-neutral-200 bg-white shadow-sm p-8 text-center">
           <p className="text-sm text-neutral-500">
-            Глобальный рейтинг будет доступен после завершения первых турниров.
+            Рейтинг появится после первой завершённой недели.
           </p>
           <p className="text-xs text-neutral-400 mt-2">
-            Завершайте турниры, чтобы получить медали и занять место в рейтинге.
+            Записывайте подходы — медали начисляются автоматически в конце недели.
           </p>
         </div>
       )}
+
+      <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 mb-4 text-xs text-neutral-600">
+        Медали начисляются каждую неделю в двух лигах отдельно: <b>сила</b> — топ-3 по лучшему
+        результату, <b>прогресс</b> — топ-3 по приросту к своему уровню. Обе лиги стоят одинаково
+        (🥇 5, 🥈 4, 🥉 3 очка), кубок команды и кубок клуба — по 1 очку.
+      </div>
 
       <div className="space-y-3 sm:space-y-4">
         {leaders.map((p, i) => {
@@ -80,20 +103,27 @@ export default function TopParticipantsPage() {
                   className="h-10 w-10 rounded-full object-cover flex-shrink-0"
                 />
                 <div className="flex-1 min-w-0">
-                  <div className="text-base font-semibold text-neutral-900 truncate">{name}</div>
-                  <div className="flex items-center gap-3 mt-1 flex-wrap">
-                    <span className="inline-flex items-center gap-1 text-sm text-neutral-700">
-                      🥇 <span className="font-semibold">{p.gold}</span>
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-base font-semibold text-neutral-900 truncate">{name}</span>
+                    <span className="text-sm text-neutral-500 tabular-nums flex-shrink-0">
+                      {p.rating ?? 0} очков
                     </span>
-                    <span className="inline-flex items-center gap-1 text-sm text-neutral-700">
-                      🥈 <span className="font-semibold">{p.silver}</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-sm text-neutral-700">
-                      🥉 <span className="font-semibold">{p.bronze}</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-sm text-neutral-700">
-                      🏆 <span className="font-semibold">{p.teamCup}</span>
-                    </span>
+                  </div>
+                  {/* Медали разнесены по лигам: золото за силу и золото за прогресс —
+                      разные достижения, одной кучей их показывать нельзя. */}
+                  <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-neutral-700">
+                    <MedalGroup label="сила" medals={p.absolute} />
+                    <MedalGroup label="прогресс" medals={p.progress} />
+                    {(p.teamCup ?? 0) > 0 && (
+                      <span className="inline-flex items-center gap-1" title="Кубки команды недели">
+                        🏆 <span className="font-semibold">{p.teamCup}</span>
+                      </span>
+                    )}
+                    {(p.clubCup ?? 0) > 0 && (
+                      <span className="inline-flex items-center gap-1" title="Кубки клуба">
+                        🎖 <span className="font-semibold">{p.clubCup}</span>
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
