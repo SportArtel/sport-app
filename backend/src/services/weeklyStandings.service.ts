@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client'
 import { BASELINE_WINDOW, CALIBRATION_TOURNAMENTS, mean, round2 } from './scoring.service.js'
 import { weekEndsAt, weekKey, weekLabel, weekRange } from './week.service.js'
 import { clubsForWeek } from './club.service.js'
+import { TEAM_NAMES, teamsForWeek } from './weeklyTeam.service.js'
 
 /**
  * Недельный зачёт по упражнению.
@@ -36,6 +37,23 @@ export type WeeklyEntry = {
   gain: number | null
   weeksCounted: number
   inProgressTable: boolean
+  /** Команда недели: 0 — синие, 1 — красные. null, если назначения нет. */
+  team: number | null
+}
+
+export type TeamStanding = {
+  team: number
+  name: string
+  members: number
+  /** Сумма лучших результатов — привычная цифра. */
+  total: number
+  /** Ожидание по составу: сумма уровней. По разнице начисляется фора. */
+  expected: number
+  /** Фора, начисленная более слабой по составу команде. */
+  handicap: number
+  /** Средний прирост зачётных участников — счёт в таблице «Прогресс». */
+  avgGain: number
+  counted: number
 }
 
 export type ClubStanding = {
@@ -55,6 +73,7 @@ export type WeeklyStandings = {
   week: { key: string; label: string; from: string; to: string; endsAt: string; isCurrent: boolean }
   absolute: WeeklyEntry[]
   progress: WeeklyEntry[]
+  teams: TeamStanding[]
   clubs: ClubStanding[]
   calibrationWeeks: number
 }
@@ -129,8 +148,39 @@ export async function getWeeklyStandings(
       gain:        inProgress && level !== null ? round2(thisWeek.best - level) : null,
       weeksCounted: past.length,
       inProgressTable: inProgress,
+      team: null as number | null,
     })
   }
+
+  // ─── Командный зачёт ───────────────────────────────────────────────────────
+  // Составы собраны автоматически при первых подходах недели, поэтому здесь остаётся
+  // только посчитать.
+  //
+  // «Абсолют» — сумма результатов плюс фора по разнице ожидаемых сил: балансировка на входе
+  // не бывает идеальной, и остаток компенсируется арифметикой.
+  // «Прогресс» — СРЕДНИЙ прирост, а не сумма: иначе команда с большим числом зачётных
+  // участников выигрывала бы численностью.
+  const teamByUser = await teamsForWeek(prisma, exerciseId, key)
+  for (const e of entries) e.team = teamByUser.get(e.userId)?.team ?? null
+
+  const teamAgg = [0, 1].map((t) => {
+    const mine = entries.filter((e) => e.team === t)
+    const gains = mine.map((e) => e.gain).filter((g): g is number => g !== null)
+    return {
+      team:     t,
+      name:     TEAM_NAMES[t],
+      members:  mine.length,
+      total:    mine.reduce((a, e) => a + e.best, 0),
+      expected: round2(mine.reduce((a, e) => a + (teamByUser.get(e.userId)?.level ?? 0), 0)),
+      handicap: 0,
+      avgGain:  gains.length ? round2(mean(gains)) : 0,
+      counted:  gains.length,
+    }
+  })
+  const gap = round2(Math.abs(teamAgg[0].expected - teamAgg[1].expected))
+  const weaker = teamAgg[0].expected <= teamAgg[1].expected ? 0 : 1
+  teamAgg[weaker].handicap = gap
+  const teams: TeamStanding[] = teamAgg
 
   // ─── Межклубный зачёт ──────────────────────────────────────────────────────
   // Счёт клуба — СРЕДНИЙ прирост его участников, а не сумма: иначе большой клуб выигрывал бы
@@ -176,6 +226,7 @@ export async function getWeeklyStandings(
     progress: entries
       .filter((e) => e.gain !== null)
       .sort((a, b) => (b.gain ?? 0) - (a.gain ?? 0) || a.displayName.localeCompare(b.displayName)),
+    teams,
     clubs,
     calibrationWeeks: CALIBRATION_TOURNAMENTS,
   }

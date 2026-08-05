@@ -4,6 +4,7 @@ import { Errors } from '../../common/http/errors.js'
 import { sendOk, sendCreated, sendNoContent } from '../../common/http/reply.js'
 import { saveAndConvertVideo, getVideoUrl, deleteVideo } from '../../services/video.service.js'
 import { weekEndsAt, weekKey, weekRange } from '../../services/week.service.js'
+import { ensureWeeklyTeam } from '../../services/weeklyTeam.service.js'
 
 /**
  * Подходы участника — по одному на каждую попытку, с обязательным видео.
@@ -137,7 +138,15 @@ export async function createMyWorkoutSet(this: FastifyInstance, request: Fastify
       where: { id: created.id },
       data:  { videoUrl: getVideoUrl(meta.fileName), videoDurationSec: meta.durationSec },
     })
-    return sendCreated(reply, toDto(saved))
+
+    // Команда назначается при первом подходе недели и дальше не меняется. Транзакция
+    // сериализует одновременные первые отправки, иначе обе увидят одинаковые суммы
+    // и уедут в одну команду.
+    const week = weekKey(performedOn)
+    const assignment = await this.prisma.$transaction((tx) =>
+      ensureWeeklyTeam(tx, payload.sub, exerciseId, week))
+
+    return sendCreated(reply, { ...toDto(saved), week, team: assignment.team })
   } catch (err) {
     // Подход без видео существовать не должен — откатываем запись.
     await this.prisma.workoutSet.delete({ where: { id: created.id } }).catch(() => {})

@@ -414,6 +414,23 @@ export interface WeeklyEntry {
   gain: number | null
   weeksCounted: number
   inProgressTable: boolean
+  /** Команда недели: 0 — синие, 1 — красные. */
+  team: number | null
+}
+
+export interface TeamStanding {
+  team: number
+  name: string
+  members: number
+  /** Сумма лучших результатов команды. */
+  total: number
+  /** Ожидание по составу — сумма уровней. */
+  expected: number
+  /** Фора, начисленная более слабой по составу команде. */
+  handicap: number
+  /** Средний прирост зачётных участников. */
+  avgGain: number
+  counted: number
 }
 
 export interface ClubStanding {
@@ -461,6 +478,7 @@ export interface WeeklyStandings {
   }
   absolute: WeeklyEntry[]
   progress: WeeklyEntry[]
+  teams: TeamStanding[]
   clubs: ClubStanding[]
   calibrationWeeks: number
 }

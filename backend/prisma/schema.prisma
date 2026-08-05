@@ -97,6 +97,7 @@ model User {
   workoutSets        WorkoutSet[]
   createdClubs       Club[]               @relation("ClubCreatedBy")
   clubMemberships    ClubMembership[]
+  weeklyTeams        WeeklyTeam[]
 
   @@unique([email])
   @@index([status])
@@ -153,6 +154,7 @@ model Exercise {
   tournaments Tournament[]
   schedules   TournamentSchedule[]
   workoutSets WorkoutSet[]
+  weeklyTeams WeeklyTeam[]
 
   @@index([isActive])
   @@map("exercises")
@@ -197,6 +199,37 @@ model WorkoutSet {
   @@index([exerciseId, performedOn])
   @@index([videoKeepUntil])
   @@map("workout_sets")
+}
+
+// ---------------------------------------------------------------------------
+// Недельные команды
+// ---------------------------------------------------------------------------
+
+/// Команда участника в недельном соревновании по упражнению.
+///
+/// Назначается в момент ПЕРВОГО подхода недели и больше не меняется. Как и в турнирах:
+/// человек не знает заранее, куда попадёт, поэтому не может уйти к тем, кто выигрывает,
+/// а живая таблица остаётся открытой без риска.
+///
+/// Состав балансируется жадно — в команду с меньшей суммой уровней.
+model WeeklyTeam {
+  id         Int      @id @default(autoincrement())
+  userId     Int      @map("user_id")
+  exerciseId Int      @map("exercise_id")
+  /// Ключ недели вида 2026-W32.
+  weekKey    String   @map("week_key") @db.VarChar(8)
+  /// 0 — синие, 1 — красные.
+  team       Int
+  /// Снимок уровня на момент назначения: по нему балансировались составы.
+  level      Decimal? @db.Decimal(6, 2)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  exercise Exercise @relation(fields: [exerciseId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, exerciseId, weekKey])
+  @@index([exerciseId, weekKey])
+  @@map("weekly_teams")
 }
 
 // ---------------------------------------------------------------------------

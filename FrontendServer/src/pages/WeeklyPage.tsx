@@ -5,7 +5,7 @@ import MainLayout from '@/components/layout/MainLayout'
 import { api } from '@/lib/api'
 import { useAuth } from '@/context/AuthContext'
 import WeekDeadline from '@/components/WeekDeadline'
-import type { Exercise, PaginatedResponse, WeeklyStandings, WeeklyEntry, ClubStanding } from '@/types'
+import type { Exercise, PaginatedResponse, WeeklyStandings, WeeklyEntry, ClubStanding, TeamStanding } from '@/types'
 import { unitLabel } from '@/types'
 
 /**
@@ -39,6 +39,7 @@ function Table({ rows, mode, meId }: { rows: WeeklyEntry[]; mode: 'absolute' | '
             <th className="text-right font-medium px-3 py-2 hidden sm:table-cell">
               {mode === 'absolute' ? 'Подходов' : 'Уровень'}
             </th>
+            <th className="text-right font-medium px-3 py-2">Команда</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-neutral-100">
@@ -65,10 +66,58 @@ function Table({ rows, mode, meId }: { rows: WeeklyEntry[]; mode: 'absolute' | '
                   ? e.sets
                   : e.level?.toFixed(2) ?? '—'}
               </td>
+              <td className="px-3 py-2 text-right">
+                {e.team !== null && (
+                  <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${
+                    e.team === 0 ? 'bg-blue-100 text-blue-700' : 'bg-red-100 text-red-700'
+                  }`}>
+                    {e.team === 0 ? 'Синие' : 'Красные'}
+                  </span>
+                )}
+              </td>
             </tr>
           ))}
         </tbody>
       </table>
+    </div>
+  )
+}
+
+/**
+ * Табло двух команд. В «Абсолюте» показываем сумму и фору раздельно — складывать их в одну
+ * цифру можно, но тогда пропадает видно, откуда взялся перевес. В «Прогрессе» команды
+ * сравниваются средним приростом, потому что состав может отличаться на человека.
+ */
+function TeamsScoreboard({ teams, mode }: { teams: TeamStanding[]; mode: 'absolute' | 'progress' }) {
+  if (teams.length !== 2 || teams.every((t) => t.members === 0)) return null
+  const [a, b] = teams
+  const scoreOf = (t: TeamStanding) => (mode === 'absolute' ? t.total + t.handicap : t.avgGain)
+  const leader = scoreOf(a) === scoreOf(b) ? null : scoreOf(a) > scoreOf(b) ? 0 : 1
+  const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2))
+
+  return (
+    <div className="mb-4">
+      <div className="flex rounded-xl overflow-hidden border border-neutral-200 shadow-sm">
+        {teams.map((t, i) => (
+          <div key={t.team} className={`flex-1 px-4 py-4 text-center text-white ${i === 0 ? 'bg-blue-600' : 'bg-red-600'}`}>
+            <div className="text-xs font-medium opacity-80">{t.name}</div>
+            <div className="mt-0.5 text-3xl font-bold tabular-nums">
+              {mode === 'absolute' ? fmt(t.total + t.handicap) : (t.avgGain > 0 ? `+${fmt(t.avgGain)}` : fmt(t.avgGain))}
+            </div>
+            <div className="text-xs opacity-75 mt-1">
+              {mode === 'absolute'
+                ? (t.handicap > 0 ? `${t.total} + ${fmt(t.handicap)} форы` : `${t.total} повторений`)
+                : `в счёте ${t.counted} из ${t.members}`}
+            </div>
+            {leader === i && <div className="mt-1.5 text-xs font-semibold">ведёт</div>}
+          </div>
+        ))}
+      </div>
+      <p className="mt-2 text-xs text-neutral-500">
+        {mode === 'absolute'
+          ? 'Составы собираются автоматически при первом подходе недели и по ходу не меняются. Разница в силе составов компенсируется форой.'
+          : 'Команды сравниваются средним приростом, а не суммой: иначе побеждала бы та, где больше зачётных участников.'}
+      </p>
     </div>
   )
 }
@@ -210,6 +259,8 @@ export default function WeeklyPage() {
               ? `По превышению своего обычного уровня — среднего из лучших результатов прошлых недель. Здесь у новичка те же шансы, что у ветерана. Нужно минимум ${data.calibrationWeeks} недели истории.`
               : 'Место клуба — по среднему приросту его участников, а не по сумме: иначе большой клуб выигрывал бы численностью, а не тем, как занимались люди.'}
           </p>
+
+          {tab !== 'clubs' && <TeamsScoreboard teams={data.teams} mode={tab} />}
 
           <div className="rounded-xl border border-neutral-200 bg-white shadow-sm overflow-hidden">
             {tab === 'clubs'
