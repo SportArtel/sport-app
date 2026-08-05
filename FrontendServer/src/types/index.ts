@@ -381,6 +381,8 @@ export interface WorkoutLog {
     key: string
     from: string
     to: string
+    /** Момент закрытия недели по Гринвичу — показывается в местном времени участника. */
+    endsAt: string
     best: number | null
     sets: number
   }

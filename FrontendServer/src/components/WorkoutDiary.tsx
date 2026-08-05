@@ -93,6 +93,16 @@ export default function WorkoutDiary({ exerciseId, exerciseName }: { exerciseId:
             <p className="mt-1 text-xs text-neutral-500">
               Записывать можно всё подряд: слабые подходы максимум не понижают и статистику не портят.
             </p>
+            {/* Неделя закрывается по Гринвичу, а участники из разных стран — поэтому показываем
+                момент закрытия в местном времени, чтобы никто не промахнулся мимо границы. */}
+            <p className="mt-1.5 text-xs text-neutral-500">
+              Неделя закроется <span className="font-medium text-neutral-700">
+                {new Date(week.endsAt).toLocaleString('ru-RU', {
+                  weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
+                })}
+              </span> по вашему времени
+              <span className="text-neutral-400"> (воскресенье 23:59 по Гринвичу)</span>.
+            </p>
           </div>
         )}
 

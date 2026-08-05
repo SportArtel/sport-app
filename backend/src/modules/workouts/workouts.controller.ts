@@ -3,7 +3,7 @@ import type { WorkoutSet } from '@prisma/client'
 import { Errors } from '../../common/http/errors.js'
 import { sendOk, sendCreated, sendNoContent } from '../../common/http/reply.js'
 import { saveAndConvertVideo, getVideoUrl, deleteVideo } from '../../services/video.service.js'
-import { weekKey, weekRange } from '../../services/week.service.js'
+import { weekEndsAt, weekKey, weekRange } from '../../services/week.service.js'
 
 /**
  * Подходы участника — по одному на каждую попытку, с обязательным видео.
@@ -16,8 +16,6 @@ import { weekKey, weekRange } from '../../services/week.service.js'
  */
 
 const MAX_REPS = 10_000
-/** Сколько дней хранится видео обычного подхода. Лучший за неделю не удаляется никогда. */
-export const ORDINARY_VIDEO_KEEP_DAYS = 30
 
 function parseDay(value: string | undefined | null): Date | null {
   if (!value) return null
@@ -85,6 +83,9 @@ export async function listMyWorkouts(this: FastifyInstance, request: FastifyRequ
       key:   weekKey(new Date()),
       from:  weekFrom.toISOString().slice(0, 10),
       to:    weekTo.toISOString().slice(0, 10),
+      // Точный момент закрытия недели по Гринвичу: интерфейс покажет его в местном времени
+      // участника, потому что участники из разных стран и граница у всех своя.
+      endsAt: weekEndsAt(new Date()).toISOString(),
       best:  thisWeek.length ? Math.max(...thisWeek.map((s) => s.repetitions)) : null,
       sets:  thisWeek.length,
     },
@@ -125,7 +126,8 @@ export async function createMyWorkoutSet(this: FastifyInstance, request: Fastify
     data: {
       userId: payload.sub, exerciseId, performedOn, repetitions, note,
       videoUrl: '',
-      videoKeepUntil: new Date(Date.now() + ORDINARY_VIDEO_KEEP_DAYS * 24 * 60 * 60 * 1000),
+      // Срок хранения не проставляем: видео храним бессрочно, место расширяем по мере роста.
+      // Поле оставлено на случай, если политика хранения понадобится позже.
     },
   })
 
