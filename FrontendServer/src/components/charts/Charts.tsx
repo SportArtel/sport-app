@@ -149,20 +149,28 @@ export function ProgressChart({ points, level, title, hint }: {
 
 // ─── Дневник: столбцы по календарным дням ────────────────────────────────────
 
-export type DiaryDay = { date: string; reps: number; note: string | null }
+export type DiaryDaySets = {
+  date: string
+  best: number
+  volume: number
+  sets: { id: number; repetitions: number; note: string | null; videoUrl: string | null; videoExpired: boolean }[]
+}
 
 /**
- * Ось здесь календарная, а не порядковая: между тренировками бывают пропуски, и
- * равномерная расстановка врала бы о том, что занимались каждый день.
+ * Столбец — лучший подход дня: именно он идёт в зачёт недели. Объём и остальные подходы
+ * показываются в подсказке, чтобы не смешивать две величины на одной оси.
+ *
+ * Ось календарная, а не порядковая: между тренировками бывают пропуски, и равномерная
+ * расстановка врала бы о том, что занимались каждый день.
  */
-export function DiaryChart({ days, title, hint, onDelete }: {
-  days: DiaryDay[]; title: string; hint?: string; onDelete?: (date: string) => void
+export function DiaryChart({ days, title, hint, onDeleteSet }: {
+  days: DiaryDaySets[]; title: string; hint?: string; onDeleteSet?: (setId: number) => void
 }) {
   const [hover, setHover] = useState<number | null>(null)
   const W = 720, H = 220, PAD_L = 30, PAD_R = 8, PAD_T = 10, PAD_B = 26
   const plotW = W - PAD_L - PAD_R, plotH = H - PAD_T - PAD_B
 
-  const ticks = niceTicks(Math.max(...days.map((d) => d.reps), 1))
+  const ticks = niceTicks(Math.max(...days.map((d) => d.best), 1))
   const top = ticks[ticks.length - 1]
   const y = (v: number) => PAD_T + plotH - (v / top) * plotH
 
@@ -171,10 +179,8 @@ export function DiaryChart({ days, title, hint, onDelete }: {
   const span = Math.max(maxT - minT, 1)
   const x = (t: number) => (days.length === 1 ? PAD_L + plotW / 2 : PAD_L + ((t - minT) / span) * plotW)
 
-  // Ширина столбца от плотности дней, но не тоньше 3px и не толще 18px.
   const barW = Math.min(18, Math.max(3, plotW / Math.max(days.length, 1) - 2))
-  const fmtDay = (iso: string) =>
-    new Date(iso).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })
+  const fmtDay = (iso: string) => new Date(iso).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })
 
   return (
     <ChartFrame
@@ -183,21 +189,29 @@ export function DiaryChart({ days, title, hint, onDelete }: {
       table={
         <table className="w-full text-sm">
           <thead><tr className="text-xs text-neutral-500 text-left">
-            <th className="pb-1.5">Дата</th><th className="pb-1.5 text-right">Повторений</th><th className="pb-1.5">Заметка</th>
-            {onDelete && <th className="pb-1.5" />}
+            <th className="pb-1.5">Дата</th><th className="pb-1.5 text-right">Лучший</th>
+            <th className="pb-1.5 text-right">Объём</th><th className="pb-1.5 pl-3">Подходы</th>
           </tr></thead>
           <tbody className="divide-y divide-neutral-100">
             {[...days].reverse().map((d) => (
               <tr key={d.date}>
                 <td className="py-1.5 pr-3 whitespace-nowrap">{fmtDay(d.date)}</td>
-                <td className="py-1.5 text-right tabular-nums">{d.reps}</td>
-                <td className="py-1.5 pl-3 text-neutral-500">{d.note}</td>
-                {onDelete && (
-                  <td className="py-1.5 pl-3 text-right">
-                    <button type="button" onClick={() => onDelete(d.date)}
-                            className="text-xs text-red-600 hover:underline">удалить</button>
-                  </td>
-                )}
+                <td className="py-1.5 text-right tabular-nums font-medium">{d.best}</td>
+                <td className="py-1.5 text-right tabular-nums text-neutral-500">{d.volume}</td>
+                <td className="py-1.5 pl-3">
+                  <div className="flex flex-wrap gap-1.5">
+                    {d.sets.map((s) => (
+                      <span key={s.id} className="inline-flex items-center gap-1 rounded bg-neutral-100 px-1.5 py-0.5 text-xs">
+                        {s.repetitions}
+                        {s.videoUrl && <a href={s.videoUrl} target="_blank" rel="noreferrer" className="text-primary-600 hover:underline">видео</a>}
+                        {s.videoExpired && <span className="text-neutral-400" title="Видео обычного подхода хранится 30 дней">архив</span>}
+                        {onDeleteSet && (
+                          <button type="button" onClick={() => onDeleteSet(s.id)} className="text-red-600 hover:underline">×</button>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                </td>
               </tr>
             ))}
           </tbody>
@@ -216,10 +230,10 @@ export function DiaryChart({ days, title, hint, onDelete }: {
 
           {days.map((d, i) => {
             const bx = x(times[i]) - barW / 2
-            const bh = Math.max(y(0) - y(d.reps), 2)
+            const bh = Math.max(y(0) - y(d.best), 2)
             return (
               <g key={d.date} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}>
-                <rect x={bx} y={y(d.reps)} width={barW} height={bh} rx={4}
+                <rect x={bx} y={y(d.best)} width={barW} height={bh} rx={4}
                       fill={ACCENT} opacity={hover === null || hover === i ? 1 : 0.55} />
                 <rect x={bx - 4} y={PAD_T} width={barW + 8} height={plotH} fill="transparent" />
               </g>
@@ -237,10 +251,11 @@ export function DiaryChart({ days, title, hint, onDelete }: {
         </svg>
 
         {hover !== null && (
-          <Tooltip x={(x(times[hover]) / W) * 100} y={(y(days[hover].reps) / H) * 100}>
-            <div className="font-semibold">{days[hover].reps} повт.</div>
+          <Tooltip x={(x(times[hover]) / W) * 100} y={(y(days[hover].best) / H) * 100}>
+            <div className="font-semibold">Лучший: {days[hover].best}</div>
             <div className="opacity-75">{fmtDay(days[hover].date)}</div>
-            {days[hover].note && <div className="opacity-75">{days[hover].note}</div>}
+            <div className="opacity-75">подходы: {days[hover].sets.map((s) => s.repetitions).join(', ')}</div>
+            <div className="opacity-75">объём: {days[hover].volume}</div>
           </Tooltip>
         )}
       </div>

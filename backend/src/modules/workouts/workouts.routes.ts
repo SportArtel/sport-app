@@ -1,6 +1,6 @@
 import type { FastifyInstance, RouteHandlerMethod } from 'fastify'
 import { requireAuth } from '../../common/auth/guards.js'
-import { listMyWorkouts, saveMyWorkout, deleteMyWorkout } from './workouts.controller.js'
+import { listMyWorkouts, createMyWorkoutSet, deleteMyWorkoutSet } from './workouts.controller.js'
 
 export default async function workoutsRoutes(app: FastifyInstance) {
   const pre = '/api/v1/me/workouts'
@@ -11,15 +11,17 @@ export default async function workoutsRoutes(app: FastifyInstance) {
     handler: listMyWorkouts.bind(app) as RouteHandlerMethod,
   })
 
-  app.put(pre, {
+  // Подход и его видео приходят одним multipart-запросом: разделив их, мы завели бы
+  // в базе подходы без доказательства.
+  app.post(pre, {
     schema: { tags: ['workouts'], security: [{ bearerAuth: [] }] },
     preHandler: requireAuth,
-    handler: saveMyWorkout.bind(app) as RouteHandlerMethod,
+    handler: createMyWorkoutSet.bind(app) as RouteHandlerMethod,
   })
 
   app.delete(`${pre}/:workoutId`, {
     schema: { tags: ['workouts'], security: [{ bearerAuth: [] }] },
     preHandler: requireAuth,
-    handler: deleteMyWorkout.bind(app) as RouteHandlerMethod,
+    handler: deleteMyWorkoutSet.bind(app) as RouteHandlerMethod,
   })
 }

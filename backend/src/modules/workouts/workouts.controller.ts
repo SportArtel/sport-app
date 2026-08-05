@@ -1,20 +1,25 @@
 import type { FastifyRequest, FastifyReply, FastifyInstance } from 'fastify'
+import type { WorkoutSet } from '@prisma/client'
 import { Errors } from '../../common/http/errors.js'
 import { sendOk, sendCreated, sendNoContent } from '../../common/http/reply.js'
+import { saveAndConvertVideo, getVideoUrl, deleteVideo } from '../../services/video.service.js'
+import { weekKey, weekRange } from '../../services/week.service.js'
 
 /**
- * Дневник тренировок — личные ежедневные записи вне турниров.
+ * Подходы участника — по одному на каждую попытку, с обязательным видео.
  *
- * Эти записи намеренно не участвуют ни в подсчёте уровня, ни в подсчёте турниров:
- * их никто не проверяет и видео к ним нет. Влияй они на уровень — его можно было бы
- * занижать десятком лёгких подходов ради дарового прироста в ближайшем турнире.
- * Поэтому дневник живёт отдельной таблицей, и сервис подсчёта о нём не знает.
+ * Подход создаётся вместе с видео одним запросом: раздели их на два шага, и в базе завелись бы
+ * подходы без доказательства, которые нельзя ни зачесть, ни оспорить.
+ *
+ * В зачёт недели идёт лучший подход. Именно это правило делает безопасной запись всего подряд:
+ * лишние лёгкие подходы недельный максимум не уменьшают.
  */
 
 const MAX_REPS = 10_000
+/** Сколько дней хранится видео обычного подхода. Лучший за неделю не удаляется никогда. */
+export const ORDINARY_VIDEO_KEEP_DAYS = 30
 
-/** Календарный день без времени: дневник живёт по датам, а не по меткам времени. */
-function parseDay(value: string | undefined): Date | null {
+function parseDay(value: string | undefined | null): Date | null {
   if (!value) return null
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
   if (!m) return null
@@ -22,13 +27,32 @@ function parseDay(value: string | undefined): Date | null {
   return isNaN(d.getTime()) ? null : d
 }
 
-const toDto = (w: { id: number; exerciseId: number; performedOn: Date; repetitions: number; note: string | null }) => ({
-  id:          w.id,
-  exerciseId:  w.exerciseId,
-  performedOn: w.performedOn.toISOString().slice(0, 10),
-  repetitions: w.repetitions,
-  note:        w.note,
+const toDto = (s: WorkoutSet) => ({
+  id:          s.id,
+  exerciseId:  s.exerciseId,
+  performedOn: s.performedOn.toISOString().slice(0, 10),
+  repetitions: s.repetitions,
+  note:        s.note,
+  videoUrl:    s.videoDeletedAt ? null : s.videoUrl,
+  videoExpired: s.videoDeletedAt !== null,
 })
+
+/** Дни с подходами: главная цифра дня — лучший подход, объём — вторая. */
+function groupByDay(sets: WorkoutSet[]) {
+  const byDay = new Map<string, WorkoutSet[]>()
+  for (const s of sets) {
+    const key = s.performedOn.toISOString().slice(0, 10)
+    byDay.set(key, [...(byDay.get(key) ?? []), s])
+  }
+  return [...byDay.entries()]
+    .map(([date, daySets]) => ({
+      date,
+      best:   Math.max(...daySets.map((s) => s.repetitions)),
+      volume: daySets.reduce((a, s) => a + s.repetitions, 0),
+      sets:   daySets.sort((a, b) => b.repetitions - a.repetitions).map(toDto),
+    }))
+    .sort((a, b) => a.date.localeCompare(b.date))
+}
 
 // GET /api/v1/me/workouts?exerciseId=&days=
 export async function listMyWorkouts(this: FastifyInstance, request: FastifyRequest<{ Querystring: { exerciseId?: string; days?: string } }>, reply: FastifyReply) {
@@ -39,69 +63,102 @@ export async function listMyWorkouts(this: FastifyInstance, request: FastifyRequ
   const days = Math.min(Math.max(parseInt(request.query.days ?? '180', 10) || 180, 1), 3650)
   const from = new Date(Date.now() - days * 24 * 60 * 60 * 1000)
 
-  const items = await this.prisma.workoutEntry.findMany({
+  const sets = await this.prisma.workoutSet.findMany({
     where:   { userId: payload.sub, exerciseId, performedOn: { gte: from } },
     orderBy: { performedOn: 'asc' },
   })
 
-  const reps = items.map((i) => i.repetitions)
+  const grouped = groupByDay(sets)
+  const { from: weekFrom, to: weekTo } = weekRange(new Date())
+  const thisWeek = sets.filter((s) => s.performedOn >= weekFrom && s.performedOn <= weekTo)
+
   return sendOk(reply, {
-    items: items.map(toDto),
+    days: grouped,
     totals: {
-      entries: items.length,
-      best:    reps.length ? Math.max(...reps) : null,
-      total:   reps.reduce((a, b) => a + b, 0),
-      // Средний результат за период — ориентир для самого участника,
-      // на турнирный уровень он не влияет.
-      average: reps.length ? Math.round((reps.reduce((a, b) => a + b, 0) / reps.length) * 100) / 100 : null,
+      sets:       sets.length,
+      trainings:  grouped.length,
+      best:       sets.length ? Math.max(...sets.map((s) => s.repetitions)) : null,
+      volume:     sets.reduce((a, s) => a + s.repetitions, 0),
+    },
+    // Что уйдёт в зачёт этой недели, если ничего лучше не сделать.
+    currentWeek: {
+      key:   weekKey(new Date()),
+      from:  weekFrom.toISOString().slice(0, 10),
+      to:    weekTo.toISOString().slice(0, 10),
+      best:  thisWeek.length ? Math.max(...thisWeek.map((s) => s.repetitions)) : null,
+      sets:  thisWeek.length,
     },
   })
 }
 
-// PUT /api/v1/me/workouts
-export async function saveMyWorkout(this: FastifyInstance, request: FastifyRequest<{ Body: { exerciseId?: number; performedOn?: string; repetitions?: number; note?: string } }>, reply: FastifyReply) {
+// POST /api/v1/me/workouts  (multipart: video + поля)
+export async function createMyWorkoutSet(this: FastifyInstance, request: FastifyRequest, reply: FastifyReply) {
   const payload = request.user as { sub: number }
-  const b = request.body
-
-  if (!b.exerciseId) return Errors.VALIDATION_ERROR(reply, 'exerciseId is required')
-  if (typeof b.repetitions !== 'number' || b.repetitions < 0 || b.repetitions > MAX_REPS) {
-    return Errors.VALIDATION_ERROR(reply, `repetitions must be between 0 and ${MAX_REPS}`)
-  }
-
-  const performedOn = parseDay(b.performedOn) ?? parseDay(new Date().toISOString().slice(0, 10))!
-  // Записать тренировку задним числом можно, наперёд — нет.
-  const today = parseDay(new Date().toISOString().slice(0, 10))!
-  if (performedOn > today) return Errors.VALIDATION_ERROR(reply, 'Нельзя записать тренировку будущей датой')
-
-  const exercise = await this.prisma.exercise.findFirst({ where: { id: b.exerciseId, deletedAt: null } })
-  if (!exercise) return Errors.EXERCISE_NOT_FOUND(reply)
 
   const user = await this.prisma.user.findUnique({ where: { id: payload.sub } })
   if (!user || user.bannedAt || user.deletedAt) return Errors.USER_BANNED(reply)
 
-  const existing = await this.prisma.workoutEntry.findUnique({
-    where: { userId_exerciseId_performedOn: { userId: payload.sub, exerciseId: b.exerciseId, performedOn } },
+  const file = await request.file()
+  if (!file) return Errors.VIDEO_REQUIRED(reply)
+  if (!file.mimetype.startsWith('video/')) return Errors.VALIDATION_ERROR(reply, 'Файл должен быть видео')
+
+  // Поля идут в multipart вместе с файлом.
+  const fields = file.fields as Record<string, { value?: string } | undefined>
+  const exerciseId  = parseInt(fields.exerciseId?.value ?? '', 10)
+  const repetitions = parseInt(fields.repetitions?.value ?? '', 10)
+  const note        = fields.note?.value?.slice(0, 200) || null
+
+  if (isNaN(exerciseId)) return Errors.VALIDATION_ERROR(reply, 'exerciseId is required')
+  if (isNaN(repetitions) || repetitions < 0 || repetitions > MAX_REPS) {
+    return Errors.VALIDATION_ERROR(reply, `repetitions must be between 0 and ${MAX_REPS}`)
+  }
+
+  const today       = parseDay(new Date().toISOString().slice(0, 10))!
+  const performedOn = parseDay(fields.performedOn?.value) ?? today
+  if (performedOn > today) return Errors.VALIDATION_ERROR(reply, 'Нельзя записать подход будущей датой')
+
+  const exercise = await this.prisma.exercise.findFirst({ where: { id: exerciseId, deletedAt: null } })
+  if (!exercise) return Errors.EXERCISE_NOT_FOUND(reply)
+
+  // Сначала запись, потом файл: имя файла привязано к id подхода.
+  const created = await this.prisma.workoutSet.create({
+    data: {
+      userId: payload.sub, exerciseId, performedOn, repetitions, note,
+      videoUrl: '',
+      videoKeepUntil: new Date(Date.now() + ORDINARY_VIDEO_KEEP_DAYS * 24 * 60 * 60 * 1000),
+    },
   })
 
-  // Одна запись на упражнение в день: повторная отправка правит существующую.
-  const saved = await this.prisma.workoutEntry.upsert({
-    where:  { userId_exerciseId_performedOn: { userId: payload.sub, exerciseId: b.exerciseId, performedOn } },
-    create: { userId: payload.sub, exerciseId: b.exerciseId, performedOn, repetitions: b.repetitions, note: b.note ?? null },
-    update: { repetitions: b.repetitions, note: b.note ?? null },
-  })
-
-  return existing ? sendOk(reply, toDto(saved)) : sendCreated(reply, toDto(saved))
+  try {
+    const meta = JSON.parse(await saveAndConvertVideo(file, created.id))
+    const saved = await this.prisma.workoutSet.update({
+      where: { id: created.id },
+      data:  { videoUrl: getVideoUrl(meta.fileName), videoDurationSec: meta.durationSec },
+    })
+    return sendCreated(reply, toDto(saved))
+  } catch (err) {
+    // Подход без видео существовать не должен — откатываем запись.
+    await this.prisma.workoutSet.delete({ where: { id: created.id } }).catch(() => {})
+    if (err instanceof Error && err.message === 'FILE_TOO_LARGE') {
+      return reply.status(413).send({ status: 413, code: 'FILE_TOO_LARGE', detail: 'Видео больше 500 МБ' })
+    }
+    request.log.error(err, 'Workout video upload failed')
+    return reply.status(500).send({ status: 500, code: 'UPLOAD_FAILED', detail: 'Не удалось обработать видео' })
+  }
 }
 
 // DELETE /api/v1/me/workouts/:workoutId
-export async function deleteMyWorkout(this: FastifyInstance, request: FastifyRequest<{ Params: { workoutId: string } }>, reply: FastifyReply) {
+export async function deleteMyWorkoutSet(this: FastifyInstance, request: FastifyRequest<{ Params: { workoutId: string } }>, reply: FastifyReply) {
   const payload = request.user as { sub: number }
   const id = parseInt(request.params.workoutId, 10)
 
-  // Дневник — личная запись, удалять её можно свободно: на турниры она не влияет.
-  const entry = await this.prisma.workoutEntry.findFirst({ where: { id, userId: payload.sub } })
-  if (!entry) return Errors.WORKOUT_NOT_FOUND(reply)
+  const set = await this.prisma.workoutSet.findFirst({ where: { id, userId: payload.sub } })
+  if (!set) return Errors.WORKOUT_NOT_FOUND(reply)
 
-  await this.prisma.workoutEntry.delete({ where: { id } })
+  if (set.videoUrl) {
+    const fileName = set.videoUrl.split('/').pop()
+    if (fileName) await deleteVideo(fileName).catch(() => {})
+  }
+  await this.prisma.workoutSet.delete({ where: { id } })
   return sendNoContent(reply)
 }

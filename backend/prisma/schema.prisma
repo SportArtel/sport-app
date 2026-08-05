@@ -87,7 +87,7 @@ model User {
   refreshTokens    RefreshToken[]
   createdTournaments Tournament[]   @relation("CreatedBy")
   createdSchedules   TournamentSchedule[] @relation("ScheduleCreatedBy")
-  workouts           WorkoutEntry[]
+  workoutSets        WorkoutSet[]
 
   @@unique([email])
   @@index([status])
@@ -140,7 +140,7 @@ model Exercise {
 
   tournaments Tournament[]
   schedules   TournamentSchedule[]
-  workouts    WorkoutEntry[]
+  workoutSets WorkoutSet[]
 
   @@index([isActive])
   @@map("exercises")
@@ -150,30 +150,41 @@ model Exercise {
 // Дневник тренировок (личный, вне турниров)
 // ---------------------------------------------------------------------------
 
-/// Ежедневные записи участника «для себя».
+/// Отдельный подход участника, снятый на видео.
 ///
-/// НЕ участвуют в подсчёте уровня и турниров: записи никто не проверяет, видео к ним нет,
-/// и если бы они влияли на уровень, его можно было бы занижать десятком лёгких подходов
-/// ради дарового прироста в турнире. Уровень по-прежнему считается только по результатам
-/// турниров с видео-доказательством.
-model WorkoutEntry {
+/// Подходов в день может быть сколько угодно: 18, потом 16, потом 15 — это три записи.
+/// Видео обязательно у каждого: подход без доказательства нельзя ни зачесть в соревнование,
+/// ни оспорить.
+///
+/// В зачёт недели идёт ЛУЧШИЙ подход. Это правило само защищает от занижения уровня:
+/// лишние лёгкие подходы максимум не уменьшают, а занизить его можно только реально плохо
+/// выступив — что стоит очков в ту же неделю.
+model WorkoutSet {
   id          Int      @id @default(autoincrement())
   userId      Int      @map("user_id")
   exerciseId  Int      @map("exercise_id")
-  /// Календарный день тренировки, без времени.
+  /// Календарный день тренировки, без времени — по нему группируются подходы.
   performedOn DateTime @map("performed_on") @db.Date
   repetitions Int
   note        String?  @db.VarChar(200)
+
+  videoUrl         String    @map("video_url") @db.Text
+  videoDurationSec Int?      @map("video_duration_sec")
+  videoUploadedAt  DateTime  @default(now()) @map("video_uploaded_at") @db.Timestamptz
+  /// Видео лучшего подхода недели хранится бессрочно, остальные подчищаются по сроку.
+  videoKeepUntil   DateTime? @map("video_keep_until") @db.Timestamptz
+  videoDeletedAt   DateTime? @map("video_deleted_at") @db.Timestamptz
+
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
 
   user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   exercise Exercise @relation(fields: [exerciseId], references: [id], onDelete: Restrict)
 
-  /// Одна запись на упражнение в день: повторная отправка правит существующую.
-  @@unique([userId, exerciseId, performedOn])
   @@index([userId, exerciseId, performedOn])
-  @@map("workout_entries")
+  @@index([exerciseId, performedOn])
+  @@index([videoKeepUntil])
+  @@map("workout_sets")
 }
 
 // ---------------------------------------------------------------------------

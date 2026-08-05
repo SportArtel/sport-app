@@ -346,24 +346,42 @@ export interface ExerciseStats {
   calibrationTournaments: number
 }
 
-// ─── Дневник тренировок ──────────────────────────────────────────────────────
+// ─── Подходы (дневник тренировок) ────────────────────────────────────────────
 
-export interface WorkoutEntry {
+export interface WorkoutSet {
   id: number
   exerciseId: number
-  /** Календарный день в формате YYYY-MM-DD. */
   performedOn: string
   repetitions: number
   note: string | null
+  /** null, если видео обычного подхода уже удалено по сроку хранения. */
+  videoUrl: string | null
+  videoExpired: boolean
+}
+
+export interface WorkoutDay {
+  date: string
+  /** Лучший подход дня — главная цифра. */
+  best: number
+  /** Суммарный объём за день. */
+  volume: number
+  sets: WorkoutSet[]
 }
 
 export interface WorkoutLog {
-  items: WorkoutEntry[]
+  days: WorkoutDay[]
   totals: {
-    entries: number
+    sets: number
+    trainings: number
     best: number | null
-    total: number
-    /** Среднее за период — ориентир для себя, на турнирный уровень не влияет. */
-    average: number | null
+    volume: number
+  }
+  /** Что уйдёт в зачёт этой недели, если ничего лучше не сделать. */
+  currentWeek: {
+    key: string
+    from: string
+    to: string
+    best: number | null
+    sets: number
   }
 }
