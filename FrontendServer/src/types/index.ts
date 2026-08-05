@@ -345,3 +345,25 @@ export interface ExerciseStats {
   }[]
   calibrationTournaments: number
 }
+
+// ─── Дневник тренировок ──────────────────────────────────────────────────────
+
+export interface WorkoutEntry {
+  id: number
+  exerciseId: number
+  /** Календарный день в формате YYYY-MM-DD. */
+  performedOn: string
+  repetitions: number
+  note: string | null
+}
+
+export interface WorkoutLog {
+  items: WorkoutEntry[]
+  totals: {
+    entries: number
+    best: number | null
+    total: number
+    /** Среднее за период — ориентир для себя, на турнирный уровень не влияет. */
+    average: number | null
+  }
+}

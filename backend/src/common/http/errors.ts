@@ -25,6 +25,7 @@ export const Errors = {
   VALIDATION_ERROR:          (r: FastifyReply, detail: string) => sendError(r, 400, 'VALIDATION_ERROR', detail),
   // Exercises
   EXERCISE_NOT_FOUND:        (r: FastifyReply) => sendError(r, 404, 'EXERCISE_NOT_FOUND', 'Exercise not found'),
+  WORKOUT_NOT_FOUND:         (r: FastifyReply) => sendError(r, 404, 'WORKOUT_NOT_FOUND', 'Запись дневника не найдена'),
   EXERCISE_NAME_TAKEN:       (r: FastifyReply) => sendError(r, 409, 'EXERCISE_NAME_TAKEN', 'Exercise name already exists'),
   // Tournaments
   TOURNAMENT_NOT_FOUND:      (r: FastifyReply) => sendError(r, 404, 'TOURNAMENT_NOT_FOUND', 'Tournament not found'),

@@ -87,6 +87,7 @@ model User {
   refreshTokens    RefreshToken[]
   createdTournaments Tournament[]   @relation("CreatedBy")
   createdSchedules   TournamentSchedule[] @relation("ScheduleCreatedBy")
+  workouts           WorkoutEntry[]
 
   @@unique([email])
   @@index([status])
@@ -139,9 +140,40 @@ model Exercise {
 
   tournaments Tournament[]
   schedules   TournamentSchedule[]
+  workouts    WorkoutEntry[]
 
   @@index([isActive])
   @@map("exercises")
+}
+
+// ---------------------------------------------------------------------------
+// Дневник тренировок (личный, вне турниров)
+// ---------------------------------------------------------------------------
+
+/// Ежедневные записи участника «для себя».
+///
+/// НЕ участвуют в подсчёте уровня и турниров: записи никто не проверяет, видео к ним нет,
+/// и если бы они влияли на уровень, его можно было бы занижать десятком лёгких подходов
+/// ради дарового прироста в турнире. Уровень по-прежнему считается только по результатам
+/// турниров с видео-доказательством.
+model WorkoutEntry {
+  id          Int      @id @default(autoincrement())
+  userId      Int      @map("user_id")
+  exerciseId  Int      @map("exercise_id")
+  /// Календарный день тренировки, без времени.
+  performedOn DateTime @map("performed_on") @db.Date
+  repetitions Int
+  note        String?  @db.VarChar(200)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  exercise Exercise @relation(fields: [exerciseId], references: [id], onDelete: Restrict)
+
+  /// Одна запись на упражнение в день: повторная отправка правит существующую.
+  @@unique([userId, exerciseId, performedOn])
+  @@index([userId, exerciseId, performedOn])
+  @@map("workout_entries")
 }
 
 // ---------------------------------------------------------------------------

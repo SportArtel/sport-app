@@ -4,6 +4,7 @@ import MainLayout from '@/components/layout/MainLayout'
 import { api } from '@/lib/api'
 import { useAuth } from '@/context/AuthContext'
 import { ProgressChart, AllProgressChart, LevelsChart, TournamentsChart, StatTile } from '@/components/charts/Charts'
+import WorkoutDiary from '@/components/WorkoutDiary'
 import type { ExerciseStats, StatsExercise } from '@/types'
 
 function shortDate(iso: string | null): string {
@@ -124,6 +125,8 @@ export default function StatsPage() {
               </p>
             </div>
           )}
+
+          <WorkoutDiary exerciseId={stats.exercise.id} exerciseName={stats.exercise.name} />
 
           <LevelsChart
             title="Уровни участников"

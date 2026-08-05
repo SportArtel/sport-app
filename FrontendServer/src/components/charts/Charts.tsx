@@ -147,6 +147,107 @@ export function ProgressChart({ points, level, title, hint }: {
   )
 }
 
+// ─── Дневник: столбцы по календарным дням ────────────────────────────────────
+
+export type DiaryDay = { date: string; reps: number; note: string | null }
+
+/**
+ * Ось здесь календарная, а не порядковая: между тренировками бывают пропуски, и
+ * равномерная расстановка врала бы о том, что занимались каждый день.
+ */
+export function DiaryChart({ days, title, hint, onDelete }: {
+  days: DiaryDay[]; title: string; hint?: string; onDelete?: (date: string) => void
+}) {
+  const [hover, setHover] = useState<number | null>(null)
+  const W = 720, H = 220, PAD_L = 30, PAD_R = 8, PAD_T = 10, PAD_B = 26
+  const plotW = W - PAD_L - PAD_R, plotH = H - PAD_T - PAD_B
+
+  const ticks = niceTicks(Math.max(...days.map((d) => d.reps), 1))
+  const top = ticks[ticks.length - 1]
+  const y = (v: number) => PAD_T + plotH - (v / top) * plotH
+
+  const times = days.map((d) => new Date(d.date).getTime())
+  const minT = Math.min(...times), maxT = Math.max(...times)
+  const span = Math.max(maxT - minT, 1)
+  const x = (t: number) => (days.length === 1 ? PAD_L + plotW / 2 : PAD_L + ((t - minT) / span) * plotW)
+
+  // Ширина столбца от плотности дней, но не тоньше 3px и не толще 18px.
+  const barW = Math.min(18, Math.max(3, plotW / Math.max(days.length, 1) - 2))
+  const fmtDay = (iso: string) =>
+    new Date(iso).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })
+
+  return (
+    <ChartFrame
+      title={title}
+      hint={hint}
+      table={
+        <table className="w-full text-sm">
+          <thead><tr className="text-xs text-neutral-500 text-left">
+            <th className="pb-1.5">Дата</th><th className="pb-1.5 text-right">Повторений</th><th className="pb-1.5">Заметка</th>
+            {onDelete && <th className="pb-1.5" />}
+          </tr></thead>
+          <tbody className="divide-y divide-neutral-100">
+            {[...days].reverse().map((d) => (
+              <tr key={d.date}>
+                <td className="py-1.5 pr-3 whitespace-nowrap">{fmtDay(d.date)}</td>
+                <td className="py-1.5 text-right tabular-nums">{d.reps}</td>
+                <td className="py-1.5 pl-3 text-neutral-500">{d.note}</td>
+                {onDelete && (
+                  <td className="py-1.5 pl-3 text-right">
+                    <button type="button" onClick={() => onDelete(d.date)}
+                            className="text-xs text-red-600 hover:underline">удалить</button>
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      }
+    >
+      <div className="relative">
+        <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto" role="img" aria-label={title}>
+          {ticks.map((t) => (
+            <g key={t}>
+              <line x1={PAD_L} x2={W - PAD_R} y1={y(t)} y2={y(t)} stroke={GRID} strokeWidth={1} />
+              <text x={PAD_L - 6} y={y(t) + 4} textAnchor="end" className={LABEL_CLASS}>{t}</text>
+            </g>
+          ))}
+          <line x1={PAD_L} x2={W - PAD_R} y1={y(0)} y2={y(0)} stroke={AXIS} strokeWidth={1} />
+
+          {days.map((d, i) => {
+            const bx = x(times[i]) - barW / 2
+            const bh = Math.max(y(0) - y(d.reps), 2)
+            return (
+              <g key={d.date} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}>
+                <rect x={bx} y={y(d.reps)} width={barW} height={bh} rx={4}
+                      fill={ACCENT} opacity={hover === null || hover === i ? 1 : 0.55} />
+                <rect x={bx - 4} y={PAD_T} width={barW + 8} height={plotH} fill="transparent" />
+              </g>
+            )
+          })}
+
+          {days.map((d, i) => (
+            i === 0 || i === days.length - 1 ? (
+              <text key={d.date} x={x(times[i])} y={H - 8} className={LABEL_CLASS}
+                    textAnchor={i === 0 ? 'start' : 'end'}>
+                {fmtDay(d.date)}
+              </text>
+            ) : null
+          ))}
+        </svg>
+
+        {hover !== null && (
+          <Tooltip x={(x(times[hover]) / W) * 100} y={(y(days[hover].reps) / H) * 100}>
+            <div className="font-semibold">{days[hover].reps} повт.</div>
+            <div className="opacity-75">{fmtDay(days[hover].date)}</div>
+            {days[hover].note && <div className="opacity-75">{days[hover].note}</div>}
+          </Tooltip>
+        )}
+      </div>
+    </ChartFrame>
+  )
+}
+
 // ─── Все участники на одной шкале ────────────────────────────────────────────
 
 export type Series = { userId: number; displayName: string; points: { index: number; reps: number }[] }
