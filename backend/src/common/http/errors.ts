@@ -37,6 +37,7 @@ export const Errors = {
   END_TIME_NOT_REACHED:      (r: FastifyReply) => sendError(r, 409, 'END_TIME_NOT_REACHED', 'Tournament end time has not been reached'),
   TEAM_NOT_FOUND:            (r: FastifyReply) => sendError(r, 404, 'TEAM_NOT_FOUND', 'Team not found'),
   CLUB_NOT_FOUND:            (r: FastifyReply) => sendError(r, 404, 'CLUB_NOT_FOUND', 'Клуб не найден'),
+  CLUB_NAME_TAKEN:           (r: FastifyReply) => sendError(r, 409, 'CLUB_NAME_TAKEN', 'Клуб с таким названием уже есть'),
   CLUB_CLOSED:               (r: FastifyReply) => sendError(r, 409, 'CLUB_CLOSED', 'Клуб закрыт для вступления'),
   SCHEDULE_NOT_FOUND:        (r: FastifyReply) => sendError(r, 404, 'SCHEDULE_NOT_FOUND', 'Tournament schedule not found'),
   TEAM_IMMUTABLE:            (r: FastifyReply) => sendError(r, 409, 'TEAM_IMMUTABLE_AFTER_START', 'Team cannot be modified after tournament starts'),

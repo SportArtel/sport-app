@@ -19,6 +19,7 @@ import AdminTournamentDetailPage from '@/pages/admin/AdminTournamentDetailPage'
 import AdminUsersPage from '@/pages/admin/AdminUsersPage'
 import AdminUserDetailPage from '@/pages/admin/AdminUserDetailPage'
 import AdminExercisesPage from '@/pages/admin/AdminExercisesPage'
+import AdminClubsPage from '@/pages/admin/AdminClubsPage'
 import AdminModerationPage from '@/pages/admin/AdminModerationPage'
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
@@ -127,6 +128,7 @@ export default function App() {
           <Route path="users" element={<AdminUsersPage />} />
           <Route path="users/:userId" element={<AdminUserDetailPage />} />
           <Route path="exercises" element={<AdminExercisesPage />} />
+          <Route path="clubs" element={<AdminClubsPage />} />
           <Route path="moderation" element={<AdminModerationPage />} />
         </Route>
 

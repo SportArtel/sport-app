@@ -47,6 +47,20 @@ enum AchievementType {
   SILVER
   BRONZE
   TEAM_CUP
+  CLUB_CUP
+}
+
+/// За какой зачёт дана награда. Без этого золото за силу и золото за прогресс
+/// неразличимы, а это принципиально разные достижения.
+enum AchievementCategory {
+  /// Топ-3 по лучшему результату — про силу.
+  ABSOLUTE
+  /// Топ-3 по приросту к своему уровню — про усилие.
+  PROGRESS
+  /// Победившая команда недели.
+  TEAM
+  /// Победивший клуб недели.
+  CLUB
 }
 
 /// Чем меряется упражнение. Подтягивания считаются повторениями, утренняя зарядка —
@@ -155,6 +169,7 @@ model Exercise {
   schedules   TournamentSchedule[]
   workoutSets WorkoutSet[]
   weeklyTeams WeeklyTeam[]
+  achievements Achievement[]
 
   @@index([isActive])
   @@map("exercises")
@@ -511,19 +526,28 @@ model Report {
 // ---------------------------------------------------------------------------
 
 model Achievement {
-  id           Int             @id @default(autoincrement())
-  userId       Int             @map("user_id")
-  tournamentId Int             @map("tournament_id")
+  id           Int                 @id @default(autoincrement())
+  userId       Int                 @map("user_id")
+  /// Турнирная награда. NULL у недельных — турниров больше нет.
+  tournamentId Int?                @map("tournament_id")
+  /// Неделя вида 2026-W32. NULL у старых турнирных наград.
+  weekKey      String?             @map("week_key") @db.VarChar(8)
+  /// Упражнение недельной награды: зачёты идут отдельно по каждому.
+  exerciseId   Int?                @map("exercise_id")
   type         AchievementType
-  awardedAt    DateTime        @default(now()) @map("awarded_at") @db.Timestamptz
-  metaJson     Json?           @map("meta_json")
+  category     AchievementCategory @default(ABSOLUTE)
+  awardedAt    DateTime            @default(now()) @map("awarded_at") @db.Timestamptz
+  metaJson     Json?               @map("meta_json")
 
-  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tournament Tournament? @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  exercise   Exercise?   @relation(fields: [exerciseId], references: [id], onDelete: SetNull)
 
   @@unique([userId, tournamentId, type])
+  @@unique([userId, weekKey, exerciseId, type, category])
   @@index([userId])
   @@index([tournamentId])
+  @@index([weekKey, exerciseId])
   @@map("achievements")
 }
 
