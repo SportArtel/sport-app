@@ -10,6 +10,8 @@ import TournamentFinishedPage from '@/pages/TournamentFinishedPage'
 import TournamentParticipationPage from '@/pages/TournamentParticipationPage'
 import TopParticipantsPage from '@/pages/TopParticipantsPage'
 import StatsPage from '@/pages/StatsPage'
+import LogPage from '@/pages/LogPage'
+import WeeklyPage from '@/pages/WeeklyPage'
 import ProofViewPage from '@/pages/ProofViewPage'
 import ProfilePage from '@/pages/ProfilePage'
 import AdminLayout from '@/pages/admin/AdminLayout'
@@ -111,6 +113,12 @@ export default function App() {
         <Route path="/stats" element={
           <RequireOnboarded><StatsPage /></RequireOnboarded>
         } />
+        <Route path="/log" element={
+          <RequireOnboarded><LogPage /></RequireOnboarded>
+        } />
+        <Route path="/weekly" element={
+          <RequireOnboarded><WeeklyPage /></RequireOnboarded>
+        } />
         <Route path="/results/:resultId/proof" element={
           <RequireOnboarded><ProofViewPage /></RequireOnboarded>
         } />
@@ -131,7 +139,7 @@ export default function App() {
           <Route path="moderation" element={<AdminModerationPage />} />
         </Route>
 
-        <Route path="/" element={<Navigate to="/tournaments" replace />} />
+        <Route path="/" element={<Navigate to="/log" replace />} />
       </Routes>
     </BrowserRouter>
   )

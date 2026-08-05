@@ -1,0 +1,139 @@
+import type { PrismaClient } from '@prisma/client'
+import { BASELINE_WINDOW, CALIBRATION_TOURNAMENTS, mean, round2 } from './scoring.service.js'
+import { weekEndsAt, weekKey, weekLabel, weekRange } from './week.service.js'
+
+/**
+ * Недельный зачёт по упражнению.
+ *
+ * Соревнование не создаётся администратором и не хранится как сущность: неделя есть всегда,
+ * а результат недели — лучший подход участника за эту неделю.
+ *
+ * Таблиц две, потому что одна не может быть честной сразу для всех:
+ *
+ * - «Абсолют» — по сырым повторениям. Здесь выигрывает самый сильный, и это правильно:
+ *   иначе рекорд обесценивается.
+ * - «Прогресс» — по превышению своего обычного уровня. Здесь у новичка с 8 повторениями
+ *   те же шансы, что у ветерана с 30. Без этой таблицы слабые участники не имеют цели вовсе.
+ */
+
+/** Сколько недель истории смотрим для уровня. */
+const LEVEL_WEEKS = 26
+
+export type WeeklyEntry = {
+  userId: number
+  displayName: string
+  avatarUrl: string | null
+  /** Лучший подход недели — он и есть результат. */
+  best: number
+  /** Сколько подходов сделано за неделю. */
+  sets: number
+  /** Суммарный объём за неделю — справочно, в зачёт не идёт. */
+  volume: number
+  /** Уровень: среднее лучших результатов прошлых недель. null, пока недель мало. */
+  level: number | null
+  /** Прирост к своему уровню. null у тех, кто ещё калибруется. */
+  gain: number | null
+  weeksCounted: number
+  inProgressTable: boolean
+}
+
+export type WeeklyStandings = {
+  exercise: { id: number; name: string }
+  week: { key: string; label: string; from: string; to: string; endsAt: string; isCurrent: boolean }
+  absolute: WeeklyEntry[]
+  progress: WeeklyEntry[]
+  calibrationWeeks: number
+}
+
+/** Лучший подход каждого участника за каждую неделю — основа и результата, и уровня. */
+async function weeklyBests(prisma: PrismaClient, exerciseId: number, until: Date) {
+  const from = new Date(until.getTime() - LEVEL_WEEKS * 7 * 24 * 60 * 60 * 1000)
+  const sets = await prisma.workoutSet.findMany({
+    where:  { exerciseId, performedOn: { gte: from, lte: until } },
+    select: { userId: true, repetitions: true, performedOn: true,
+              user: { select: { fullName: true, avatarUrl: true, deletedAt: true } } },
+  })
+
+  // userId → weekKey → { best, sets, volume }
+  const byUser = new Map<number, {
+    name: string; avatar: string | null; deleted: boolean
+    weeks: Map<string, { best: number; sets: number; volume: number }>
+  }>()
+
+  for (const s of sets) {
+    const row = byUser.get(s.userId) ?? {
+      name: s.user.fullName, avatar: s.user.avatarUrl, deleted: s.user.deletedAt !== null,
+      weeks: new Map<string, { best: number; sets: number; volume: number }>(),
+    }
+    const key = weekKey(s.performedOn)
+    const w = row.weeks.get(key) ?? { best: 0, sets: 0, volume: 0 }
+    w.best = Math.max(w.best, s.repetitions)
+    w.sets += 1
+    w.volume += s.repetitions
+    row.weeks.set(key, w)
+    byUser.set(s.userId, row)
+  }
+  return byUser
+}
+
+export async function getWeeklyStandings(
+  prisma: PrismaClient,
+  exerciseId: number,
+  when = new Date(),
+): Promise<WeeklyStandings | null> {
+  const exercise = await prisma.exercise.findFirst({ where: { id: exerciseId, deletedAt: null } })
+  if (!exercise) return null
+
+  const key = weekKey(when)
+  const { from, to } = weekRange(when)
+  const byUser = await weeklyBests(prisma, exerciseId, to)
+
+  const entries: WeeklyEntry[] = []
+  for (const [userId, row] of byUser) {
+    if (row.deleted) continue
+    const thisWeek = row.weeks.get(key)
+    if (!thisWeek) continue
+
+    // Уровень считается по ПРОШЛЫМ неделям: результат текущей недели в него не входит,
+    // иначе прирост всегда стремился бы к нулю — человек сравнивался бы сам с собой.
+    const past = [...row.weeks.entries()]
+      .filter(([k]) => k < key)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([, w]) => w.best)
+    const window = past.slice(-BASELINE_WINDOW)
+    const level = window.length > 0 ? round2(mean(window)) : null
+    const inProgress = past.length >= CALIBRATION_TOURNAMENTS
+
+    entries.push({
+      userId,
+      displayName: row.name,
+      avatarUrl:   row.avatar,
+      best:        thisWeek.best,
+      sets:        thisWeek.sets,
+      volume:      thisWeek.volume,
+      level,
+      gain:        inProgress && level !== null ? round2(thisWeek.best - level) : null,
+      weeksCounted: past.length,
+      inProgressTable: inProgress,
+    })
+  }
+
+  return {
+    exercise: { id: exercise.id, name: exercise.name },
+    week: {
+      key,
+      label:     weekLabel(when),
+      from:      from.toISOString().slice(0, 10),
+      to:        to.toISOString().slice(0, 10),
+      endsAt:    weekEndsAt(when).toISOString(),
+      isCurrent: weekKey(new Date()) === key,
+    },
+    absolute: [...entries].sort((a, b) => b.best - a.best || a.displayName.localeCompare(b.displayName)),
+    // В «Прогрессе» участвуют только те, у кого уровень уже определён: сравнивать прирост
+    // с неизвестным уровнем нельзя.
+    progress: entries
+      .filter((e) => e.gain !== null)
+      .sort((a, b) => (b.gain ?? 0) - (a.gain ?? 0) || a.displayName.localeCompare(b.displayName)),
+    calibrationWeeks: CALIBRATION_TOURNAMENTS,
+  }
+}

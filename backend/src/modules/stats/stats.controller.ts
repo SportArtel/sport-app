@@ -2,6 +2,7 @@ import type { FastifyRequest, FastifyReply, FastifyInstance } from 'fastify'
 import { Errors } from '../../common/http/errors.js'
 import { sendOk } from '../../common/http/reply.js'
 import { BASELINE_WINDOW, CALIBRATION_TOURNAMENTS, mean, round2 } from '../../services/scoring.service.js'
+import { getWeeklyStandings as weeklyStandings } from '../../services/weeklyStandings.service.js'
 
 /**
  * Статистика по упражнению для страницы графиков.
@@ -147,4 +148,18 @@ export async function getExerciseStats(this: FastifyInstance, request: FastifyRe
     tournaments,
     calibrationTournaments: CALIBRATION_TOURNAMENTS,
   })
+}
+
+// GET /api/v1/stats/weekly?exerciseId=&week=
+export async function getWeeklyStandings(this: FastifyInstance, request: FastifyRequest<{ Querystring: { exerciseId?: string; offset?: string } }>, reply: FastifyReply) {
+  const exerciseId = parseInt(request.query.exerciseId ?? '', 10)
+  if (isNaN(exerciseId)) return Errors.VALIDATION_ERROR(reply, 'exerciseId is required')
+
+  // offset=-1 — прошлая неделя, 0 или пусто — текущая.
+  const offset = Math.min(Math.max(parseInt(request.query.offset ?? '0', 10) || 0, -52), 0)
+  const when = new Date(Date.now() + offset * 7 * 24 * 60 * 60 * 1000)
+
+  const standings = await weeklyStandings(this.prisma, exerciseId, when)
+  if (!standings) return Errors.EXERCISE_NOT_FOUND(reply)
+  return sendOk(reply, standings)
 }

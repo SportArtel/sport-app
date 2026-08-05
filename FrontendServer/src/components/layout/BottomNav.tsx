@@ -1,10 +1,12 @@
 import { Link, useLocation } from 'react-router-dom'
-import { TrophyIcon, ChartBarIcon, UserIcon, ChatBubbleIcon } from '@/components/ui/Icons'
+import { TrophyIcon, ChartBarIcon, UserIcon, ChatBubbleIcon, CameraIcon } from '@/components/ui/Icons'
 
 export default function BottomNav() {
   const { pathname } = useLocation()
 
   const links = [
+    { to: '/log', label: 'Записать', icon: CameraIcon },
+    { to: '/weekly', label: 'Неделя', icon: TrophyIcon },
     { to: '/tournaments', label: 'Турниры', icon: TrophyIcon },
     { to: '/top', label: 'Топ', icon: ChartBarIcon },
     { to: '/stats', label: 'Статистика', icon: ChartBarIcon },

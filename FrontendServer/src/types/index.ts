@@ -387,3 +387,36 @@ export interface WorkoutLog {
     sets: number
   }
 }
+
+// ─── Соревнование недели ─────────────────────────────────────────────────────
+
+export interface WeeklyEntry {
+  userId: number
+  displayName: string
+  avatarUrl: string | null
+  /** Лучший подход недели — он и есть результат. */
+  best: number
+  sets: number
+  volume: number
+  /** Среднее лучших результатов прошлых недель. null, пока недель мало. */
+  level: number | null
+  /** Прирост к своему уровню. null у тех, кто ещё калибруется. */
+  gain: number | null
+  weeksCounted: number
+  inProgressTable: boolean
+}
+
+export interface WeeklyStandings {
+  exercise: { id: number; name: string }
+  week: {
+    key: string
+    label: string
+    from: string
+    to: string
+    endsAt: string
+    isCurrent: boolean
+  }
+  absolute: WeeklyEntry[]
+  progress: WeeklyEntry[]
+  calibrationWeeks: number
+}
