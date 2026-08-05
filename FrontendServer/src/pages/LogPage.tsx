@@ -89,6 +89,12 @@ export default function LogPage() {
           >
             Графики и статистика
           </Link>
+          <Link
+            to="/help"
+            className="inline-flex items-center justify-center h-10 px-4 text-sm font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition"
+          >
+            Как это работает
+          </Link>
         </div>
       )}
     </MainLayout>
