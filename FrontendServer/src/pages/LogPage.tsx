@@ -75,10 +75,22 @@ export default function LogPage() {
 
       {selected && <WorkoutDiary exerciseId={selected.id} exerciseName={selected.name} />}
 
-      <p className="mt-5 text-xs text-neutral-500">
-        Полная статистика, графики и сравнение с другими — на странице{' '}
-        <Link to="/stats" className="text-primary-600 hover:underline">Статистика</Link>.
-      </p>
+      {selected && (
+        <div className="mt-5 flex flex-wrap gap-2">
+          <Link
+            to="/weekly"
+            className="inline-flex items-center justify-center h-10 px-4 text-sm font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition"
+          >
+            Как идёт соревнование недели →
+          </Link>
+          <Link
+            to="/stats"
+            className="inline-flex items-center justify-center h-10 px-4 text-sm font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition"
+          >
+            Графики и статистика
+          </Link>
+        </div>
+      )}
     </MainLayout>
   )
 }
