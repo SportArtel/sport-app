@@ -5,6 +5,7 @@ import { DiaryChart, StatTile } from '@/components/charts/Charts'
 import WeekDeadline, { weekTimeLeft } from '@/components/WeekDeadline'
 import type { WorkoutLog, Measurement } from '@/types'
 import { unitLabel } from '@/types'
+import { compressVideo, canCompressVideo, formatSize } from '@/lib/videoCompress'
 
 const today = () => new Date().toISOString().slice(0, 10)
 
@@ -25,6 +26,10 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
   const [video, setVideo] = useState<File | null>(null)
   const [progress, setProgress] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // Сжатие идёт в реальном времени, поэтому у него свой индикатор: без него человек не
+  // понимает, почему кнопка не нажимается, и жмёт её ещё раз.
+  const [squeeze, setSqueeze] = useState<number | null>(null)
+  const [videoInfo, setVideoInfo] = useState<{ saved: number; reason?: string } | null>(null)
 
   const { data } = useQuery<WorkoutLog>(
     ['workouts', exerciseId],
@@ -74,7 +79,7 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
     save.mutate()
   }
 
-  const busy = save.isLoading || progress !== null
+  const busy = save.isLoading || progress !== null || squeeze !== null
 
   return (
     <div className="space-y-3">
@@ -132,15 +137,49 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
                     className="h-10 px-4 text-sm font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition">
               {video ? 'Заменить видео' : 'Выбрать видео'}
             </button>
-            {video && (
+            {video && squeeze === null && (
               <span className="text-xs text-neutral-500">
-                {video.name} · {(video.size / 1024 / 1024).toFixed(1)} МБ
+                {formatSize(video.size)}
+                {videoInfo && videoInfo.saved > 0 && (
+                  <span className="text-emerald-700">
+                    {' '}· сжато, сэкономлено {formatSize(videoInfo.saved)}
+                  </span>
+                )}
+                {videoInfo?.reason && (
+                  <span className="text-neutral-400"> · отправим как есть: {videoInfo.reason}</span>
+                )}
               </span>
             )}
             <input ref={fileRef} type="file" accept="video/*" className="hidden"
-                   onChange={(e) => { const f = e.target.files?.[0]; if (f) { setVideo(f); setError(null) } }} />
+                   onChange={async (e) => {
+                     const f = e.target.files?.[0]
+                     if (!f) return
+                     setError(null); setVideoInfo(null); setVideo(f)
+                     if (!canCompressVideo()) return
+                     setSqueeze(0)
+                     const res = await compressVideo(f, setSqueeze)
+                     setSqueeze(null)
+                     setVideo(res.file)
+                     setVideoInfo(res.compressed
+                       ? { saved: res.originalSize - res.file.size }
+                       : { saved: 0, reason: res.reason })
+                   }} />
           </div>
         </div>
+
+        {squeeze !== null && (
+          <div className="mt-3 space-y-1">
+            <div className="flex justify-between text-xs text-neutral-500">
+              <span>Сжимаю видео на телефоне, чтобы не тратить ваш трафик…</span><span>{squeeze}%</span>
+            </div>
+            <div className="h-2 rounded-full bg-neutral-200 overflow-hidden">
+              <div className="h-full rounded-full bg-emerald-600 transition-all" style={{ width: `${squeeze}%` }} />
+            </div>
+            <p className="text-xs text-neutral-400">
+              Идёт в реальном времени — примерно столько же, сколько длится ролик.
+            </p>
+          </div>
+        )}
 
         {progress !== null && (
           <div className="mt-3 space-y-1">
