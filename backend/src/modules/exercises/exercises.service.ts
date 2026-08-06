@@ -7,6 +7,9 @@ export function toExerciseDto(e: Exercise) {
     description: e.description,
     rules:       e.rules,
     isActive:    e.isActive,
+    // Без единицы измерения экран записи подписывает минуты повторениями: у «Утренней
+    // зарядки» результат меряется временем, а не разами.
+    measurement: e.measurement,
     createdAt:   e.createdAt.toISOString(),
   }
 }
