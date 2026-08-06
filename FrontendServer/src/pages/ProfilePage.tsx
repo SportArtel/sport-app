@@ -1,4 +1,5 @@
 import { useState, useRef } from 'react'
+import { Link } from 'react-router-dom'
 import { useQuery, useMutation } from 'react-query'
 import MainLayout from '@/components/layout/MainLayout'
 import { PencilIcon, CameraIcon } from '@/components/ui/Icons'
@@ -368,6 +369,15 @@ export default function ProfilePage() {
             в конце недели, отдельно за силу и за прогресс.
           </p>
         )}
+
+        {/* Вход в общий зачёт наград: из нижнего меню «Топ» убран, чтобы на телефоне
+            вкладки не толпились, а смотреть чужие медали логично отсюда же. */}
+        <Link
+          to="/top"
+          className="mt-4 w-full inline-flex items-center justify-center h-10 px-4 text-sm font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition"
+        >
+          Топ участников по наградам →
+        </Link>
       </div>
 
       {/* Модалки */}

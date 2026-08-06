@@ -1,14 +1,15 @@
 import { Link, useLocation } from 'react-router-dom'
-import { TrophyIcon, ChartBarIcon, UserIcon, ChatBubbleIcon, CameraIcon } from '@/components/ui/Icons'
+import { TrophyIcon, ChartBarIcon, UserIcon, ChatBubbleIcon, CameraIcon, ListIcon } from '@/components/ui/Icons'
 
 export default function BottomNav() {
   const { pathname } = useLocation()
 
+  // «Топ» из меню убран и переехал в профиль: на телефоне вкладок и так впритык,
+  // а медали логичнее смотреть там же, где свои.
   const links = [
+    { to: '/feed', label: 'Лента', icon: ListIcon },
     { to: '/log', label: 'Записать', icon: CameraIcon },
     { to: '/weekly', label: 'Неделя', icon: TrophyIcon },
-
-    { to: '/top', label: 'Топ', icon: ChartBarIcon },
     { to: '/clubs', label: 'Клубы', icon: UserIcon },
     { to: '/stats', label: 'Статистика', icon: ChartBarIcon },
     { to: '/profile', label: 'Профиль', icon: UserIcon },

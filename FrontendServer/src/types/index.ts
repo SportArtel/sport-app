@@ -418,6 +418,38 @@ export interface WorkoutLog {
   }
 }
 
+// ─── Лента событий ───────────────────────────────────────────────────────────
+
+export interface FeedItem {
+  id: number
+  /** Когда подход попал на сайт. */
+  createdAt: string
+  /** Дата тренировки — может отличаться от даты записи. */
+  performedOn: string
+  user: { id: number; displayName: string; avatarUrl: string | null }
+  exercise: { id: number; name: string; measurement: Measurement }
+  repetitions: number
+  note: string | null
+  /** null, если видео уже удалено по сроку хранения. */
+  videoUrl: string | null
+  videoExpired: boolean
+  videoDurationSec: number | null
+  week: { key: string; label: string }
+  /** Именно этот подход идёт в зачёт недели. */
+  weekBest: boolean
+  /** Повторил или побил свой лучший результат за всю историю. */
+  personalRecord: boolean
+  /** Прирост к своему уровню — только у зачётного подхода. */
+  gain: number | null
+  level: number | null
+  setsThatDay: number
+}
+
+export interface FeedResponse {
+  items: FeedItem[]
+  page: { limit: number; nextCursor: string | null }
+}
+
 // ─── Соревнование недели ─────────────────────────────────────────────────────
 
 export interface WeeklyEntry {

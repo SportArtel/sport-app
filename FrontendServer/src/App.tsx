@@ -8,6 +8,7 @@ import TournamentFinishedPage from '@/pages/TournamentFinishedPage'
 import TopParticipantsPage from '@/pages/TopParticipantsPage'
 import StatsPage from '@/pages/StatsPage'
 import LogPage from '@/pages/LogPage'
+import FeedPage from '@/pages/FeedPage'
 import HelpPage from '@/pages/HelpPage'
 import WeeklyPage from '@/pages/WeeklyPage'
 import ClubsPage from '@/pages/ClubsPage'
@@ -108,6 +109,9 @@ export default function App() {
         <Route path="/log" element={
           <RequireOnboarded><LogPage /></RequireOnboarded>
         } />
+        <Route path="/feed" element={
+          <RequireOnboarded><FeedPage /></RequireOnboarded>
+        } />
         <Route path="/help" element={
           <RequireOnboarded><HelpPage /></RequireOnboarded>
         } />
@@ -136,7 +140,9 @@ export default function App() {
           <Route path="moderation" element={<AdminModerationPage />} />
         </Route>
 
-        <Route path="/" element={<Navigate to="/log" replace />} />
+        {/* Лента — точка входа: она показывает, что происходит сейчас, и с неё
+            один шаг до записи подхода. */}
+        <Route path="/" element={<Navigate to="/feed" replace />} />
       </Routes>
     </BrowserRouter>
   )

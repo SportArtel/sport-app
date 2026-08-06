@@ -110,7 +110,9 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
             <label className="block text-xs font-medium text-neutral-700">
               {measurement === 'MINUTES' ? 'Минут' : 'Повторений'}
             </label>
-            <input type="number" min={0} value={reps} onChange={(e) => setReps(e.target.value)} placeholder="18"
+            {/* Подсказка намеренно скромная: цифра в пустом поле читается как ожидаемая
+                норма, и новичку незачем сравнивать себя с ней прямо на входе. */}
+            <input type="number" min={0} value={reps} onChange={(e) => setReps(e.target.value)} placeholder="8"
                    className="h-10 w-28 rounded-lg border border-neutral-200 px-3 text-sm" />
           </div>
           <div className="space-y-1.5 flex-1 min-w-[10rem]">
