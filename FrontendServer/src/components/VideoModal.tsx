@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 /**
  * Просмотр видео поверх страницы.
@@ -14,6 +14,15 @@ export default function VideoModal({
   subtitle?: string
   onClose: () => void
 }) {
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const [rate, setRate] = useState(1)
+
+  // Скорость держим в состоянии и переставляем на элементе: браузер сбрасывает playbackRate
+  // при смене источника, а разбор техники смотрят замедленно и ускоренно по многу раз.
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.playbackRate = rate
+  }, [rate, url])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     document.addEventListener('keydown', onKey)
@@ -42,7 +51,23 @@ export default function VideoModal({
           </button>
         </div>
         {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
-        <video src={url} controls autoPlay playsInline className="w-full rounded-xl bg-black max-h-[75vh]" />
+        <video ref={videoRef} src={url} controls autoPlay playsInline
+               onLoadedMetadata={(e) => { e.currentTarget.playbackRate = rate }}
+               className="w-full rounded-xl bg-black max-h-[75vh]" />
+
+        <div className="mt-2 flex items-center gap-2">
+          <span className="text-xs text-white/60">Скорость</span>
+          {[0.5, 1, 2, 3].map((r) => (
+            <button
+              key={r} type="button" onClick={() => setRate(r)}
+              className={`h-8 px-2.5 text-xs font-medium rounded-lg transition ${
+                rate === r ? 'bg-white text-neutral-900' : 'bg-white/10 text-white hover:bg-white/20'
+              }`}
+            >
+              {r}×
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   )

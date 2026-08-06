@@ -23,6 +23,7 @@ type Query = { cursor?: string; limit?: string; exerciseId?: string }
 
 // GET /api/v1/feed?cursor=&limit=&exerciseId=
 export async function listFeed(this: FastifyInstance, request: FastifyRequest<{ Querystring: Query }>, reply: FastifyReply) {
+  const me = (request.user as { sub: number }).sub
   const limit  = Math.min(Math.max(parseInt(request.query.limit ?? '20', 10) || 20, 1), 50)
   const cursor = request.query.cursor ? parseInt(request.query.cursor, 10) : undefined
   const exerciseId = request.query.exerciseId ? parseInt(request.query.exerciseId, 10) : undefined
@@ -120,6 +121,23 @@ export async function listFeed(this: FastifyInstance, request: FastifyRequest<{ 
     }
   }
 
+  // Реакции и комментарии — двумя запросами на всю страницу, а не по одному на карточку.
+  const ids = page.map((r) => r.id)
+  const [reactionRows, commentRows, myReactions] = await Promise.all([
+    this.prisma.setReaction.groupBy({ by: ['setId', 'type'], where: { setId: { in: ids } }, _count: { _all: true } }),
+    this.prisma.setComment.groupBy({ by: ['setId'], where: { setId: { in: ids }, deletedAt: null }, _count: { _all: true } }),
+    this.prisma.setReaction.findMany({
+      where: { setId: { in: ids }, userId: me }, select: { setId: true, type: true },
+    }),
+  ])
+  const likes = new Map<number, number>()
+  const weak  = new Map<number, number>()
+  for (const r of reactionRows) {
+    (r.type === 'LIKE' ? likes : weak).set(r.setId, r._count._all)
+  }
+  const comments = new Map(commentRows.map((c) => [c.setId, c._count._all]))
+  const mine = new Map(myReactions.map((r) => [r.setId, r.type]))
+
   const items = page.map((r) => {
     const wk    = weekKey(r.performedOn)
     const wkKey = `${r.userId}:${r.exerciseId}:${wk}`
@@ -148,6 +166,12 @@ export async function listFeed(this: FastifyInstance, request: FastifyRequest<{ 
         ? round2(r.repetitions - level)
         : null,
       level: isWeekBest ? level : null,
+      likes:      likes.get(r.id) ?? 0,
+      weak:       weak.get(r.id) ?? 0,
+      myReaction: mine.get(r.id) ?? null,
+      comments:   comments.get(r.id) ?? 0,
+      /** Свой подход: на него нельзя пожаловаться, и это видно сразу. */
+      isMine:     r.userId === me,
       /** Сколько всего подходов сделано в этот день — видно, что за подходом стоит работа. */
       setsThatDay: dayCount.get(`${r.userId}:${r.exerciseId}:${r.performedOn.toISOString().slice(0, 10)}`) ?? 1,
     }

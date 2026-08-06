@@ -22,6 +22,8 @@ import { adminRoutes }          from './modules/admin/index.js'
 import { statsRoutes }          from './modules/stats/index.js'
 import { workoutsRoutes }       from './modules/workouts/index.js'
 import { feedRoutes }           from './modules/feed/index.js'
+import { socialRoutes }         from './modules/social/index.js'
+import { clubRequestsRoutes }   from './modules/clubRequests/index.js'
 import { clubsRoutes }          from './modules/clubs/index.js'
 
 export async function buildApp() {
@@ -58,6 +60,8 @@ export async function buildApp() {
   await app.register(statsRoutes)
   await app.register(workoutsRoutes)
   await app.register(feedRoutes)
+  await app.register(socialRoutes)
+  await app.register(clubRequestsRoutes)
   await app.register(clubsRoutes)
   await app.register(adminRoutes)
 

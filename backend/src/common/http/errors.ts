@@ -64,6 +64,9 @@ export const Errors = {
   CANNOT_VOTE_OWN:           (r: FastifyReply) => sendError(r, 409, 'CANNOT_VOTE_OWN_RESULT', 'Cannot vote on your own result'),
   // Reports
   REPORT_NOT_FOUND:          (r: FastifyReply) => sendError(r, 404, 'REPORT_NOT_FOUND', 'Report not found'),
+  COMMENT_NOT_FOUND:         (r: FastifyReply) => sendError(r, 404, 'COMMENT_NOT_FOUND', 'Комментарий не найден'),
+  CLUB_REQUEST_NOT_FOUND:    (r: FastifyReply) => sendError(r, 404, 'CLUB_REQUEST_NOT_FOUND', 'Заявка не найдена'),
+  CLUB_REQUEST_EXISTS:       (r: FastifyReply) => sendError(r, 409, 'CLUB_REQUEST_EXISTS', 'У вас уже есть заявка на рассмотрении'),
   REPORT_ALREADY_EXISTS:     (r: FastifyReply) => sendError(r, 409, 'REPORT_ALREADY_EXISTS', 'Active report already exists'),
   REPORT_ALREADY_REVIEWED:   (r: FastifyReply) => sendError(r, 409, 'REPORT_ALREADY_REVIEWED', 'Report has already been reviewed'),
 }

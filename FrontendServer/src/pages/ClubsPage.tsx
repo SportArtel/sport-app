@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from 'react-query'
 import MainLayout from '@/components/layout/MainLayout'
+import ClubRequestForm from '@/components/ClubRequestForm'
 import { api } from '@/lib/api'
 import type { ClubsResponse } from '@/types'
 
@@ -145,6 +146,10 @@ export default function ClubsPage() {
             </div>
           )
         })}
+      </div>
+
+      <div className="mt-5">
+        <ClubRequestForm />
       </div>
     </MainLayout>
   )

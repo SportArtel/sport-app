@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { useInfiniteQuery } from 'react-query'
 import MainLayout from '@/components/layout/MainLayout'
 import VideoModal from '@/components/VideoModal'
+import SetSocial from '@/components/SetSocial'
 import { api } from '@/lib/api'
 import { useAuth } from '@/context/AuthContext'
 import type { FeedItem, FeedResponse } from '@/types'
@@ -112,6 +113,8 @@ function Card({ item, meId, onPlay }: { item: FeedItem; meId?: number; onPlay: (
               </span>
             )}
           </div>
+
+          <SetSocial item={item} meId={meId} />
         </div>
       </div>
     </article>

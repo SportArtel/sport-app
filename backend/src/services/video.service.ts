@@ -11,8 +11,8 @@ const execFileAsync = promisify(execFile)
 
 const UPLOADS_DIR = process.env.UPLOADS_DIR || '/opt/sport/uploads/videos'
 
-/** Потолок разрешения. Выше не храним: подтягивания считаются и в 720p. */
-const MAX_HEIGHT = 720
+/** Потолок разрешения. Выше не храним: подтягивания считаются и в 480p. */
+const MAX_HEIGHT = 480
 
 /** Кодек и высота входного файла — по ним решаем, можно ли обойтись без перекодирования. */
 async function probeVideo(path: string): Promise<{ codec: string; height: number }> {
@@ -75,7 +75,9 @@ export async function saveAndConvertVideo(file: MultipartFile, resultId: number)
           '-vf', `scale=-2:'min(${MAX_HEIGHT},ih)'`,
           '-c:v', 'libx264',
           '-preset', 'fast',
-          '-crf', '23',
+          // CRF 21, а не 28: на 28 присланный без сжатия ролик заметно мылился, и это
+          // единственное сжатие, которое он проходит.
+          '-crf', '21',
           '-c:a', 'aac',
           '-b:a', '128k',
           '-movflags', '+faststart',

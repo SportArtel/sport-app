@@ -443,6 +443,36 @@ export interface FeedItem {
   gain: number | null
   level: number | null
   setsThatDay: number
+  likes: number
+  weak: number
+  myReaction: ReactionType | null
+  comments: number
+  /** Свой подход: пожаловаться на него нельзя. */
+  isMine: boolean
+}
+
+/** LIKE — одобрение, WEAK — «слабовато». Жалоба администратору — отдельно. */
+export type ReactionType = 'LIKE' | 'WEAK'
+
+export interface SetComment {
+  id: number
+  text: string
+  createdAt: string
+  user: { id: number; displayName: string; avatarUrl: string | null }
+}
+
+export interface ClubRequest {
+  id: number
+  name: string
+  description: string | null
+  city: string | null
+  links: { label: string; url: string }[]
+  status: 'pending' | 'approved' | 'rejected'
+  reviewNote: string | null
+  clubId: number | null
+  createdAt: string
+  reviewedAt: string | null
+  user?: { id: number; displayName: string; avatarUrl: string | null }
 }
 
 export interface FeedResponse {
