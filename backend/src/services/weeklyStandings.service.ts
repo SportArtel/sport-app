@@ -40,6 +40,8 @@ export type WeeklyEntry = {
   inProgressTable: boolean
   /** Команда недели: 0 — синие, 1 — красные. null, если назначения нет. */
   team: number | null
+  /** Видео зачётного подхода: результат в таблице должен быть проверяемым на месте. */
+  videoUrl: string | null
 }
 
 export type TeamStanding = {
@@ -138,6 +140,7 @@ export async function getWeeklyStandings(
       weeksCounted: past.length,
       inProgressTable: inProgress,
       team: null as number | null,
+      videoUrl: thisWeek.bestVideoUrl,
     })
   }
 

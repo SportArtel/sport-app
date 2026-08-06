@@ -5,6 +5,7 @@ import MainLayout from '@/components/layout/MainLayout'
 import { api } from '@/lib/api'
 import { useAuth } from '@/context/AuthContext'
 import WeekDeadline from '@/components/WeekDeadline'
+import VideoModal from '@/components/VideoModal'
 import type { Exercise, PaginatedResponse, WeeklyStandings, WeeklyEntry, ClubStanding, TeamStanding } from '@/types'
 import { unitLabel } from '@/types'
 
@@ -15,12 +16,24 @@ import { unitLabel } from '@/types'
  * Таблиц две, потому что одна не может быть честной для всех сразу: в «Абсолюте» выигрывает
  * самый сильный, в «Прогрессе» — тот, кто сильнее превзошёл свой обычный уровень.
  */
-function Row({ e, mode, meId, side }: {
+function Row({ e, mode, meId, side, onPlay }: {
   e: WeeklyEntry; mode: 'absolute' | 'progress'; meId?: number; side: 'left' | 'right'
+  onPlay: (e: WeeklyEntry) => void
 }) {
   const value = mode === 'absolute'
     ? String(e.best)
     : (e.gain ?? 0) > 0 ? `+${e.gain?.toFixed(2)}` : `${e.gain?.toFixed(2)}`
+  const tone = side === 'left' ? 'text-blue-700' : 'text-red-700'
+  // Результат кликабелен, когда есть видео: цифра в таблице должна проверяться на месте,
+  // иначе за ней приходится идти в ленту и искать нужный подход глазами.
+  const score = e.videoUrl
+    ? (
+      <button type="button" onClick={() => onPlay(e)} title="Посмотреть видео"
+              className={`text-sm font-semibold tabular-nums ${tone} underline decoration-dotted underline-offset-4 hover:opacity-70 transition`}>
+        {value}
+      </button>
+    )
+    : <span className={`text-sm font-semibold tabular-nums ${tone}`}>{value}</span>
   const name = (
     <div className="min-w-0">
       <div className={`text-sm font-medium truncate ${side === 'left' ? 'text-blue-700' : 'text-red-700'}`}>
@@ -41,11 +54,11 @@ function Row({ e, mode, meId, side }: {
   return side === 'left' ? (
     <div className="flex items-center gap-2.5 px-3 py-2.5 border-r border-neutral-100">
       {avatar}{name}
-      <div className="ml-auto text-sm font-semibold tabular-nums text-blue-700">{value}</div>
+      <div className="ml-auto">{score}</div>
     </div>
   ) : (
     <div className="flex items-center gap-2.5 px-3 py-2.5">
-      <div className="text-sm font-semibold tabular-nums text-red-700">{value}</div>
+      <div>{score}</div>
       <div className="ml-auto flex items-center gap-2.5 min-w-0">
         <div className="text-right min-w-0">{name}</div>
         {avatar}
@@ -58,9 +71,9 @@ function Row({ e, mode, meId, side }: {
  * Участники разнесены по колонкам: слева синие, справа красные. Одним списком с колонкой
  * «команда» противостояние не читается — а именно оно тут главное.
  */
-function Table({ rows, mode, meId, teams, empty }: {
+function Table({ rows, mode, meId, teams, empty, onPlay }: {
   rows: WeeklyEntry[]; mode: 'absolute' | 'progress'; meId?: number; teams: TeamStanding[]
-  empty: string
+  empty: string; onPlay: (e: WeeklyEntry) => void
 }) {
   if (rows.length === 0) {
     return <p className="text-sm text-neutral-500 py-6 text-center">{empty}</p>
@@ -85,9 +98,9 @@ function Table({ rows, mode, meId, teams, empty }: {
       <div className="divide-y divide-neutral-100">
         {Array.from({ length: lines }).map((_, i) => (
           <div key={i} className="grid grid-cols-2">
-            {blue[i] ? <Row e={blue[i]} mode={mode} meId={meId} side="left" />
+            {blue[i] ? <Row e={blue[i]} mode={mode} meId={meId} side="left" onPlay={onPlay} />
                      : <div className="border-r border-neutral-100" />}
-            {red[i] ? <Row e={red[i]} mode={mode} meId={meId} side="right" /> : <div />}
+            {red[i] ? <Row e={red[i]} mode={mode} meId={meId} side="right" onPlay={onPlay} /> : <div />}
           </div>
         ))}
       </div>
@@ -230,6 +243,7 @@ export default function WeeklyPage() {
   const [exerciseId, setExerciseId] = useState<number | null>(null)
   const [offset, setOffset] = useState(0)
   const [tab, setTab] = useState<'absolute' | 'progress' | 'clubs'>('absolute')
+  const [playing, setPlaying] = useState<WeeklyEntry | null>(null)
 
   const { data: exercises } = useQuery<PaginatedResponse<Exercise>>(
     ['exercises', 'active'],
@@ -329,7 +343,7 @@ export default function WeeklyPage() {
               ? <ClubsTable rows={data.clubs} />
               : <Table
                   rows={tab === 'absolute' ? data.absolute : data.progress}
-                  mode={tab} meId={user?.id} teams={data.teams}
+                  mode={tab} meId={user?.id} teams={data.teams} onPlay={setPlaying}
                   empty={tab === 'progress' && data.calibrating.length > 0
                     ? 'Зачёт по приросту ещё не начался: все, кто выступал на этой неделе, пока калибруются.'
                     : 'На этой неделе ещё никто не записал подход.'}
@@ -340,6 +354,15 @@ export default function WeeklyPage() {
             <Calibrating
               rows={data.calibrating} weeks={data.calibrationWeeks} meId={user?.id}
               unit={unitLabel(data.exercise.measurement)}
+            />
+          )}
+
+          {playing?.videoUrl && (
+            <VideoModal
+              url={playing.videoUrl}
+              title={playing.displayName}
+              subtitle={`${data.exercise.name} · ${playing.best} ${unitLabel(data.exercise.measurement)} · зачёт недели`}
+              onClose={() => setPlaying(null)}
             />
           )}
 

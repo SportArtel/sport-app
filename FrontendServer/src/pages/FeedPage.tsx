@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useInfiniteQuery } from 'react-query'
 import MainLayout from '@/components/layout/MainLayout'
+import VideoModal from '@/components/VideoModal'
 import { api } from '@/lib/api'
 import { useAuth } from '@/context/AuthContext'
 import type { FeedItem, FeedResponse } from '@/types'
@@ -49,49 +50,6 @@ function Badge({ tone, children }: { tone: 'amber' | 'green' | 'neutral'; childr
     <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${tones[tone]}`}>
       {children}
     </span>
-  )
-}
-
-/** Просмотр видео поверх ленты: уводить со страницы ради одного ролика незачем. */
-function VideoModal({ item, onClose }: { item: FeedItem; onClose: () => void }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    document.addEventListener('keydown', onKey)
-    // Фон не должен прокручиваться под открытым видео.
-    const prev = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => {
-      document.removeEventListener('keydown', onKey)
-      document.body.style.overflow = prev
-    }
-  }, [onClose])
-
-  return (
-    <div
-      className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
-      onClick={onClose}
-    >
-      <div className="w-full max-w-3xl" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between gap-3 mb-2">
-          <div className="min-w-0 text-white">
-            <div className="text-sm font-medium truncate">{item.user.displayName}</div>
-            <div className="text-xs text-white/70">
-              {item.exercise.name} · {item.repetitions} {unitLabel(item.exercise.measurement)} · {dayLabel(item.performedOn)}
-            </div>
-          </div>
-          <button
-            type="button" onClick={onClose}
-            className="h-9 px-3 text-sm font-medium rounded-lg bg-white/10 text-white hover:bg-white/20 transition flex-shrink-0"
-          >
-            Закрыть
-          </button>
-        </div>
-        {item.videoUrl && (
-          // eslint-disable-next-line jsx-a11y/media-has-caption
-          <video src={item.videoUrl} controls autoPlay playsInline className="w-full rounded-xl bg-black max-h-[75vh]" />
-        )}
-      </div>
-    </div>
   )
 }
 
@@ -225,7 +183,14 @@ export default function FeedPage() {
         </button>
       )}
 
-      {playing && <VideoModal item={playing} onClose={() => setPlaying(null)} />}
+      {playing && (
+        <VideoModal
+          url={playing.videoUrl!}
+          title={playing.user.displayName}
+          subtitle={`${playing.exercise.name} · ${playing.repetitions} ${unitLabel(playing.exercise.measurement)} · ${dayLabel(playing.performedOn)}`}
+          onClose={() => setPlaying(null)}
+        />
+      )}
     </MainLayout>
   )
 }

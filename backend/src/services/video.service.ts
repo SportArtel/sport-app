@@ -11,6 +11,27 @@ const execFileAsync = promisify(execFile)
 
 const UPLOADS_DIR = process.env.UPLOADS_DIR || '/opt/sport/uploads/videos'
 
+/** Потолок разрешения. Выше не храним: подтягивания считаются и в 720p. */
+const MAX_HEIGHT = 720
+
+/** Кодек и высота входного файла — по ним решаем, можно ли обойтись без перекодирования. */
+async function probeVideo(path: string): Promise<{ codec: string; height: number }> {
+  try {
+    const { stdout } = await execFileAsync('ffprobe', [
+      '-v', 'error',
+      '-select_streams', 'v:0',
+      '-show_entries', 'stream=codec_name,height',
+      '-of', 'default=noprint_wrappers=1:nokey=1',
+      path,
+    ])
+    const [codec = '', height = ''] = stdout.trim().split('\n')
+    return { codec: codec.trim(), height: parseInt(height, 10) || 0 }
+  } catch {
+    // Не смогли определить — перекодируем, это всегда безопасный путь.
+    return { codec: '', height: 0 }
+  }
+}
+
 export async function ensureUploadsDir(): Promise<void> {
   await mkdir(UPLOADS_DIR, { recursive: true })
 }
@@ -32,19 +53,35 @@ export async function saveAndConvertVideo(file: MultipartFile, resultId: number)
   }
 
   try {
-    // Convert to 480p with ffmpeg
-    await execFileAsync('ffmpeg', [
-      '-i', tmpPath,
-      '-vf', 'scale=-2:480',
-      '-c:v', 'libx264',
-      '-preset', 'fast',
-      '-crf', '28',
-      '-c:a', 'aac',
-      '-b:a', '128k',
-      '-movflags', '+faststart',
-      '-y',
-      outPath,
-    ], { timeout: 300_000 }) // 5 min timeout
+    // Браузер уже мог сжать видео перед отправкой. Перекодировать его второй раз — значит
+    // терять качество на ровном месте: именно от этого движение рассыпалось на квадраты.
+    // Готовому h264 не выше 720p меняем только контейнер и звук.
+    const incoming = await probeVideo(tmpPath)
+    const canCopy = incoming.codec === 'h264' && incoming.height > 0 && incoming.height <= MAX_HEIGHT
+
+    await execFileAsync('ffmpeg', canCopy
+      ? [
+          '-i', tmpPath,
+          '-c:v', 'copy',
+          // Звук всё же приводим к aac: браузер отдаёт opus, а Safari его в mp4 не играет.
+          '-c:a', 'aac',
+          '-b:a', '128k',
+          '-movflags', '+faststart',
+          '-y',
+          outPath,
+        ]
+      : [
+          '-i', tmpPath,
+          '-vf', `scale=-2:'min(${MAX_HEIGHT},ih)'`,
+          '-c:v', 'libx264',
+          '-preset', 'fast',
+          '-crf', '23',
+          '-c:a', 'aac',
+          '-b:a', '128k',
+          '-movflags', '+faststart',
+          '-y',
+          outPath,
+        ], { timeout: 300_000 }) // 5 min timeout
 
     // Remove temp file
     await unlink(tmpPath).catch(() => {})

@@ -468,6 +468,8 @@ export interface WeeklyEntry {
   inProgressTable: boolean
   /** Команда недели: 0 — синие, 1 — красные. */
   team: number | null
+  /** Видео зачётного подхода. null, если его уже нет. */
+  videoUrl: string | null
 }
 
 export interface TeamStanding {

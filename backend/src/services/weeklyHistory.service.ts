@@ -29,6 +29,8 @@ export type WeekAgg = {
   volume: number
   /** Понедельник этой недели: нужен, чтобы подписать ось графика. */
   from: Date
+  /** Видео того подхода, который стал лучшим: именно его показываем в зачёте. */
+  bestVideoUrl: string | null
 }
 
 export type UserHistory = {
@@ -38,10 +40,13 @@ export type UserHistory = {
   weeks: Map<string, WeekAgg>
 }
 
-function put(row: UserHistory, when: Date, reps: number) {
+function put(row: UserHistory, when: Date, reps: number, videoUrl: string | null = null) {
   const key = weekKey(when)
-  const w = row.weeks.get(key) ?? { best: 0, sets: 0, volume: 0, from: weekRange(when).from }
-  w.best = Math.max(w.best, reps)
+  const w = row.weeks.get(key)
+    ?? { best: 0, sets: 0, volume: 0, from: weekRange(when).from, bestVideoUrl: null }
+  // Видео переносим только вместе с новым максимумом: показывать надо тот подход,
+  // который попал в зачёт, а не последний записанный.
+  if (reps > w.best) { w.best = reps; w.bestVideoUrl = videoUrl }
   w.sets += 1
   w.volume += reps
   row.weeks.set(key, w)
@@ -67,6 +72,7 @@ export async function weeklyBests(
     prisma.workoutSet.findMany({
       where:  { exerciseId, performedOn: { lte: until, ...(since ? { gte: since } : {}) } },
       select: { userId: true, repetitions: true, performedOn: true,
+                videoUrl: true, videoDeletedAt: true,
                 user: { select: { fullName: true, avatarUrl: true, deletedAt: true } } },
     }),
     prisma.result.findMany({
@@ -74,7 +80,7 @@ export async function weeklyBests(
         tournament:  { exerciseId, status: 'finished', deletedAt: null },
         submittedAt: { lte: until, ...(since ? { gte: since } : {}) },
       },
-      select: { userId: true, finalRepetitions: true, submittedAt: true,
+      select: { userId: true, finalRepetitions: true, submittedAt: true, videoUrl: true,
                 user: { select: { fullName: true, avatarUrl: true, deletedAt: true } } },
     }),
   ])
@@ -87,8 +93,11 @@ export async function weeklyBests(
     return row
   }
 
-  for (const s of sets)    put(rowFor(s.userId, s.user), s.performedOn, s.repetitions)
-  for (const r of results) put(rowFor(r.userId, r.user), r.submittedAt, r.finalRepetitions)
+  for (const s of sets) {
+    put(rowFor(s.userId, s.user), s.performedOn, s.repetitions,
+        s.videoDeletedAt ? null : s.videoUrl)
+  }
+  for (const r of results) put(rowFor(r.userId, r.user), r.submittedAt, r.finalRepetitions, r.videoUrl)
 
   return byUser
 }
