@@ -1,4 +1,5 @@
 import type { FastifyRequest, FastifyReply, FastifyInstance } from 'fastify'
+import type { Measurement } from '@prisma/client'
 import { Errors } from '../../common/http/errors.js'
 import { sendOk, sendCreated, sendNoContent } from '../../common/http/reply.js'
 import * as repo from './exercises.repo.js'
@@ -30,7 +31,7 @@ export async function getExercise(
 
 export async function createExercise(
   this: FastifyInstance,
-  request: FastifyRequest<{ Body: { name: string; description?: string; rules?: string; isActive?: boolean } }>,
+  request: FastifyRequest<{ Body: { name: string; description?: string; rules?: string; isActive?: boolean; measurement?: Measurement } }>,
   reply: FastifyReply,
 ) {
   const existing = await repo.findExerciseByName(this.prisma, request.body.name)
@@ -41,7 +42,7 @@ export async function createExercise(
 
 export async function patchExercise(
   this: FastifyInstance,
-  request: FastifyRequest<{ Params: { exerciseId: string }; Body: { name?: string; description?: string; rules?: string; isActive?: boolean } }>,
+  request: FastifyRequest<{ Params: { exerciseId: string }; Body: { name?: string; description?: string; rules?: string; isActive?: boolean; measurement?: Measurement } }>,
   reply: FastifyReply,
 ) {
   const id = parseInt(request.params.exerciseId, 10)

@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@prisma/client'
+import type { PrismaClient, Measurement } from '@prisma/client'
 
 export async function findExerciseById(prisma: PrismaClient, id: number) {
   return prisma.exercise.findFirst({ where: { id, deletedAt: null } })
@@ -25,7 +25,7 @@ export async function findExerciseByName(prisma: PrismaClient, name: string) {
 
 export async function createExercise(
   prisma: PrismaClient,
-  data: { name: string; description?: string; rules?: string; isActive?: boolean },
+  data: { name: string; description?: string; rules?: string; isActive?: boolean; measurement?: Measurement },
 ) {
   return prisma.exercise.create({ data })
 }
@@ -33,7 +33,7 @@ export async function createExercise(
 export async function updateExercise(
   prisma: PrismaClient,
   id: number,
-  data: { name?: string; description?: string; rules?: string; isActive?: boolean },
+  data: { name?: string; description?: string; rules?: string; isActive?: boolean; measurement?: Measurement },
 ) {
   return prisma.exercise.update({ where: { id }, data })
 }

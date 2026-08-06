@@ -6,6 +6,9 @@ export const ExerciseResponseSchema = {
     description: { type: ['string', 'null'] },
     rules:       { type: ['string', 'null'] },
     isActive:    { type: 'boolean' },
+    // Fastify отдаёт наружу только объявленное здесь: без этой строки поле молча
+    // пропадает из ответа, каким бы оно ни было в базе.
+    measurement: { type: 'string', enum: ['REPS', 'MINUTES'] },
     createdAt:   { type: 'string' },
   },
 } as const
@@ -26,6 +29,7 @@ export const CreateExerciseBodySchema = {
     description: { type: 'string' },
     rules:       { type: 'string' },
     isActive:    { type: 'boolean' },
+    measurement: { type: 'string', enum: ['REPS', 'MINUTES'] },
   },
   additionalProperties: false,
 } as const
@@ -37,6 +41,7 @@ export const PatchExerciseBodySchema = {
     description: { type: 'string' },
     rules:       { type: 'string' },
     isActive:    { type: 'boolean' },
+    measurement: { type: 'string', enum: ['REPS', 'MINUTES'] },
   },
   additionalProperties: false,
 } as const
