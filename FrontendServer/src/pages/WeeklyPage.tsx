@@ -58,17 +58,12 @@ function Row({ e, mode, meId, side }: {
  * Участники разнесены по колонкам: слева синие, справа красные. Одним списком с колонкой
  * «команда» противостояние не читается — а именно оно тут главное.
  */
-function Table({ rows, mode, meId, teams }: {
+function Table({ rows, mode, meId, teams, empty }: {
   rows: WeeklyEntry[]; mode: 'absolute' | 'progress'; meId?: number; teams: TeamStanding[]
+  empty: string
 }) {
   if (rows.length === 0) {
-    return (
-      <p className="text-sm text-neutral-500 py-6 text-center">
-        {mode === 'absolute'
-          ? 'На этой неделе ещё никто не записал подход.'
-          : 'Пока ни у кого нет истории прошлых недель — уровень не определён.'}
-      </p>
-    )
+    return <p className="text-sm text-neutral-500 py-6 text-center">{empty}</p>
   }
 
   const blue = rows.filter((r) => r.team === 0)
@@ -145,6 +140,48 @@ function TeamsScoreboard({ teams, mode }: { teams: TeamStanding[]; mode: 'absolu
   )
 }
 
+/**
+ * Кто ещё калибруется.
+ *
+ * Без этого блока новичок открывает «Прогресс», не находит там себя и решает, что его
+ * подходы не засчитались. Пустое место объяснить нечем, поэтому объясняем явно: почему
+ * прироста нет, куда при этом идут результаты и сколько ждать.
+ */
+function Calibrating({ rows, weeks, meId, unit }: {
+  rows: WeeklyEntry[]; weeks: number; meId?: number; unit: string
+}) {
+  const mine = rows.some((r) => r.userId === meId)
+  return (
+    <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
+      <h3 className="text-sm font-semibold text-amber-900">
+        {mine ? 'Вы ещё калибруетесь' : 'Идёт калибровка'} · {rows.length} участн.
+      </h3>
+      <p className="mt-1.5 text-sm text-amber-900/90">
+        Прирост считается от уровня — среднего лучших результатов прошлых недель. Пока таких
+        недель меньше {weeks}, сравнивать не с чем, поэтому в этой таблице места ещё нет.
+        Результаты при этом не пропадают: они идут в «Абсолют» и в командный зачёт — и как раз
+        набирают тот самый уровень.
+      </p>
+      <ul className="mt-3 divide-y divide-amber-200/70 border-t border-amber-200/70">
+        {rows.map((r) => (
+          <li key={r.userId} className="flex items-center gap-3 py-2">
+            <span className="text-sm text-amber-900 truncate">
+              {r.displayName}
+              {r.userId === meId && <span className="text-amber-700/70"> — вы</span>}
+            </span>
+            <span className="ml-auto text-xs text-amber-800/80 whitespace-nowrap">
+              неделя {r.weeksCounted + 1} из {weeks}
+            </span>
+            <span className="text-sm font-semibold tabular-nums text-amber-900 w-16 text-right">
+              {r.best} <span className="font-normal text-xs text-amber-800/70">{unit}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 function ClubsTable({ rows }: { rows: ClubStanding[] }) {
   if (rows.length === 0) {
     return (
@@ -170,7 +207,9 @@ function ClubsTable({ rows }: { rows: ClubStanding[] }) {
               <td className="px-3 py-2 text-neutral-500 tabular-nums">{i + 1}</td>
               <td className="px-3 py-2 text-neutral-900">{c.name}</td>
               <td className="px-3 py-2 text-right tabular-nums font-medium text-neutral-900">
-                {c.counted > 0 ? (c.avgGain > 0 ? `+${c.avgGain.toFixed(2)}` : c.avgGain.toFixed(2)) : '—'}
+                {c.counted > 0
+                  ? (c.avgGain > 0 ? `+${c.avgGain.toFixed(2)}` : c.avgGain.toFixed(2))
+                  : <span className="text-xs font-normal text-amber-700">идёт калибровка</span>}
               </td>
               <td className="px-3 py-2 text-right tabular-nums text-neutral-500 hidden sm:table-cell">
                 {c.members}
@@ -288,8 +327,21 @@ export default function WeeklyPage() {
           <div className="rounded-xl border border-neutral-200 bg-white shadow-sm overflow-hidden">
             {tab === 'clubs'
               ? <ClubsTable rows={data.clubs} />
-              : <Table rows={tab === 'absolute' ? data.absolute : data.progress} mode={tab} meId={user?.id} teams={data.teams} />}
+              : <Table
+                  rows={tab === 'absolute' ? data.absolute : data.progress}
+                  mode={tab} meId={user?.id} teams={data.teams}
+                  empty={tab === 'progress' && data.calibrating.length > 0
+                    ? 'Зачёт по приросту ещё не начался: все, кто выступал на этой неделе, пока калибруются.'
+                    : 'На этой неделе ещё никто не записал подход.'}
+                />}
           </div>
+
+          {tab === 'progress' && data.calibrating.length > 0 && (
+            <Calibrating
+              rows={data.calibrating} weeks={data.calibrationWeeks} meId={user?.id}
+              unit={unitLabel(data.exercise.measurement)}
+            />
+          )}
 
           <p className="mt-4 text-xs text-neutral-500">
             Нет вашего результата? Запишите подход на странице{' '}

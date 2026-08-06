@@ -107,7 +107,7 @@ export default function StatsPage() {
               hint={
                 personLevel.inScoring
                   ? `Пунктир — текущий уровень ${personLevel.level.toFixed(2)}. Лучший результат: ${personLevel.best}, замеров: ${personLevel.resultsCount}.`
-                  : `Пунктир — текущий уровень ${personLevel.level.toFixed(2)}. Ещё ${stats.calibrationTournaments - personLevel.resultsCount} турнир(а) до конца калибровки.`
+                  : `Пунктир — текущий уровень ${personLevel.level.toFixed(2)}. Идёт калибровка: ещё ${stats.calibrationTournaments - personLevel.resultsCount} замер(а), и результат начнёт учитываться в «Прогрессе».`
               }
               level={personLevel.level}
               points={person.points.map((p) => ({

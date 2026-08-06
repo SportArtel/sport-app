@@ -73,6 +73,14 @@ export type WeeklyStandings = {
   week: { key: string; label: string; from: string; to: string; endsAt: string; isCurrent: boolean }
   absolute: WeeklyEntry[]
   progress: WeeklyEntry[]
+  /**
+   * Кто выступал на этой неделе, но ещё калибруется.
+   *
+   * Отдельно от `progress`, а не внутри него: по `progress` начисляются медали, и человек
+   * без прироста не должен попадать в тройку. Но и молча выкидывать его нельзя — иначе
+   * новичок открывает «Прогресс», не находит себя и решает, что его подходы не засчитались.
+   */
+  calibrating: WeeklyEntry[]
   teams: TeamStanding[]
   clubs: ClubStanding[]
   calibrationWeeks: number
@@ -226,6 +234,10 @@ export async function getWeeklyStandings(
     progress: entries
       .filter((e) => e.gain !== null)
       .sort((a, b) => (b.gain ?? 0) - (a.gain ?? 0) || a.displayName.localeCompare(b.displayName)),
+    // Кто ближе к концу калибровки — выше: так виднее, что это состояние временное.
+    calibrating: entries
+      .filter((e) => e.gain === null)
+      .sort((a, b) => b.weeksCounted - a.weeksCounted || a.displayName.localeCompare(b.displayName)),
     teams,
     clubs,
     calibrationWeeks: CALIBRATION_TOURNAMENTS,

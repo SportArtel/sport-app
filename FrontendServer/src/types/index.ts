@@ -490,6 +490,8 @@ export interface WeeklyStandings {
   }
   absolute: WeeklyEntry[]
   progress: WeeklyEntry[]
+  /** Выступали на этой неделе, но уровень ещё не определён — прироста у них пока нет. */
+  calibrating: WeeklyEntry[]
   teams: TeamStanding[]
   clubs: ClubStanding[]
   calibrationWeeks: number
