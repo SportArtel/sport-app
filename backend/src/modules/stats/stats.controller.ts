@@ -3,45 +3,51 @@ import { Errors } from '../../common/http/errors.js'
 import { sendOk } from '../../common/http/reply.js'
 import { BASELINE_WINDOW, CALIBRATION_TOURNAMENTS, mean, round2 } from '../../services/scoring.service.js'
 import { getWeeklyStandings as weeklyStandings } from '../../services/weeklyStandings.service.js'
+import { orderedWeeks, weeklyBests } from '../../services/weeklyHistory.service.js'
+import { weekLabel } from '../../services/week.service.js'
 
 /**
  * Статистика по упражнению для страницы графиков.
  *
- * Уровень считается той же формулой, что и в подсчёте турниров (среднее последних
- * BASELINE_WINDOW результатов), иначе страница расходилась бы с реальными начислениями.
+ * Ось — недели, а не турниры: турниров больше не создаётся, и страница, построенная на них,
+ * замерла бы навсегда. История турниров при этом не теряется — она лежит в той же недельной
+ * шкале, см. weeklyHistory.service.
+ *
+ * Уровень считается ровно той же историей, что и недельный зачёт, иначе страница расходилась бы
+ * с реальными начислениями.
  */
 
 // GET /api/v1/stats/exercises — упражнения, по которым есть хоть какие-то данные
 export async function listStatsExercises(this: FastifyInstance, _request: FastifyRequest, reply: FastifyReply) {
-  const rows = await this.prisma.exercise.findMany({
+  const exercises = await this.prisma.exercise.findMany({
     where:   { deletedAt: null },
-    select:  {
-      id: true, name: true,
-      _count: { select: { tournaments: { where: { status: 'finished', deletedAt: null } } } },
-    },
+    select:  { id: true, name: true },
     orderBy: { name: 'asc' },
   })
 
-  const withResults = await this.prisma.result.groupBy({
-    by:    ['tournamentId'],
-    _count: { _all: true },
-  })
-  const resultsByTournament = new Map(withResults.map((r) => [r.tournamentId, r._count._all]))
-
+  // Считаем оба источника: у старых упражнений данные только в турнирах, у новых — только
+  // в подходах, и упражнение должно показываться в любом случае.
+  const [setsBy, resultsBy] = await Promise.all([
+    this.prisma.workoutSet.groupBy({ by: ['exerciseId'], _count: { _all: true } }),
+    this.prisma.result.groupBy({ by: ['tournamentId'], _count: { _all: true } }),
+  ])
   const tournaments = await this.prisma.tournament.findMany({
     where:  { status: 'finished', deletedAt: null },
     select: { id: true, exerciseId: true },
   })
-  const resultsByExercise = new Map<number, number>()
+
+  const counts = new Map<number, number>()
+  for (const s of setsBy) counts.set(s.exerciseId, (counts.get(s.exerciseId) ?? 0) + s._count._all)
+  const resultsByTournament = new Map(resultsBy.map((r) => [r.tournamentId, r._count._all]))
   for (const t of tournaments) {
-    resultsByExercise.set(t.exerciseId, (resultsByExercise.get(t.exerciseId) ?? 0) + (resultsByTournament.get(t.id) ?? 0))
+    counts.set(t.exerciseId, (counts.get(t.exerciseId) ?? 0) + (resultsByTournament.get(t.id) ?? 0))
   }
 
   return sendOk(reply, {
-    items: rows
-      .map((e) => ({ id: e.id, name: e.name, tournaments: e._count.tournaments, results: resultsByExercise.get(e.id) ?? 0 }))
-      .filter((e) => e.results > 0)
-      .sort((a, b) => b.results - a.results),
+    items: exercises
+      .map((e) => ({ id: e.id, name: e.name, records: counts.get(e.id) ?? 0 }))
+      .filter((e) => e.records > 0)
+      .sort((a, b) => b.records - a.records),
   })
 }
 
@@ -54,99 +60,108 @@ export async function getExerciseStats(this: FastifyInstance, request: FastifyRe
   if (!exercise) return Errors.EXERCISE_NOT_FOUND(reply)
 
   const payload = request.user as { sub: number }
+  // null — вся история: на графике нужен весь путь участника, а не последние полгода.
+  const byUser = await weeklyBests(this.prisma, exerciseId, new Date(), null)
 
-  const results = await this.prisma.result.findMany({
-    where:   { tournament: { exerciseId, status: 'finished', deletedAt: null } },
-    select:  {
-      userId: true, finalRepetitions: true, submittedAt: true, tournamentId: true,
-      user:       { select: { fullName: true, avatarUrl: true, deletedAt: true } },
-      tournament: { select: { title: true, finishedAt: true } },
-    },
-    orderBy: { submittedAt: 'asc' },
-  })
+  const alive = [...byUser.entries()].filter(([, v]) => !v.deleted)
 
-  // ─── Итоги по упражнению ───────────────────────────────────────────────────
-  const tournamentIds = [...new Set(results.map((r) => r.tournamentId))]
-  const record = results.reduce<typeof results[number] | null>(
-    (best, r) => (best === null || r.finalRepetitions > best.finalRepetitions ? r : best), null,
-  )
-
-  // ─── Турниры: сколько человек и сколько повторений ─────────────────────────
-  const byTournament = new Map<number, { title: string; finishedAt: Date | null; participants: number; totalReps: number }>()
-  for (const r of results) {
-    const row = byTournament.get(r.tournamentId) ?? {
-      title: r.tournament.title, finishedAt: r.tournament.finishedAt, participants: 0, totalReps: 0,
+  // ─── Общая ось недель ──────────────────────────────────────────────────────
+  // Только недели, в которые кто-то занимался: пустые промежутки растянули бы график
+  // в сплошную пустоту, а сравнивать всё равно нечего.
+  const weekAgg = new Map<number | string, { from: Date; participants: number; volume: number; sets: number; best: number }>()
+  for (const [, row] of alive) {
+    for (const { key, agg } of orderedWeeks(row)) {
+      const w = weekAgg.get(key) ?? { from: agg.from, participants: 0, volume: 0, sets: 0, best: 0 }
+      w.participants += 1
+      w.volume += agg.volume
+      w.sets   += agg.sets
+      w.best    = Math.max(w.best, agg.best)
+      weekAgg.set(key, w)
     }
-    row.participants += 1
-    row.totalReps    += r.finalRepetitions
-    byTournament.set(r.tournamentId, row)
   }
-  const tournaments = [...byTournament.entries()]
-    .map(([id, v]) => ({ id, ...v, finishedAt: v.finishedAt?.toISOString() ?? null }))
-    .sort((a, b) => (a.finishedAt ?? '').localeCompare(b.finishedAt ?? ''))
+  const weeks = [...weekAgg.entries()]
+    .sort(([a], [b]) => String(a).localeCompare(String(b)))
+    .map(([key, v]) => ({
+      key:          String(key),
+      label:        weekLabel(v.from),
+      from:         v.from.toISOString(),
+      participants: v.participants,
+      totalReps:    v.volume,
+      sets:         v.sets,
+      best:         v.best,
+    }))
+  const weekIndex = new Map(weeks.map((w, i) => [w.key, i]))
 
   // ─── Уровни участников ─────────────────────────────────────────────────────
-  const byUser = new Map<number, { name: string; deleted: boolean; reps: number[] }>()
-  for (const r of results) {
-    const row = byUser.get(r.userId) ?? { name: r.user.fullName, deleted: r.user.deletedAt !== null, reps: [] }
-    row.reps.push(r.finalRepetitions)
-    byUser.set(r.userId, row)
-  }
-  const levels = [...byUser.entries()]
-    .filter(([, v]) => !v.deleted)
-    .map(([userId, v]) => ({
-      userId,
-      displayName:  v.name,
-      // Те же последние BASELINE_WINDOW результатов, что и в подсчёте турниров.
-      level:        round2(mean(v.reps.slice(-BASELINE_WINDOW))),
-      resultsCount: v.reps.length,
-      best:         Math.max(...v.reps),
-      inScoring:    v.reps.length >= CALIBRATION_TOURNAMENTS,
-    }))
+  const levels = alive
+    .map(([userId, row]) => {
+      const bests = orderedWeeks(row).map((w) => w.agg.best)
+      return {
+        userId,
+        displayName:  row.name,
+        // Те же последние BASELINE_WINDOW недель, что и в недельном зачёте.
+        level:        round2(mean(bests.slice(-BASELINE_WINDOW))),
+        resultsCount: bests.length,
+        best:         Math.max(...bests),
+        inScoring:    bests.length >= CALIBRATION_TOURNAMENTS,
+      }
+    })
     .sort((a, b) => b.level - a.level)
 
-  // ─── Прогресс каждого по общей шкале турниров ──────────────────────────────
-  // Общая ось нужна, чтобы линии были сопоставимы: у людей разный набор турниров,
-  // и без единой шкалы графики врали бы о том, кто когда выступал.
-  const tournamentIndex = new Map(tournaments.map((t, i) => [t.id, i]))
-  const series = [...byUser.entries()]
-    .filter(([, v]) => !v.deleted)
-    .map(([userId, v]) => ({
+  // ─── Прогресс каждого по общей шкале недель ────────────────────────────────
+  // Кроме зачётного результата отдаём объём и число подходов: в зачёт идёт только лучший
+  // подход, но работа, из которой он вырос, должна быть видна.
+  const series = alive
+    .map(([userId, row]) => ({
       userId,
-      displayName: v.name,
-      points: results
-        .filter((r) => r.userId === userId)
-        .map((r) => ({ index: tournamentIndex.get(r.tournamentId) ?? 0, reps: r.finalRepetitions })),
+      displayName: row.name,
+      points: orderedWeeks(row).map(({ key, agg }) => ({
+        index:  weekIndex.get(key) ?? 0,
+        reps:   agg.best,
+        volume: agg.volume,
+        sets:   agg.sets,
+      })),
     }))
     .sort((a, b) => b.points.length - a.points.length)
 
-  // ─── Личный прогресс ───────────────────────────────────────────────────────
-  const mine = results.filter((r) => r.userId === payload.sub)
+  // ─── Личный итог ───────────────────────────────────────────────────────────
+  const me = byUser.get(payload.sub)
+  const myWeeks = me ? orderedWeeks(me) : []
+  const myBests = myWeeks.map((w) => w.agg.best)
   const my = {
-    results: mine.map((r) => ({
-      tournamentId: r.tournamentId,
-      title:        r.tournament.title,
-      finishedAt:   r.tournament.finishedAt?.toISOString() ?? null,
-      reps:         r.finalRepetitions,
+    weeks: myWeeks.map(({ key, agg }) => ({
+      key, label: weekLabel(agg.from), from: agg.from.toISOString(),
+      best: agg.best, volume: agg.volume, sets: agg.sets,
     })),
-    level:     mine.length > 0 ? round2(mean(mine.slice(-BASELINE_WINDOW).map((r) => r.finalRepetitions))) : null,
-    best:      mine.length > 0 ? Math.max(...mine.map((r) => r.finalRepetitions)) : null,
-    inScoring: mine.length >= CALIBRATION_TOURNAMENTS,
+    level:     myBests.length > 0 ? round2(mean(myBests.slice(-BASELINE_WINDOW))) : null,
+    best:      myBests.length > 0 ? Math.max(...myBests) : null,
+    inScoring: myBests.length >= CALIBRATION_TOURNAMENTS,
+    totals: {
+      weeks:  myWeeks.length,
+      sets:   myWeeks.reduce((a, w) => a + w.agg.sets, 0),
+      volume: myWeeks.reduce((a, w) => a + w.agg.volume, 0),
+    },
   }
 
+  const record = levels.reduce<{ reps: number; displayName: string } | null>(
+    (best, l) => (best === null || l.best > best.reps ? { reps: l.best, displayName: l.displayName } : best), null,
+  )
+
   return sendOk(reply, {
-    exercise: { id: exercise.id, name: exercise.name },
+    exercise: { id: exercise.id, name: exercise.name, measurement: exercise.measurement },
     totals: {
-      tournaments:  tournamentIds.length,
+      weeks:        weeks.length,
       participants: levels.length,
-      totalReps:    results.reduce((a, r) => a + r.finalRepetitions, 0),
-      record:       record ? { reps: record.finalRepetitions, displayName: record.user.fullName } : null,
+      // Сумма ВСЕХ подходов, а не только зачётных: это и есть проделанная работа.
+      totalReps:    weeks.reduce((a, w) => a + w.totalReps, 0),
+      totalSets:    weeks.reduce((a, w) => a + w.sets, 0),
+      record,
     },
     my,
     levels,
     series,
-    tournaments,
-    calibrationTournaments: CALIBRATION_TOURNAMENTS,
+    weeks,
+    calibrationWeeks: CALIBRATION_TOURNAMENTS,
   })
 }
 

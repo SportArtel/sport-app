@@ -325,24 +325,38 @@ export interface AdminReportDetail extends AdminReportItem {
 export interface StatsExercise {
   id: number
   name: string
-  tournaments: number
-  results: number
+  /** Сколько всего замеров есть по упражнению — подходы плюс старые результаты турниров. */
+  records: number
+}
+
+/** Неделя на общей оси графиков. */
+export interface StatsWeek {
+  key: string
+  label: string
+  from: string
+  participants: number
+  /** Суммарный объём за неделю — все подходы, а не только зачётный. */
+  totalReps: number
+  sets: number
+  best: number
 }
 
 export interface ExerciseStats {
-  exercise: { id: number; name: string }
+  exercise: { id: number; name: string; measurement: Measurement }
   totals: {
-    tournaments: number
+    weeks: number
     participants: number
     totalReps: number
+    totalSets: number
     record: { reps: number; displayName: string } | null
   }
   my: {
-    results: { tournamentId: number; title: string; finishedAt: string | null; reps: number }[]
-    /** Среднее последних пяти результатов. null, если результатов ещё нет. */
+    weeks: { key: string; label: string; from: string; best: number; volume: number; sets: number }[]
+    /** Среднее лучших результатов последних пяти недель. null, если истории ещё нет. */
     level: number | null
     best: number | null
     inScoring: boolean
+    totals: { weeks: number; sets: number; volume: number }
   }
   levels: {
     userId: number
@@ -352,20 +366,14 @@ export interface ExerciseStats {
     best: number
     inScoring: boolean
   }[]
-  /** Прогресс каждого участника по общей шкале турниров: index — позиция турнира. */
+  /** Прогресс каждого по общей шкале недель: index — позиция недели. */
   series: {
     userId: number
     displayName: string
-    points: { index: number; reps: number }[]
+    points: { index: number; reps: number; volume: number; sets: number }[]
   }[]
-  tournaments: {
-    id: number
-    title: string
-    finishedAt: string | null
-    participants: number
-    totalReps: number
-  }[]
-  calibrationTournaments: number
+  weeks: StatsWeek[]
+  calibrationWeeks: number
 }
 
 // ─── Подходы (дневник тренировок) ────────────────────────────────────────────

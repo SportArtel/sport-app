@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client'
 import { BASELINE_WINDOW, CALIBRATION_TOURNAMENTS, mean, round2 } from './scoring.service.js'
 import { weekEndsAt, weekKey, weekLabel, weekRange } from './week.service.js'
 import { clubsForWeek } from './club.service.js'
+import { weeklyBests as history } from './weeklyHistory.service.js'
 import { TEAM_NAMES, teamsForWeek } from './weeklyTeam.service.js'
 
 /**
@@ -86,35 +87,15 @@ export type WeeklyStandings = {
   calibrationWeeks: number
 }
 
-/** Лучший подход каждого участника за каждую неделю — основа и результата, и уровня. */
+/**
+ * Лучший результат каждого участника за каждую неделю — основа и результата, и уровня.
+ *
+ * Живёт в отдельном сервисе, потому что тем же самым пользуется страница графиков: если бы
+ * каждая считала историю по-своему, показанный уровень разошёлся бы с тем, по которому
+ * реально начисляются награды.
+ */
 async function weeklyBests(prisma: PrismaClient, exerciseId: number, until: Date) {
-  const from = new Date(until.getTime() - LEVEL_WEEKS * 7 * 24 * 60 * 60 * 1000)
-  const sets = await prisma.workoutSet.findMany({
-    where:  { exerciseId, performedOn: { gte: from, lte: until } },
-    select: { userId: true, repetitions: true, performedOn: true,
-              user: { select: { fullName: true, avatarUrl: true, deletedAt: true } } },
-  })
-
-  // userId → weekKey → { best, sets, volume }
-  const byUser = new Map<number, {
-    name: string; avatar: string | null; deleted: boolean
-    weeks: Map<string, { best: number; sets: number; volume: number }>
-  }>()
-
-  for (const s of sets) {
-    const row = byUser.get(s.userId) ?? {
-      name: s.user.fullName, avatar: s.user.avatarUrl, deleted: s.user.deletedAt !== null,
-      weeks: new Map<string, { best: number; sets: number; volume: number }>(),
-    }
-    const key = weekKey(s.performedOn)
-    const w = row.weeks.get(key) ?? { best: 0, sets: 0, volume: 0 }
-    w.best = Math.max(w.best, s.repetitions)
-    w.sets += 1
-    w.volume += s.repetitions
-    row.weeks.set(key, w)
-    byUser.set(s.userId, row)
-  }
-  return byUser
+  return history(prisma, exerciseId, until, LEVEL_WEEKS)
 }
 
 export async function getWeeklyStandings(

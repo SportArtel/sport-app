@@ -462,10 +462,10 @@ export function LevelsChart({ rows, meId, title, hint }: {
 
 // ─── Участники по турнирам: столбцы одного тона ──────────────────────────────
 
-export type TournamentBar = { id: number; label: string; title: string; value: number; extra: string }
+export type Bar = { id: number; label: string; title: string; value: number; extra: string }
 
-export function TournamentsChart({ bars, title, hint, unit }: {
-  bars: TournamentBar[]; title: string; hint?: string; unit: string
+export function BarsChart({ bars, title, hint, unit }: {
+  bars: Bar[]; title: string; hint?: string; unit: string
 }) {
   const [hover, setHover] = useState<number | null>(null)
   const W = 720, H = 220, PAD_L = 30, PAD_R = 8, PAD_T = 10, PAD_B = 26
