@@ -1,7 +1,7 @@
 import type { PrismaClient, AchievementCategory, AchievementType } from '@prisma/client'
 import { getWeeklyStandings } from './weeklyStandings.service.js'
 import { clubsForWeek } from './club.service.js'
-import { weekKey } from './week.service.js'
+import { weekKey, weekRange } from './week.service.js'
 
 /**
  * Награды за завершившуюся неделю.
@@ -116,7 +116,18 @@ export async function planWeeklyAwards(
 /** Начисляет награды за неделю по всем упражнениям, где были подходы. */
 export async function awardWeek(prisma: PrismaClient, when: Date, apply = true) {
   const week = weekKey(when)
-  const exercises = await prisma.workoutSet.groupBy({ by: ['exerciseId'] })
+  const { from, to } = weekRange(when)
+
+  // Награждаем только те недели, в которые кто-то записывал подходы.
+  //
+  // Уровень считается вместе с историей турниров, и без этой проверки недельные медали
+  // начислялись бы задним числом за турнирные недели — поверх наград, уже выданных за те же
+  // самые результаты. На проде это успело случиться: за неделю 27 июля – 2 августа люди
+  // получили и турнирные медали, и недельные, причём с разными местами.
+  const exercises = await prisma.workoutSet.groupBy({
+    by:    ['exerciseId'],
+    where: { performedOn: { gte: from, lte: to } },
+  })
 
   const granted: (AwardPlan & { exerciseId: number })[] = []
   for (const { exerciseId } of exercises) {
