@@ -5,8 +5,12 @@ import {
   getDashboardStats, getDashboardActivity,
   listAdminTournaments, duplicateTournament,
   getAdminUser, getUserParticipations, getUserResults, getUserAchievements,
+  adminUploadUserAvatar,
   adminCreateParticipation, adminRemoveParticipation, adminUpdateParticipation,
 } from './admin.controller.js'
+import {
+  adminListClubs, adminCreateClub, adminPatchClub, adminDeleteClub, adminUploadClubLogo,
+} from './clubs.controller.js'
 
 export default async function adminRoutes(app: FastifyInstance) {
   const pre = '/api/v1/admin'
@@ -34,6 +38,33 @@ export default async function adminRoutes(app: FastifyInstance) {
     schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
     preHandler: adminGuard,
     handler: duplicateTournament.bind(app) as RouteHandlerMethod,
+  })
+
+  // Клубы
+  app.get(`${pre}/clubs`, {
+    schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
+    preHandler: adminGuard,
+    handler: adminListClubs.bind(app) as RouteHandlerMethod,
+  })
+  app.post(`${pre}/clubs`, {
+    schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
+    preHandler: adminGuard,
+    handler: adminCreateClub.bind(app) as RouteHandlerMethod,
+  })
+  app.patch(`${pre}/clubs/:clubId`, {
+    schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
+    preHandler: adminGuard,
+    handler: adminPatchClub.bind(app) as RouteHandlerMethod,
+  })
+  app.post(`${pre}/clubs/:clubId/logo`, {
+    schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
+    preHandler: adminGuard,
+    handler: adminUploadClubLogo.bind(app) as RouteHandlerMethod,
+  })
+  app.delete(`${pre}/clubs/:clubId`, {
+    schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
+    preHandler: adminGuard,
+    handler: adminDeleteClub.bind(app) as RouteHandlerMethod,
   })
 
   // Admin participation management
@@ -78,6 +109,11 @@ export default async function adminRoutes(app: FastifyInstance) {
     schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
     preHandler: adminGuard,
     handler: getUserAchievements.bind(app) as RouteHandlerMethod,
+  })
+  app.post(`${pre}/users/:userId/avatar`, {
+    schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
+    preHandler: adminGuard,
+    handler: adminUploadUserAvatar.bind(app) as RouteHandlerMethod,
   })
   app.post(`${pre}/users/:userId/ban`, {
     schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },

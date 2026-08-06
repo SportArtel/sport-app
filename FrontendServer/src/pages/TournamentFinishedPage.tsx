@@ -179,7 +179,7 @@ export default function TournamentFinishedPage() {
                         )}
                       </span>
                       <img
-                        src={`https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=${isTeamA ? '2563eb' : 'dc2626'}&color=fff&size=36`}
+                        src={r.user.avatarUrl ?? `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=${isTeamA ? '2563eb' : 'dc2626'}&color=fff&size=36`}
                         alt=""
                         className={`h-9 w-9 rounded-full object-cover ring-2 ${isTeamA ? 'ring-blue-500' : 'ring-red-500'} flex-shrink-0`}
                       />

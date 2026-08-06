@@ -255,7 +255,7 @@ async function main() {
       title:             'Турнир по приседаниям — Весна 2026',
       description:       'Весенний турнир! Регистрируйтесь, пока есть места.',
       exerciseId:        squats.id,
-      status:            'registration_open',
+      status:            'upcoming',
       scoringMethod:     'SUM',
       startAt:           future(3),
       endAt:             future(5),

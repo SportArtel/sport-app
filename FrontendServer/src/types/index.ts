@@ -28,11 +28,19 @@ export interface UserProfile {
   createdAt: string
 }
 
+export type AchievementCategory = 'ABSOLUTE' | 'PROGRESS' | 'TEAM' | 'CLUB'
+
 export interface PublicUserProfile {
   id: number
   displayName: string | null
   avatarUrl: string | null
   rating: number | null
+  /** Медали за силу — топ-3 по результату. */
+  absolute?: { gold: number; silver: number; bronze: number }
+  /** Медали за усилие — топ-3 по приросту к своему уровню. */
+  progress?: { gold: number; silver: number; bronze: number }
+  teamCup?: number
+  clubCup?: number
   achievementsSummary?: {
     gold: number
     silver: number
@@ -43,12 +51,22 @@ export interface PublicUserProfile {
 
 // ─── Exercises ───────────────────────────────────────────────────────────────
 
+export type Measurement = 'REPS' | 'MINUTES'
+
 export interface Exercise {
   id: number
   name: string
   description: string | null
   rules: string | null
   isActive: boolean
+  /** Чем меряется результат: повторениями или минутами. */
+  measurement?: Measurement
+}
+
+/** Подпись единицы измерения — упражнения меряются по-разному. */
+export function unitLabel(m: Measurement | undefined, form: 'short' | 'long' = 'short'): string {
+  if (m === 'MINUTES') return form === 'long' ? 'минут' : 'мин.'
+  return form === 'long' ? 'повторений' : 'повт.'
 }
 
 // ─── Tournaments ─────────────────────────────────────────────────────────────
@@ -79,15 +97,59 @@ export interface TournamentListItem {
   submissionCloseAt: string | null
 }
 
+export type ScoringMethod = 'DEVIATION_SUM' | 'DEVIATION_AVG' | 'SUM' | 'AVERAGE'
+
+export interface TeamScore {
+  sum: number
+  avg: number
+  /** Ожидание по составу: Σ вес × baseline. Есть только у режимов с гандикапом. */
+  expected: number
+  /** Итог по режиму подсчёта — по нему определяется победитель. */
+  score: number
+}
+
 export interface TournamentDetail extends TournamentListItem {
   exercise: { id: number; name: string }
   teams: TournamentTeam[]
   score?: {
-    teamA: { sum: number; avg: number }
-    teamB: { sum: number; avg: number }
+    teamA: TeamScore
+    teamB: TeamScore
+    /** Фора, начисленная более слабой по составу команде. */
+    handicap: number
+    handicapTeamId: number | null
+    appliedMethod: ScoringMethod
+    /** true — истории не хватило, считаем по сырой сумме. */
+    isCalibration: boolean
+    /** Кто ведёт прямо сейчас (или победитель, если турнир завершён). */
+    leaderTeamId: number | null
   }
   winnerTeamId?: number | null
   finishedAt?: string | null
+}
+
+/** Конвейер регулярных турниров: сам создаёт следующий, пока его не остановят. */
+export interface TournamentSchedule {
+  id: number
+  title: string
+  description: string | null
+  exerciseId: number
+  exerciseName: string | null
+  scoringMethod: ScoringMethod
+  teamAName: string
+  teamBName: string
+  intervalDays: number
+  durationMinutes: number
+  createAheadDays: number
+  nextStartAt: string
+  nextEndAt: string
+  /** Как будет называться следующий турнир после подстановок в шаблон. */
+  nextTitle: string
+  /** Когда конвейер создаст следующий турнир. */
+  nextCreateAt: string
+  isActive: boolean
+  lastTournamentId: number | null
+  lastRunAt: string | null
+  createdAt: string
 }
 
 export interface PaginatedResponse<T> {
@@ -104,6 +166,13 @@ export interface Participation {
   teamId: number
   joinedAt: string
   leftAt: string | null
+  team?: { id: number; name: string; ordinal: number } | null
+  /** Ожидаемый результат участника на момент вступления. null у старых участий. */
+  baseline?: number | null
+  /** Сколько прошлых замеров легло в оценку. 0 — участник ещё калибруется. */
+  baselineN?: number
+  /** Вклад в командный счёт: n / (n + 2). */
+  weight?: number
 }
 
 // ─── Results ─────────────────────────────────────────────────────────────────
@@ -130,6 +199,14 @@ export interface LeaderboardEntry {
   repetitions: number
   finalRepetitions: number
   resultId: number
+  /** Уровень участника — медиана его последних результатов. null, если истории нет. */
+  baseline?: number | null
+  /** Сколько прошлых замеров учтено. Меньше 3 — участник ещё калибруется. */
+  baselineN?: number
+  /** Учитывается ли участник в командном счёте. */
+  inScoring?: boolean
+  /** Вклад в счёт команды: результат минус его уровень. */
+  contribution?: number
 }
 
 // ─── Votes ───────────────────────────────────────────────────────────────────
@@ -144,8 +221,12 @@ export interface VoteResponse {
 
 export interface Achievement {
   id: number
-  type: 'GOLD' | 'SILVER' | 'BRONZE' | 'TEAM_CUP'
-  tournamentId: number
+  type: 'GOLD' | 'SILVER' | 'BRONZE' | 'TEAM_CUP' | 'CLUB_CUP'
+  /** За что дана награда: сила, прогресс, команда или клуб. */
+  category: AchievementCategory
+  tournamentId: number | null
+  weekKey: string | null
+  exerciseId: number | null
   awardedAt: string
 }
 
@@ -237,4 +318,181 @@ export interface AdminReportItem {
 
 export interface AdminReportDetail extends AdminReportItem {
   resolution: string | null
+}
+
+// ─── Статистика ──────────────────────────────────────────────────────────────
+
+export interface StatsExercise {
+  id: number
+  name: string
+  tournaments: number
+  results: number
+}
+
+export interface ExerciseStats {
+  exercise: { id: number; name: string }
+  totals: {
+    tournaments: number
+    participants: number
+    totalReps: number
+    record: { reps: number; displayName: string } | null
+  }
+  my: {
+    results: { tournamentId: number; title: string; finishedAt: string | null; reps: number }[]
+    /** Среднее последних пяти результатов. null, если результатов ещё нет. */
+    level: number | null
+    best: number | null
+    inScoring: boolean
+  }
+  levels: {
+    userId: number
+    displayName: string
+    level: number
+    resultsCount: number
+    best: number
+    inScoring: boolean
+  }[]
+  /** Прогресс каждого участника по общей шкале турниров: index — позиция турнира. */
+  series: {
+    userId: number
+    displayName: string
+    points: { index: number; reps: number }[]
+  }[]
+  tournaments: {
+    id: number
+    title: string
+    finishedAt: string | null
+    participants: number
+    totalReps: number
+  }[]
+  calibrationTournaments: number
+}
+
+// ─── Подходы (дневник тренировок) ────────────────────────────────────────────
+
+export interface WorkoutSet {
+  id: number
+  exerciseId: number
+  performedOn: string
+  repetitions: number
+  note: string | null
+  /** null, если видео обычного подхода уже удалено по сроку хранения. */
+  videoUrl: string | null
+  videoExpired: boolean
+}
+
+export interface WorkoutDay {
+  date: string
+  /** Лучший подход дня — главная цифра. */
+  best: number
+  /** Суммарный объём за день. */
+  volume: number
+  sets: WorkoutSet[]
+}
+
+export interface WorkoutLog {
+  days: WorkoutDay[]
+  totals: {
+    sets: number
+    trainings: number
+    best: number | null
+    volume: number
+  }
+  /** Что уйдёт в зачёт этой недели, если ничего лучше не сделать. */
+  currentWeek: {
+    key: string
+    from: string
+    to: string
+    /** Момент закрытия недели по Гринвичу — показывается в местном времени участника. */
+    endsAt: string
+    best: number | null
+    sets: number
+  }
+}
+
+// ─── Соревнование недели ─────────────────────────────────────────────────────
+
+export interface WeeklyEntry {
+  userId: number
+  displayName: string
+  avatarUrl: string | null
+  /** Лучший подход недели — он и есть результат. */
+  best: number
+  sets: number
+  volume: number
+  /** Среднее лучших результатов прошлых недель. null, пока недель мало. */
+  level: number | null
+  /** Прирост к своему уровню. null у тех, кто ещё калибруется. */
+  gain: number | null
+  weeksCounted: number
+  inProgressTable: boolean
+  /** Команда недели: 0 — синие, 1 — красные. */
+  team: number | null
+}
+
+export interface TeamStanding {
+  team: number
+  name: string
+  members: number
+  /** Сумма лучших результатов команды. */
+  total: number
+  /** Ожидание по составу — сумма уровней. */
+  expected: number
+  /** Фора, начисленная более слабой по составу команде. */
+  handicap: number
+  /** Средний прирост зачётных участников. */
+  avgGain: number
+  counted: number
+}
+
+export interface ClubStanding {
+  clubId: number
+  name: string
+  members: number
+  /** Средний прирост участников — по нему определяется место клуба. */
+  avgGain: number
+  best: number
+  counted: number
+}
+
+export interface Club {
+  id: number
+  name: string
+  description: string | null
+  city: string | null
+  logoUrl: string | null
+  isOpen: boolean
+  links: { label: string; url: string }[]
+  members: number
+}
+
+export interface ClubsResponse {
+  items: Club[]
+  my: {
+    currentClubId: number | null
+    currentClubName: string | null
+    pendingClubId: number | null
+    hasPending: boolean
+    nextWeek: string
+    nextWeekLabel: string
+  }
+}
+
+export interface WeeklyStandings {
+  exercise: { id: number; name: string; measurement: Measurement }
+  week: {
+    key: string
+    label: string
+    from: string
+    to: string
+    endsAt: string
+    isCurrent: boolean
+  }
+  absolute: WeeklyEntry[]
+  progress: WeeklyEntry[]
+  /** Выступали на этой неделе, но уровень ещё не определён — прироста у них пока нет. */
+  calibrating: WeeklyEntry[]
+  teams: TeamStanding[]
+  clubs: ClubStanding[]
+  calibrationWeeks: number
 }

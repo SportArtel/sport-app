@@ -55,12 +55,6 @@ export default function AdminTournamentsPage() {
     <>
       <header className="h-16 border-b border-neutral-200 bg-white flex items-center justify-between px-6">
         <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-neutral-900">Турниры</h1>
-        <Link to="/admin/tournaments/new" className="inline-flex items-center gap-2 h-10 px-4 rounded-lg bg-primary-600 text-white text-sm font-medium hover:bg-primary-700 transition">
-          <svg className="h-4 w-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-          </svg>
-          Создать турнир
-        </Link>
       </header>
 
       <div className="max-w-6xl mx-auto px-6 py-6 space-y-6">

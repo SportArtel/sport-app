@@ -1,0 +1,354 @@
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { useQuery } from 'react-query'
+import MainLayout from '@/components/layout/MainLayout'
+import { api } from '@/lib/api'
+import { useAuth } from '@/context/AuthContext'
+import WeekDeadline from '@/components/WeekDeadline'
+import type { Exercise, PaginatedResponse, WeeklyStandings, WeeklyEntry, ClubStanding, TeamStanding } from '@/types'
+import { unitLabel } from '@/types'
+
+/**
+ * Соревнование недели. Не создаётся администратором — неделя есть всегда, а результат
+ * недели складывается сам из лучших подходов участников.
+ *
+ * Таблиц две, потому что одна не может быть честной для всех сразу: в «Абсолюте» выигрывает
+ * самый сильный, в «Прогрессе» — тот, кто сильнее превзошёл свой обычный уровень.
+ */
+function Row({ e, mode, meId, side }: {
+  e: WeeklyEntry; mode: 'absolute' | 'progress'; meId?: number; side: 'left' | 'right'
+}) {
+  const value = mode === 'absolute'
+    ? String(e.best)
+    : (e.gain ?? 0) > 0 ? `+${e.gain?.toFixed(2)}` : `${e.gain?.toFixed(2)}`
+  const name = (
+    <div className="min-w-0">
+      <div className={`text-sm font-medium truncate ${side === 'left' ? 'text-blue-700' : 'text-red-700'}`}>
+        {e.displayName}{e.userId === meId && <span className="text-neutral-400"> — вы</span>}
+      </div>
+      <div className="text-xs text-neutral-500">
+        {mode === 'absolute' ? `подходов ${e.sets}` : `уровень ${e.level?.toFixed(2) ?? '—'}`}
+      </div>
+    </div>
+  )
+  const avatar = (
+    <img
+      src={e.avatarUrl ?? `https://ui-avatars.com/api/?name=${encodeURIComponent(e.displayName)}&background=${side === 'left' ? '2563eb' : 'dc2626'}&color=fff&size=36`}
+      alt="" className={`h-9 w-9 rounded-full object-cover flex-shrink-0 ring-2 ${side === 'left' ? 'ring-blue-500' : 'ring-red-500'}`}
+    />
+  )
+
+  return side === 'left' ? (
+    <div className="flex items-center gap-2.5 px-3 py-2.5 border-r border-neutral-100">
+      {avatar}{name}
+      <div className="ml-auto text-sm font-semibold tabular-nums text-blue-700">{value}</div>
+    </div>
+  ) : (
+    <div className="flex items-center gap-2.5 px-3 py-2.5">
+      <div className="text-sm font-semibold tabular-nums text-red-700">{value}</div>
+      <div className="ml-auto flex items-center gap-2.5 min-w-0">
+        <div className="text-right min-w-0">{name}</div>
+        {avatar}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Участники разнесены по колонкам: слева синие, справа красные. Одним списком с колонкой
+ * «команда» противостояние не читается — а именно оно тут главное.
+ */
+function Table({ rows, mode, meId, teams, empty }: {
+  rows: WeeklyEntry[]; mode: 'absolute' | 'progress'; meId?: number; teams: TeamStanding[]
+  empty: string
+}) {
+  if (rows.length === 0) {
+    return <p className="text-sm text-neutral-500 py-6 text-center">{empty}</p>
+  }
+
+  const blue = rows.filter((r) => r.team === 0)
+  const red  = rows.filter((r) => r.team === 1)
+  const noTeam = rows.filter((r) => r.team === null)
+  const lines = Math.max(blue.length, red.length)
+
+  return (
+    <div>
+      <div className="grid grid-cols-2 text-xs text-neutral-500 border-b border-neutral-200">
+        <div className="px-3 py-2 border-r border-neutral-100">
+          {teams[0]?.name ?? 'Синие'} · {blue.length} чел.
+        </div>
+        <div className="px-3 py-2 text-right">
+          {teams[1]?.name ?? 'Красные'} · {red.length} чел.
+        </div>
+      </div>
+
+      <div className="divide-y divide-neutral-100">
+        {Array.from({ length: lines }).map((_, i) => (
+          <div key={i} className="grid grid-cols-2">
+            {blue[i] ? <Row e={blue[i]} mode={mode} meId={meId} side="left" />
+                     : <div className="border-r border-neutral-100" />}
+            {red[i] ? <Row e={red[i]} mode={mode} meId={meId} side="right" /> : <div />}
+          </div>
+        ))}
+      </div>
+
+      {noTeam.length > 0 && (
+        <div className="border-t border-neutral-200 px-3 py-2 text-xs text-neutral-500">
+          Без команды: {noTeam.map((r) => r.displayName).join(', ')}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Табло двух команд. В «Абсолюте» показываем сумму и фору раздельно — складывать их в одну
+ * цифру можно, но тогда пропадает видно, откуда взялся перевес. В «Прогрессе» команды
+ * сравниваются средним приростом, потому что состав может отличаться на человека.
+ */
+function TeamsScoreboard({ teams, mode }: { teams: TeamStanding[]; mode: 'absolute' | 'progress' }) {
+  if (teams.length !== 2 || teams.every((t) => t.members === 0)) return null
+  const [a, b] = teams
+  const scoreOf = (t: TeamStanding) => (mode === 'absolute' ? t.total + t.handicap : t.avgGain)
+  const leader = scoreOf(a) === scoreOf(b) ? null : scoreOf(a) > scoreOf(b) ? 0 : 1
+  const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2))
+
+  return (
+    <div className="mb-4">
+      <div className="flex rounded-xl overflow-hidden border border-neutral-200 shadow-sm">
+        {teams.map((t, i) => (
+          <div key={t.team} className={`flex-1 px-4 py-4 text-center text-white ${i === 0 ? 'bg-blue-600' : 'bg-red-600'}`}>
+            <div className="text-xs font-medium opacity-80">{t.name}</div>
+            <div className="mt-0.5 text-3xl font-bold tabular-nums">
+              {mode === 'absolute' ? fmt(t.total + t.handicap) : (t.avgGain > 0 ? `+${fmt(t.avgGain)}` : fmt(t.avgGain))}
+            </div>
+            <div className="text-xs opacity-75 mt-1">
+              {mode === 'absolute'
+                ? (t.handicap > 0 ? `${t.total} + ${fmt(t.handicap)} форы` : `${t.total} повторений`)
+                : `в счёте ${t.counted} из ${t.members}`}
+            </div>
+            {leader === i && <div className="mt-1.5 text-xs font-semibold">ведёт</div>}
+          </div>
+        ))}
+      </div>
+      <p className="mt-2 text-xs text-neutral-500">
+        {mode === 'absolute'
+          ? 'Составы собираются автоматически при первом подходе недели и по ходу не меняются. Разница в силе составов компенсируется форой.'
+          : 'Команды сравниваются средним приростом, а не суммой: иначе побеждала бы та, где больше зачётных участников.'}
+      </p>
+    </div>
+  )
+}
+
+/**
+ * Кто ещё калибруется.
+ *
+ * Без этого блока новичок открывает «Прогресс», не находит там себя и решает, что его
+ * подходы не засчитались. Пустое место объяснить нечем, поэтому объясняем явно: почему
+ * прироста нет, куда при этом идут результаты и сколько ждать.
+ */
+function Calibrating({ rows, weeks, meId, unit }: {
+  rows: WeeklyEntry[]; weeks: number; meId?: number; unit: string
+}) {
+  const mine = rows.some((r) => r.userId === meId)
+  return (
+    <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
+      <h3 className="text-sm font-semibold text-amber-900">
+        {mine ? 'Вы ещё калибруетесь' : 'Идёт калибровка'} · {rows.length} участн.
+      </h3>
+      <p className="mt-1.5 text-sm text-amber-900/90">
+        Прирост считается от уровня — среднего лучших результатов прошлых недель. Пока таких
+        недель меньше {weeks}, сравнивать не с чем, поэтому в этой таблице места ещё нет.
+        Результаты при этом не пропадают: они идут в «Абсолют» и в командный зачёт — и как раз
+        набирают тот самый уровень.
+      </p>
+      <ul className="mt-3 divide-y divide-amber-200/70 border-t border-amber-200/70">
+        {rows.map((r) => (
+          <li key={r.userId} className="flex items-center gap-3 py-2">
+            <span className="text-sm text-amber-900 truncate">
+              {r.displayName}
+              {r.userId === meId && <span className="text-amber-700/70"> — вы</span>}
+            </span>
+            <span className="ml-auto text-xs text-amber-800/80 whitespace-nowrap">
+              неделя {r.weeksCounted + 1} из {weeks}
+            </span>
+            <span className="text-sm font-semibold tabular-nums text-amber-900 w-16 text-right">
+              {r.best} <span className="font-normal text-xs text-amber-800/70">{unit}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function ClubsTable({ rows }: { rows: ClubStanding[] }) {
+  if (rows.length === 0) {
+    return (
+      <p className="text-sm text-neutral-500 py-6 text-center">
+        На этой неделе никто из выступавших не состоит в клубе.
+      </p>
+    )
+  }
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-sm min-w-[26rem]">
+        <thead>
+          <tr className="border-b border-neutral-200 text-xs text-neutral-500">
+            <th className="text-left font-medium px-3 py-2 w-8">#</th>
+            <th className="text-left font-medium px-3 py-2">Клуб</th>
+            <th className="text-right font-medium px-3 py-2">Средний прирост</th>
+            <th className="text-right font-medium px-3 py-2 hidden sm:table-cell">Участников</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-neutral-100">
+          {rows.map((c, i) => (
+            <tr key={c.clubId}>
+              <td className="px-3 py-2 text-neutral-500 tabular-nums">{i + 1}</td>
+              <td className="px-3 py-2 text-neutral-900">{c.name}</td>
+              <td className="px-3 py-2 text-right tabular-nums font-medium text-neutral-900">
+                {c.counted > 0
+                  ? (c.avgGain > 0 ? `+${c.avgGain.toFixed(2)}` : c.avgGain.toFixed(2))
+                  : <span className="text-xs font-normal text-amber-700">идёт калибровка</span>}
+              </td>
+              <td className="px-3 py-2 text-right tabular-nums text-neutral-500 hidden sm:table-cell">
+                {c.members}
+                {c.counted < c.members && (
+                  <span className="text-neutral-400"> (в счёте {c.counted})</span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+export default function WeeklyPage() {
+  const { user } = useAuth()
+  const [exerciseId, setExerciseId] = useState<number | null>(null)
+  const [offset, setOffset] = useState(0)
+  const [tab, setTab] = useState<'absolute' | 'progress' | 'clubs'>('absolute')
+
+  const { data: exercises } = useQuery<PaginatedResponse<Exercise>>(
+    ['exercises', 'active'],
+    async () => (await api.get('/exercises', { params: { limit: 100 } })).data,
+    {
+      onSuccess: (d) => {
+        if (exerciseId !== null) return
+        const items = d.items.filter((e) => e.isActive)
+        const saved = Number(localStorage.getItem('lastExerciseId'))
+        setExerciseId((items.find((e) => e.id === saved) ?? items[0])?.id ?? null)
+      },
+    },
+  )
+
+  const { data } = useQuery<WeeklyStandings>(
+    ['weekly', exerciseId, offset],
+    async () => (await api.get('/stats/weekly', { params: { exerciseId, offset } })).data,
+    { enabled: exerciseId !== null },
+  )
+
+  const items = (exercises?.items ?? []).filter((e) => e.isActive)
+
+  return (
+    <MainLayout>
+      <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-neutral-900 mb-1">
+        Соревнование недели
+      </h1>
+      <p className="text-sm text-neutral-600 mb-5">
+        Записываться никуда не нужно: в зачёт автоматически идёт ваш лучший подход за неделю.
+      </p>
+
+      {items.length > 1 && (
+        <div className="flex flex-wrap gap-2 mb-4">
+          {items.map((ex) => (
+            <button
+              key={ex.id} type="button" onClick={() => setExerciseId(ex.id)}
+              className={`h-9 px-3.5 text-sm font-medium rounded-lg border transition ${
+                exerciseId === ex.id
+                  ? 'bg-primary-600 text-white border-primary-600'
+                  : 'bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-50'
+              }`}
+            >
+              {ex.name}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {data && (
+        <>
+          <div className="flex items-center justify-between gap-3 mb-4">
+            <button type="button" onClick={() => setOffset((o) => o - 1)}
+                    className="h-9 px-3 text-sm rounded-lg border border-neutral-200 bg-white hover:bg-neutral-50 transition">
+              ← Раньше
+            </button>
+            <div className="text-center">
+              <div className="text-sm font-semibold text-neutral-900">{data.week.label}</div>
+              <div className="text-xs text-neutral-500">
+                {data.week.isCurrent ? 'идёт сейчас' : 'завершена'}
+              </div>
+            </div>
+            <button type="button" onClick={() => setOffset((o) => Math.min(o + 1, 0))} disabled={offset >= 0}
+                    className="h-9 px-3 text-sm rounded-lg border border-neutral-200 bg-white hover:bg-neutral-50 transition disabled:opacity-40">
+              Позже →
+            </button>
+          </div>
+
+          {data.week.isCurrent && (
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 mb-4">
+              <WeekDeadline endsAt={data.week.endsAt} />
+            </div>
+          )}
+
+          <div className="flex border-b border-neutral-200 mb-3">
+            {([['absolute', 'Абсолют'], ['progress', 'Прогресс'], ['clubs', 'Клубы']] as const).map(([id, label]) => (
+              <button key={id} type="button" onClick={() => setTab(id)}
+                      className={`px-5 pb-2.5 pt-1 text-sm font-medium border-b-2 transition ${
+                        tab === id ? 'border-primary-600 text-primary-600' : 'border-transparent text-neutral-500 hover:text-neutral-900'
+                      }`}>
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <p className="text-xs text-neutral-500 mb-3">
+            {tab === 'absolute'
+              ? `По результату лучшего подхода (${unitLabel(data.exercise.measurement, 'long')}). Здесь выигрывает самый сильный.`
+              : tab === 'progress'
+              ? `По превышению своего обычного уровня — среднего из лучших результатов прошлых недель. Здесь у новичка те же шансы, что у ветерана. Нужно минимум ${data.calibrationWeeks} недели истории.`
+              : 'Место клуба — по среднему приросту его участников, а не по сумме: иначе большой клуб выигрывал бы численностью, а не тем, как занимались люди.'}
+          </p>
+
+          {tab !== 'clubs' && <TeamsScoreboard teams={data.teams} mode={tab} />}
+
+          <div className="rounded-xl border border-neutral-200 bg-white shadow-sm overflow-hidden">
+            {tab === 'clubs'
+              ? <ClubsTable rows={data.clubs} />
+              : <Table
+                  rows={tab === 'absolute' ? data.absolute : data.progress}
+                  mode={tab} meId={user?.id} teams={data.teams}
+                  empty={tab === 'progress' && data.calibrating.length > 0
+                    ? 'Зачёт по приросту ещё не начался: все, кто выступал на этой неделе, пока калибруются.'
+                    : 'На этой неделе ещё никто не записал подход.'}
+                />}
+          </div>
+
+          {tab === 'progress' && data.calibrating.length > 0 && (
+            <Calibrating
+              rows={data.calibrating} weeks={data.calibrationWeeks} meId={user?.id}
+              unit={unitLabel(data.exercise.measurement)}
+            />
+          )}
+
+          <p className="mt-4 text-xs text-neutral-500">
+            Нет вашего результата? Запишите подход на странице{' '}
+            <Link to="/log" className="text-primary-600 hover:underline">Записать</Link>.
+          </p>
+        </>
+      )}
+    </MainLayout>
+  )
+}

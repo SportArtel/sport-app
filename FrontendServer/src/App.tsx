@@ -4,21 +4,23 @@ import AuthPage from '@/pages/AuthPage'
 import AuthCallbackPage from '@/pages/AuthCallbackPage'
 import OnboardingPage from '@/pages/OnboardingPage'
 import TournamentsPage from '@/pages/TournamentsPage'
-import TournamentUpcomingPage from '@/pages/TournamentUpcomingPage'
-import TournamentActivePage from '@/pages/TournamentActivePage'
 import TournamentFinishedPage from '@/pages/TournamentFinishedPage'
-import TournamentParticipationPage from '@/pages/TournamentParticipationPage'
 import TopParticipantsPage from '@/pages/TopParticipantsPage'
+import StatsPage from '@/pages/StatsPage'
+import LogPage from '@/pages/LogPage'
+import HelpPage from '@/pages/HelpPage'
+import WeeklyPage from '@/pages/WeeklyPage'
+import ClubsPage from '@/pages/ClubsPage'
 import ProofViewPage from '@/pages/ProofViewPage'
 import ProfilePage from '@/pages/ProfilePage'
 import AdminLayout from '@/pages/admin/AdminLayout'
 import AdminDashboardPage from '@/pages/admin/AdminDashboardPage'
 import AdminTournamentsPage from '@/pages/admin/AdminTournamentsPage'
 import AdminTournamentDetailPage from '@/pages/admin/AdminTournamentDetailPage'
-import AdminTournamentNewPage from '@/pages/admin/AdminTournamentNewPage'
 import AdminUsersPage from '@/pages/admin/AdminUsersPage'
 import AdminUserDetailPage from '@/pages/admin/AdminUserDetailPage'
 import AdminExercisesPage from '@/pages/admin/AdminExercisesPage'
+import AdminClubsPage from '@/pages/admin/AdminClubsPage'
 import AdminModerationPage from '@/pages/admin/AdminModerationPage'
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
@@ -91,20 +93,29 @@ export default function App() {
         <Route path="/tournaments" element={
           <RequireOnboarded><TournamentsPage /></RequireOnboarded>
         } />
-        <Route path="/tournaments/:id/upcoming" element={
-          <RequireOnboarded><TournamentUpcomingPage /></RequireOnboarded>
-        } />
-        <Route path="/tournaments/:id/active" element={
-          <RequireOnboarded><TournamentActivePage /></RequireOnboarded>
-        } />
+        <Route path="/tournaments/:id/upcoming" element={<Navigate to="/weekly" replace />} />
+        <Route path="/tournaments/:id/active" element={<Navigate to="/weekly" replace />} />
+        <Route path="/tournaments/:id/participate" element={<Navigate to="/log" replace />} />
         <Route path="/tournaments/:id/finished" element={
           <RequireOnboarded><TournamentFinishedPage /></RequireOnboarded>
         } />
-        <Route path="/tournaments/:id/participate" element={
-          <RequireOnboarded><TournamentParticipationPage /></RequireOnboarded>
-        } />
         <Route path="/top" element={
           <RequireOnboarded><TopParticipantsPage /></RequireOnboarded>
+        } />
+        <Route path="/stats" element={
+          <RequireOnboarded><StatsPage /></RequireOnboarded>
+        } />
+        <Route path="/log" element={
+          <RequireOnboarded><LogPage /></RequireOnboarded>
+        } />
+        <Route path="/help" element={
+          <RequireOnboarded><HelpPage /></RequireOnboarded>
+        } />
+        <Route path="/weekly" element={
+          <RequireOnboarded><WeeklyPage /></RequireOnboarded>
+        } />
+        <Route path="/clubs" element={
+          <RequireOnboarded><ClubsPage /></RequireOnboarded>
         } />
         <Route path="/results/:resultId/proof" element={
           <RequireOnboarded><ProofViewPage /></RequireOnboarded>
@@ -117,15 +128,15 @@ export default function App() {
         <Route path="/admin" element={<RequireAdmin><AdminLayout /></RequireAdmin>}>
           <Route index element={<AdminDashboardPage />} />
           <Route path="tournaments" element={<AdminTournamentsPage />} />
-          <Route path="tournaments/new" element={<AdminTournamentNewPage />} />
           <Route path="tournaments/:id" element={<AdminTournamentDetailPage />} />
           <Route path="users" element={<AdminUsersPage />} />
           <Route path="users/:userId" element={<AdminUserDetailPage />} />
           <Route path="exercises" element={<AdminExercisesPage />} />
+          <Route path="clubs" element={<AdminClubsPage />} />
           <Route path="moderation" element={<AdminModerationPage />} />
         </Route>
 
-        <Route path="/" element={<Navigate to="/tournaments" replace />} />
+        <Route path="/" element={<Navigate to="/log" replace />} />
       </Routes>
     </BrowserRouter>
   )

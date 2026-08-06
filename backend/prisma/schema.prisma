@@ -27,6 +27,8 @@ enum TournamentStatus {
 enum ScoringMethod {
   SUM
   AVERAGE
+  DEVIATION_SUM
+  DEVIATION_AVG
 }
 
 enum VoteType {
@@ -45,6 +47,27 @@ enum AchievementType {
   SILVER
   BRONZE
   TEAM_CUP
+  CLUB_CUP
+}
+
+/// За какой зачёт дана награда. Без этого золото за силу и золото за прогресс
+/// неразличимы, а это принципиально разные достижения.
+enum AchievementCategory {
+  /// Топ-3 по лучшему результату — про силу.
+  ABSOLUTE
+  /// Топ-3 по приросту к своему уровню — про усилие.
+  PROGRESS
+  /// Победившая команда недели.
+  TEAM
+  /// Победивший клуб недели.
+  CLUB
+}
+
+/// Чем меряется упражнение. Подтягивания считаются повторениями, утренняя зарядка —
+/// минутами: заставлять её считать «повторения» бессмысленно.
+enum Measurement {
+  REPS
+  MINUTES
 }
 
 enum OutboxStatus {
@@ -84,6 +107,11 @@ model User {
   oauthIdentities  OauthIdentity[]
   refreshTokens    RefreshToken[]
   createdTournaments Tournament[]   @relation("CreatedBy")
+  createdSchedules   TournamentSchedule[] @relation("ScheduleCreatedBy")
+  workoutSets        WorkoutSet[]
+  createdClubs       Club[]               @relation("ClubCreatedBy")
+  clubMemberships    ClubMembership[]
+  weeklyTeams        WeeklyTeam[]
 
   @@unique([email])
   @@index([status])
@@ -125,19 +153,190 @@ model Role {
 // ---------------------------------------------------------------------------
 
 model Exercise {
-  id          Int       @id @default(autoincrement())
-  name        String    @unique @db.VarChar(128)
-  description String?   @db.Text
-  rules       String?   @db.Text
+  id          Int         @id @default(autoincrement())
+  name        String      @unique @db.VarChar(128)
+  description String?     @db.Text
+  rules       String?     @db.Text
+  /// Единица измерения результата. Лучший результат недели считается одинаково для обеих:
+  /// больше — лучше.
+  measurement Measurement @default(REPS)
   isActive    Boolean   @default(true) @map("is_active")
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz
   deletedAt   DateTime? @map("deleted_at") @db.Timestamptz
 
   tournaments Tournament[]
+  schedules   TournamentSchedule[]
+  workoutSets WorkoutSet[]
+  weeklyTeams WeeklyTeam[]
+  achievements Achievement[]
 
   @@index([isActive])
   @@map("exercises")
+}
+
+// ---------------------------------------------------------------------------
+// Дневник тренировок (личный, вне турниров)
+// ---------------------------------------------------------------------------
+
+/// Отдельный подход участника, снятый на видео.
+///
+/// Подходов в день может быть сколько угодно: 18, потом 16, потом 15 — это три записи.
+/// Видео обязательно у каждого: подход без доказательства нельзя ни зачесть в соревнование,
+/// ни оспорить.
+///
+/// В зачёт недели идёт ЛУЧШИЙ подход. Это правило само защищает от занижения уровня:
+/// лишние лёгкие подходы максимум не уменьшают, а занизить его можно только реально плохо
+/// выступив — что стоит очков в ту же неделю.
+model WorkoutSet {
+  id          Int      @id @default(autoincrement())
+  userId      Int      @map("user_id")
+  exerciseId  Int      @map("exercise_id")
+  /// Календарный день тренировки, без времени — по нему группируются подходы.
+  performedOn DateTime @map("performed_on") @db.Date
+  repetitions Int
+  note        String?  @db.VarChar(200)
+
+  videoUrl         String    @map("video_url") @db.Text
+  videoDurationSec Int?      @map("video_duration_sec")
+  videoUploadedAt  DateTime  @default(now()) @map("video_uploaded_at") @db.Timestamptz
+  /// Видео лучшего подхода недели хранится бессрочно, остальные подчищаются по сроку.
+  videoKeepUntil   DateTime? @map("video_keep_until") @db.Timestamptz
+  videoDeletedAt   DateTime? @map("video_deleted_at") @db.Timestamptz
+
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  exercise Exercise @relation(fields: [exerciseId], references: [id], onDelete: Restrict)
+
+  @@index([userId, exerciseId, performedOn])
+  @@index([exerciseId, performedOn])
+  @@index([videoKeepUntil])
+  @@map("workout_sets")
+}
+
+// ---------------------------------------------------------------------------
+// Недельные команды
+// ---------------------------------------------------------------------------
+
+/// Команда участника в недельном соревновании по упражнению.
+///
+/// Назначается в момент ПЕРВОГО подхода недели и больше не меняется. Как и в турнирах:
+/// человек не знает заранее, куда попадёт, поэтому не может уйти к тем, кто выигрывает,
+/// а живая таблица остаётся открытой без риска.
+///
+/// Состав балансируется жадно — в команду с меньшей суммой уровней.
+model WeeklyTeam {
+  id         Int      @id @default(autoincrement())
+  userId     Int      @map("user_id")
+  exerciseId Int      @map("exercise_id")
+  /// Ключ недели вида 2026-W32.
+  weekKey    String   @map("week_key") @db.VarChar(8)
+  /// 0 — синие, 1 — красные.
+  team       Int
+  /// Снимок уровня на момент назначения: по нему балансировались составы.
+  level      Decimal? @db.Decimal(6, 2)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  exercise Exercise @relation(fields: [exerciseId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, exerciseId, weekKey])
+  @@index([exerciseId, weekKey])
+  @@map("weekly_teams")
+}
+
+// ---------------------------------------------------------------------------
+// Клубы
+// ---------------------------------------------------------------------------
+
+/// Клуб — постоянная компания людей, а не секция по упражнению: вступаешь один раз
+/// и выступаешь за него во всех упражнениях сразу.
+model Club {
+  id          Int       @id @default(autoincrement())
+  name        String    @unique @db.VarChar(64)
+  description String?   @db.Text
+  /// Ссылки на ресурсы клуба: чат, канал, сайт. Формат [{ label, url }].
+  linksJson   Json?     @map("links_json")
+  city        String?   @db.VarChar(128)
+  logoUrl     String?   @map("logo_url") @db.Text
+  isOpen      Boolean   @default(true) @map("is_open")
+  createdBy   Int?      @map("created_by")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz
+
+  creator     User?             @relation("ClubCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
+  memberships ClubMembership[]
+
+  @@index([deletedAt])
+  @@map("clubs")
+}
+
+/// Членство участника в клубе по неделям.
+///
+/// Смена клуба вступает в силу со следующей недели: как только неделя началась, состав
+/// заморожен. Иначе можно было бы перебежать к лидеру в воскресенье вечером, увидев,
+/// кто выигрывает.
+///
+/// Отсутствие записи на неделю означает «без клуба» — это нормальное состояние,
+/// а не ошибка: человек может выступать только в общем зачёте.
+model ClubMembership {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  /// NULL — явный выход из клуба с этой недели. Без такой записи прошлое членство
+  /// продолжало бы действовать, потому что действующим считается последний выбор.
+  clubId    Int?     @map("club_id")
+  /// Ключ недели вида 2026-W32, с которой членство действует.
+  fromWeek  String   @map("from_week") @db.VarChar(8)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  club Club? @relation(fields: [clubId], references: [id], onDelete: Cascade)
+
+  /// Одно решение на неделю: повторный выбор до её начала правит существующее.
+  @@unique([userId, fromWeek])
+  @@index([clubId, fromWeek])
+  @@map("club_memberships")
+}
+
+// ---------------------------------------------------------------------------
+// Tournament schedules («конвейер»: сам создаёт следующий турнир)
+// ---------------------------------------------------------------------------
+
+model TournamentSchedule {
+  id              Int           @id @default(autoincrement())
+  /// Шаблон названия. Поддерживает подстановки {дата} и {период}.
+  title           String        @db.VarChar(200)
+  description     String?       @db.Text
+  exerciseId      Int           @map("exercise_id")
+  scoringMethod   ScoringMethod @default(DEVIATION_SUM) @map("scoring_method")
+  teamAName       String        @default("Команда A") @map("team_a_name") @db.VarChar(64)
+  teamBName       String        @default("Команда B") @map("team_b_name") @db.VarChar(64)
+  /// Через сколько дней повторять. 7 — еженедельно.
+  intervalDays    Int           @default(7) @map("interval_days")
+  /// Длительность турнира от старта до конца приёма результатов.
+  durationMinutes Int           @map("duration_minutes")
+  /// За сколько дней до старта создавать турнир, чтобы он успел повисеть анонсом.
+  createAheadDays Int           @default(7) @map("create_ahead_days")
+  /// Старт следующего турнира. Двигается вперёд после каждого создания.
+  nextStartAt     DateTime      @map("next_start_at") @db.Timestamptz
+  /// Конвейер работает, пока не остановлен вручную.
+  isActive        Boolean       @default(true) @map("is_active")
+  lastTournamentId Int?         @map("last_tournament_id")
+  lastRunAt       DateTime?     @map("last_run_at") @db.Timestamptz
+  createdBy       Int?          @map("created_by")
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt       DateTime?     @map("deleted_at") @db.Timestamptz
+
+  exercise Exercise @relation(fields: [exerciseId], references: [id], onDelete: Restrict)
+  creator  User?    @relation("ScheduleCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@index([isActive, nextStartAt])
+  @@index([deletedAt])
+  @@map("tournament_schedules")
 }
 
 // ---------------------------------------------------------------------------
@@ -150,7 +349,7 @@ model Tournament {
   description         String?          @db.Text
   exerciseId          Int              @map("exercise_id")
   status              TournamentStatus @default(draft)
-  scoringMethod       ScoringMethod    @default(SUM) @map("scoring_method")
+  scoringMethod       ScoringMethod    @default(DEVIATION_SUM) @map("scoring_method")
   startAt             DateTime         @map("start_at") @db.Timestamptz
   endAt               DateTime         @map("end_at") @db.Timestamptz
   submissionOpenAt    DateTime         @map("submission_open_at") @db.Timestamptz
@@ -188,6 +387,11 @@ model Team {
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz
 
+  // Снимки подсчёта, фиксируются при завершении турнира (см. logics.md 2.4)
+  expectedScore Decimal? @map("expected_score") @db.Decimal(8, 2) // Σ вес × baseline
+  actualScore   Decimal? @map("actual_score")   @db.Decimal(8, 2) // Σ вес × финальные повторения
+  finalScore    Decimal? @map("final_score")    @db.Decimal(8, 2) // итог по режиму подсчёта
+
   tournament     Tournament    @relation("TournamentTeams", fields: [tournamentId], references: [id], onDelete: Cascade)
   participations Participation[]
   results        Result[]
@@ -209,6 +413,13 @@ model Participation {
   teamId       Int       @map("team_id")
   joinedAt     DateTime  @default(now()) @map("joined_at") @db.Timestamptz
   leftAt       DateTime? @map("left_at") @db.Timestamptz
+
+  // Снимок оценки уровня на момент вступления — больше не пересчитывается (см. logics.md 2.5).
+  // NULL у участий, созданных до перехода на автоматическое назначение команд.
+  baseline           Decimal? @db.Decimal(6, 2)                  // уровень: медиана последних результатов
+  assignmentBaseline Decimal? @map("assignment_baseline") @db.Decimal(6, 2) // прикидка силы для распределения
+  baselineN          Int      @default(0) @map("baseline_n")     // сколько прошлых замеров учтено
+  weight             Decimal  @default(0) @db.Decimal(4, 3)      // 1 — в зачёте, 0 — калибровка
 
   tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
   user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -233,6 +444,9 @@ model Result {
   teamId           Int       @map("team_id")
   repetitions      Int
   finalRepetitions Int       @map("final_repetitions")
+  // вес × (финальные повторения − baseline), с обрезкой по MAX_DEVIATION.
+  // Фиксируется при завершении турнира, до этого NULL.
+  deviation        Decimal?  @db.Decimal(7, 2)
   isVideoEdited    Boolean   @default(false) @map("is_video_edited")
   videoEditedAt    DateTime? @map("video_edited_at") @db.Timestamptz
   videoProvider    String?   @map("video_provider") @db.VarChar(50)
@@ -312,19 +526,28 @@ model Report {
 // ---------------------------------------------------------------------------
 
 model Achievement {
-  id           Int             @id @default(autoincrement())
-  userId       Int             @map("user_id")
-  tournamentId Int             @map("tournament_id")
+  id           Int                 @id @default(autoincrement())
+  userId       Int                 @map("user_id")
+  /// Турнирная награда. NULL у недельных — турниров больше нет.
+  tournamentId Int?                @map("tournament_id")
+  /// Неделя вида 2026-W32. NULL у старых турнирных наград.
+  weekKey      String?             @map("week_key") @db.VarChar(8)
+  /// Упражнение недельной награды: зачёты идут отдельно по каждому.
+  exerciseId   Int?                @map("exercise_id")
   type         AchievementType
-  awardedAt    DateTime        @default(now()) @map("awarded_at") @db.Timestamptz
-  metaJson     Json?           @map("meta_json")
+  category     AchievementCategory @default(ABSOLUTE)
+  awardedAt    DateTime            @default(now()) @map("awarded_at") @db.Timestamptz
+  metaJson     Json?               @map("meta_json")
 
-  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tournament Tournament? @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  exercise   Exercise?   @relation(fields: [exerciseId], references: [id], onDelete: SetNull)
 
   @@unique([userId, tournamentId, type])
+  @@unique([userId, weekKey, exerciseId, type, category])
   @@index([userId])
   @@index([tournamentId])
+  @@index([weekKey, exerciseId])
   @@map("achievements")
 }
 

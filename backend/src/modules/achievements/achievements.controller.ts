@@ -2,11 +2,19 @@ import type { FastifyRequest, FastifyReply, FastifyInstance } from 'fastify'
 import { Errors } from '../../common/http/errors.js'
 import { sendOk } from '../../common/http/reply.js'
 
-function toDto(a: { id: number; type: string; tournamentId: number; awardedAt: Date; metaJson: unknown }) {
+function toDto(a: {
+  id: number; type: string; category?: string
+  tournamentId: number | null; weekKey?: string | null; exerciseId?: number | null
+  awardedAt: Date; metaJson: unknown
+}) {
   return {
     id:           a.id,
     type:         a.type,
+    // Категория отвечает «за что»: золото за силу и золото за прогресс — разные награды.
+    category:     a.category ?? 'ABSOLUTE',
     tournamentId: a.tournamentId,
+    weekKey:      a.weekKey ?? null,
+    exerciseId:   a.exerciseId ?? null,
     awardedAt:    a.awardedAt.toISOString(),
     meta:         a.metaJson,
   }

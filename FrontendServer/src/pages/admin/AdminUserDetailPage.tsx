@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from 'react-query'
 import { api } from '@/lib/api'
@@ -31,6 +31,7 @@ export default function AdminUserDetailPage() {
   const [showBanModal, setShowBanModal] = useState(false)
   const [showDeleteModal, setShowDeleteModal] = useState(false)
   const [banReason, setBanReason] = useState('')
+  const avatarInputRef = useRef<HTMLInputElement>(null)
 
   const { data: user } = useQuery<AdminUserDetail>(['admin-user', userId], async () => {
     const res = await api.get(`/admin/users/${userId}`)
@@ -84,6 +85,53 @@ export default function AdminUserDetailPage() {
     { onSuccess: () => { queryClient.invalidateQueries(['admin-user', userId]); setShowDeleteModal(false) } },
   )
 
+  const [pasteHint, setPasteHint] = useState<string | null>(null)
+  const [avatarMenuOpen, setAvatarMenuOpen] = useState(false)
+
+  const avatarMut = useMutation(
+    async (file: Blob) => {
+      const formData = new FormData()
+      const name = file instanceof File ? file.name : `pasted-${Date.now()}.png`
+      formData.append('avatar', file, name)
+      await api.post(`/admin/users/${userId}/avatar`, formData)
+    },
+    {
+      onSuccess: () => {
+        setPasteHint(null)
+        setAvatarMenuOpen(false)
+        queryClient.invalidateQueries(['admin-user', userId])
+      },
+      onError: () => setPasteHint('Не удалось загрузить изображение'),
+    },
+  )
+
+  // Вставка из буфера работает только когда меню аватара открыто. Глобальный слушатель
+  // затирал бы аватарку от случайного Ctrl+V где угодно на странице.
+  useEffect(() => {
+    if (!avatarMenuOpen) return
+
+    const onPaste = (e: ClipboardEvent) => {
+      const item = Array.from(e.clipboardData?.items ?? []).find((i) => i.type.startsWith('image/'))
+      if (!item) {
+        setPasteHint('В буфере нет картинки')
+        return
+      }
+      const blob = item.getAsFile()
+      if (!blob) return
+      e.preventDefault()
+      setPasteHint('Загружаю…')
+      avatarMut.mutate(blob)
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setAvatarMenuOpen(false) }
+
+    document.addEventListener('paste', onPaste)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('paste', onPaste)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [avatarMenuOpen, userId])
+
   if (!user) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -118,8 +166,64 @@ export default function AdminUserDetailPage() {
         {/* Profile card */}
         <div className="rounded-xl border border-neutral-200 bg-white shadow-sm p-5">
           <div className="flex items-start gap-5">
-            <div className="h-24 w-24 rounded-full bg-neutral-200 flex items-center justify-center text-2xl font-semibold text-neutral-600 shrink-0">
-              {getInitials(user.displayName)}
+            <div className="relative shrink-0 group">
+              <button
+                type="button"
+                onClick={() => { setAvatarMenuOpen((v) => !v); setPasteHint(null) }}
+                disabled={avatarMut.isLoading}
+                title="Нажмите, чтобы выбрать файл, либо вставьте картинку из буфера (Ctrl+V)"
+                className="relative h-24 w-24 rounded-full overflow-hidden bg-neutral-200 flex items-center justify-center text-2xl font-semibold text-neutral-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:opacity-50"
+              >
+                {user.avatarUrl ? (
+                  <img src={user.avatarUrl} alt={user.displayName ?? ''} className="h-full w-full object-cover" />
+                ) : (
+                  getInitials(user.displayName)
+                )}
+                <div className="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition flex items-center justify-center">
+                  <svg className="h-7 w-7 text-white opacity-0 group-hover:opacity-100 transition" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M6.827 6.175A2.31 2.31 0 0 1 5.186 7.23c-.38.054-.757.112-1.134.175C2.999 7.58 2.25 8.507 2.25 9.574V18a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9.574c0-1.067-.75-1.994-1.802-2.169a47.865 47.865 0 0 0-1.134-.175 2.31 2.31 0 0 1-1.64-1.055l-.822-1.316a2.192 2.192 0 0 0-1.736-1.039 48.774 48.774 0 0 0-5.232 0 2.192 2.192 0 0 0-1.736 1.039l-.821 1.316Z" />
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M16.5 12.75a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0ZM18.75 10.5h.008v.008h-.008V10.5Z" />
+                  </svg>
+                </div>
+              </button>
+              <input
+                ref={avatarInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  if (file) avatarMut.mutate(file)
+                  e.target.value = ''
+                }}
+              />
+              {avatarMenuOpen && (
+                <div className="absolute left-0 top-full z-20 mt-2 w-56 rounded-xl border border-neutral-200 bg-white shadow-lg p-3">
+                  <p className="text-xs font-medium text-neutral-900 mb-2">Новый аватар</p>
+                  <button
+                    type="button"
+                    onClick={() => avatarInputRef.current?.click()}
+                    disabled={avatarMut.isLoading}
+                    className="w-full inline-flex items-center justify-center h-9 px-3 text-sm font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition disabled:opacity-50"
+                  >
+                    Выбрать файл
+                  </button>
+                  <div className="mt-2 rounded-lg border border-dashed border-neutral-300 bg-neutral-50 px-3 py-2.5 text-center">
+                    <p className="text-xs text-neutral-600">
+                      {avatarMut.isLoading
+                        ? 'Загрузка…'
+                        : pasteHint ?? <>Нажмите <kbd className="px-1 py-0.5 rounded bg-white border border-neutral-300 text-[10px]">Ctrl+V</kbd>, чтобы вставить картинку из буфера</>}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAvatarMenuOpen(false)}
+                    className="mt-2 w-full text-xs text-neutral-500 hover:text-neutral-900 transition"
+                  >
+                    Отмена
+                  </button>
+                </div>
+              )}
             </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-3">

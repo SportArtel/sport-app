@@ -3,6 +3,7 @@ import { Errors } from '../../common/http/errors.js'
 import { sendOk, sendCreated } from '../../common/http/reply.js'
 import * as repo from './results.repo.js'
 import { saveAndConvertVideo, getVideoUrl, deleteVideo } from '../../services/video.service.js'
+import { computeBaseline, lockTournament, pickTeamForJoin } from '../../services/scoring.service.js'
 
 type VideoInput = {
   provider?: string; externalId?: string; url?: string
@@ -51,24 +52,15 @@ export async function getResultById(this: FastifyInstance, request: FastifyReque
   })
 }
 
-export async function submitResult(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string }; Body: { repetitions: number; video?: VideoInput } }>, reply: FastifyReply) {
-  const tournamentId = parseInt(request.params.tournamentId, 10)
-  const payload      = request.user as { sub: number }
-  const t = await this.prisma.tournament.findFirst({ where: { id: tournamentId, deletedAt: null } })
-  if (!t) return Errors.TOURNAMENT_NOT_FOUND(reply)
-  if (t.status !== 'active') return Errors.TOURNAMENT_IMMUTABLE(reply)
-  const now = new Date()
-  if (now < t.submissionOpenAt || now > t.submissionCloseAt) return Errors.SUBMISSION_WINDOW_CLOSED(reply)
-  const p = await this.prisma.participation.findUnique({ where: { tournamentId_userId: { tournamentId, userId: payload.sub } } })
-  if (!p || p.leftAt) return Errors.NOT_PARTICIPATING(reply)
-  const existing = await repo.findResultByParticipation(this.prisma, p.id)
-  if (existing) return Errors.RESULT_ALREADY_SUBMITTED(reply)
-  const r = await repo.createResult(this.prisma, {
-    tournamentId, participationId: p.id, userId: payload.sub, teamId: p.teamId,
-    repetitions: request.body.repetitions,
-    ...(request.body.video ? videoFields(request.body.video) : {}),
-  })
-  return sendCreated(reply, toResultDto(r))
+/**
+ * Отправка результата в турнир закрыта.
+ *
+ * Турниры больше не проводятся: соревнование считается по неделям автоматически, а результат
+ * недели складывается из записанных подходов. Эндпоинт оставлен, чтобы старые клиенты получали
+ * внятную причину, а не 404, и знали, куда идти.
+ */
+export async function submitResult(this: FastifyInstance, _request: FastifyRequest, reply: FastifyReply) {
+  return Errors.TOURNAMENTS_RETIRED(reply)
 }
 
 export async function getMyResult(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string } }>, reply: FastifyReply) {

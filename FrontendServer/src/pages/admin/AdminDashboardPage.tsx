@@ -75,12 +75,6 @@ export default function AdminDashboardPage() {
         <div className="rounded-xl border border-neutral-200 bg-white shadow-sm p-5">
           <h2 className="text-base font-semibold text-neutral-900 mb-4">Быстрые действия</h2>
           <div className="flex flex-wrap gap-3">
-            <Link to="/admin/tournaments/new" className="inline-flex items-center gap-2 h-10 px-4 rounded-lg bg-primary-600 text-white text-sm font-medium hover:bg-primary-700 transition">
-              <svg className="h-4 w-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-              </svg>
-              Создать турнир
-            </Link>
             <Link to="/admin/exercises" className="inline-flex items-center gap-2 h-10 px-4 rounded-lg border border-neutral-200 bg-white text-neutral-900 text-sm font-medium hover:bg-neutral-50 transition">
               <svg className="h-4 w-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />

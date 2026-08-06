@@ -1,5 +1,15 @@
 import type { PrismaClient } from '@prisma/client'
+import { finishTournament } from '../services/tournamentFinish.service.js'
+import { awardWeek } from '../services/weeklyAwards.service.js'
+import { weekKey } from '../services/week.service.js'
 
+/**
+ * Досматривает последние турниры до конца.
+ *
+ * Новые турниры не создаются: соревнование считается по неделям автоматически. Планировщик
+ * остался только чтобы корректно завершить те, что ещё идут, — обрывать их на полуслове
+ * значит потерять результаты людей.
+ */
 export async function runTournamentScheduler(prisma: PrismaClient): Promise<void> {
   const now = new Date()
 
@@ -14,28 +24,31 @@ export async function runTournamentScheduler(prisma: PrismaClient): Promise<void
 
   // active → finished (when endAt is reached)
   const toFinish = await prisma.tournament.findMany({
-    where: { status: 'active', endAt: { lte: now }, deletedAt: null },
-    include: { teams: true },
+    where:  { status: 'active', endAt: { lte: now }, deletedAt: null },
+    select: { id: true, title: true },
   })
   for (const t of toFinish) {
-    const results = await prisma.result.findMany({ where: { tournamentId: t.id } })
+    // Тот же код, что и при ручном завершении администратором: подсчёт с гандикапом
+    // и начисление наград. Раньше здесь была своя урезанная копия без наград.
+    const score = await finishTournament(prisma, t.id, now)
+    console.log(
+      `Tournament ${t.id} "${t.title}" → finished`,
+      score ? `(winner: ${score.winnerTeamId ?? 'ничья'}, метод: ${score.appliedMethod})` : '',
+    )
+  }
+}
 
-    let winnerTeamId: number | null = null
-    if (t.teams.length === 2) {
-      const scores = t.teams.map((team) => {
-        const teamResults = results.filter((r) => r.teamId === team.id)
-        const sum = teamResults.reduce((a, r) => a + r.finalRepetitions, 0)
-        const avg = teamResults.length ? sum / teamResults.length : 0
-        return { teamId: team.id, score: t.scoringMethod === 'SUM' ? sum : avg }
-      })
-      scores.sort((a, b) => b.score - a.score)
-      if (scores[0].score > 0) winnerTeamId = scores[0].teamId
-    }
-
-    await prisma.tournament.update({
-      where: { id: t.id },
-      data: { status: 'finished', finishedAt: now, winnerTeamId },
-    })
-    console.log(`Tournament ${t.id} "${t.title}" → finished`)
+/**
+ * Закрытие недели: начисление наград за только что завершившуюся неделю.
+ *
+ * Награждаем прошлую неделю, а не текущую: текущая ещё идёт, и её итоги могут измениться
+ * до воскресного вечера. Начисление идемпотентно, поэтому повторные прогоны безопасны —
+ * это важнее точного попадания в момент, чем разовый запуск ровно в полночь.
+ */
+export async function runWeeklyAwards(prisma: PrismaClient, now = new Date()): Promise<void> {
+  const lastWeek = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
+  const { week, granted } = await awardWeek(prisma, lastWeek)
+  if (granted.length > 0) {
+    console.log(`Week ${week}: awarded ${granted.length} achievement(s)`)
   }
 }

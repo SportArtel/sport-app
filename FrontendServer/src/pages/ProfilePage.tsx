@@ -238,11 +238,15 @@ export default function ProfilePage() {
     `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=0284c7&color=fff&size=112`
 
   const achievementList = achievements?.items ?? []
-  const gold = achievementList.filter((a) => a.type === 'GOLD').length
-  const silver = achievementList.filter((a) => a.type === 'SILVER').length
-  const bronze = achievementList.filter((a) => a.type === 'BRONZE').length
-  const teamCup = achievementList.filter((a) => a.type === 'TEAM_CUP').length
-  const hasAwards = gold > 0 || silver > 0 || bronze > 0 || teamCup > 0
+  // Медали считаем по лигам: золото за силу и золото за прогресс — разные достижения,
+  // и человек должен видеть, за что именно он их получил.
+  const count = (type: string, category?: string) =>
+    achievementList.filter((a) => a.type === type && (!category || (a.category ?? 'ABSOLUTE') === category)).length
+  const absolute = { gold: count('GOLD', 'ABSOLUTE'), silver: count('SILVER', 'ABSOLUTE'), bronze: count('BRONZE', 'ABSOLUTE') }
+  const progress = { gold: count('GOLD', 'PROGRESS'), silver: count('SILVER', 'PROGRESS'), bronze: count('BRONZE', 'PROGRESS') }
+  const teamCup = count('TEAM_CUP')
+  const clubCup = count('CLUB_CUP')
+  const hasAwards = achievementList.length > 0
 
   return (
     <MainLayout userName={displayName} userAvatar={avatarSrc}>
@@ -319,23 +323,49 @@ export default function ProfilePage() {
         <h2 className="text-lg sm:text-xl font-semibold text-neutral-900 mb-4">Достижения</h2>
 
         {hasAwards ? (
-          <div className="grid grid-cols-4 gap-3 sm:gap-4">
-            {[
-              { icon: '🥇', count: gold, label: 'Золото' },
-              { icon: '🥈', count: silver, label: 'Серебро' },
-              { icon: '🥉', count: bronze, label: 'Бронза' },
-              { icon: '🏆', count: teamCup, label: 'Кубки' },
-            ].map((a) => (
-              <div key={a.label} className="flex flex-col items-center gap-1 py-3 rounded-xl bg-neutral-50 border border-neutral-100">
-                <span className="text-3xl sm:text-4xl">{a.icon}</span>
-                <span className="text-lg font-bold text-neutral-900 tabular-nums">{a.count}</span>
-                <span className="text-xs text-neutral-500">{a.label}</span>
+          <div className="space-y-4">
+            {([
+              ['Сила', 'топ-3 недели по лучшему результату', absolute],
+              ['Прогресс', 'топ-3 недели по приросту к своему уровню', progress],
+            ] as const).map(([title, hint, m]) => (
+              <div key={title}>
+                <div className="flex items-baseline gap-2 mb-2">
+                  <span className="text-sm font-medium text-neutral-900">{title}</span>
+                  <span className="text-xs text-neutral-500">{hint}</span>
+                </div>
+                <div className="grid grid-cols-3 gap-3">
+                  {[['🥇', m.gold, 'Золото'], ['🥈', m.silver, 'Серебро'], ['🥉', m.bronze, 'Бронза']].map(
+                    ([icon, c, label]) => (
+                      <div key={String(label)} className="flex flex-col items-center gap-1 py-3 rounded-xl bg-neutral-50 border border-neutral-100">
+                        <span className="text-2xl sm:text-3xl">{icon}</span>
+                        <span className="text-lg font-bold text-neutral-900 tabular-nums">{c}</span>
+                        <span className="text-xs text-neutral-500">{label}</span>
+                      </div>
+                    ))}
+                </div>
               </div>
             ))}
+
+            <div>
+              <div className="text-sm font-medium text-neutral-900 mb-2">Кубки</div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="flex flex-col items-center gap-1 py-3 rounded-xl bg-neutral-50 border border-neutral-100">
+                  <span className="text-2xl sm:text-3xl">🏆</span>
+                  <span className="text-lg font-bold text-neutral-900 tabular-nums">{teamCup}</span>
+                  <span className="text-xs text-neutral-500">Команда недели</span>
+                </div>
+                <div className="flex flex-col items-center gap-1 py-3 rounded-xl bg-neutral-50 border border-neutral-100">
+                  <span className="text-2xl sm:text-3xl">🎖</span>
+                  <span className="text-lg font-bold text-neutral-900 tabular-nums">{clubCup}</span>
+                  <span className="text-xs text-neutral-500">Клуб</span>
+                </div>
+              </div>
+            </div>
           </div>
         ) : (
           <p className="text-sm text-neutral-500 text-center py-6">
-            Вы ещё не получили ни одной награды. Участвуйте в турнирах!
+            Наград пока нет. Записывайте подходы — медали начисляются автоматически
+            в конце недели, отдельно за силу и за прогресс.
           </p>
         )}
       </div>
