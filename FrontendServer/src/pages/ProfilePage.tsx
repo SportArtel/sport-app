@@ -294,7 +294,12 @@ export default function ProfilePage() {
             <div className="mt-1 flex flex-wrap items-center justify-center sm:justify-start gap-x-4 gap-y-1 text-sm text-neutral-500">
               {user.city && <span>📍 {user.city}</span>}
               {user.age && <span>{user.age} лет</span>}
-              <span>Рейтинг: {user.rating ?? 0}</span>
+              {/* Подпись явная: «Рейтинг: 12» сам по себе не говорит, откуда взялось число
+                  и как на него повлиять. */}
+              <span title="Золото — 5 очков, серебро — 4, бронза — 3, кубок — 1. Отдельно за силу и за прогресс.">
+                Рейтинг: <b className="text-neutral-900">{user.rating ?? 0}</b>
+                <span className="text-neutral-400"> — очки за награды</span>
+              </span>
             </div>
             <div className="mt-4 flex gap-2 justify-center sm:justify-start flex-wrap">
               <button

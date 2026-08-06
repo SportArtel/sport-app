@@ -15,7 +15,14 @@ export const AVATARS_DIR = join(BASE_UPLOADS, '..', 'avatars')
 // DTOs
 // ---------------------------------------------------------------------------
 
-export function toOwnProfileDto(user: UserRow, role: string) {
+/**
+ * Рейтинг приходит аргументом, а не берётся из user.rating.
+ *
+ * Колонка rating в базе осталась от старой схемы и никогда не заполнялась — из-за этого
+ * в профиле стоял ноль, пока на странице «Топ» у того же человека были десятки очков.
+ * Считаем рейтинг там же, где и для «Топа», чтобы две страницы не могли разойтись.
+ */
+export function toOwnProfileDto(user: UserRow, role: string, rating: number) {
   return {
     id:          user.id,
     role,
@@ -24,12 +31,12 @@ export function toOwnProfileDto(user: UserRow, role: string) {
     avatarUrl:   user.avatarUrl,
     city:        user.city,
     age:         user.age,
-    rating:      user.rating,
+    rating,
     createdAt:   user.createdAt.toISOString(),
   }
 }
 
-export function toPublicProfileDto(user: UserRow) {
+export function toPublicProfileDto(user: UserRow, rating: number) {
   if (user.deletedAt) {
     return {
       id:          user.id,
@@ -43,7 +50,7 @@ export function toPublicProfileDto(user: UserRow) {
     id:          user.id,
     displayName: user.fullName,
     avatarUrl:   user.avatarUrl,
-    rating:      user.rating,
+    rating,
   }
 }
 

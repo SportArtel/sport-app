@@ -1,6 +1,6 @@
 import type { FastifyRequest, FastifyReply, FastifyInstance } from 'fastify'
 import { Errors } from '../../common/http/errors.js'
-import { AWARD_POINTS } from '../../services/weeklyAwards.service.js'
+import { pointsForAward, ratingsFor } from '../../services/weeklyAwards.service.js'
 import { sendOk } from '../../common/http/reply.js'
 import * as repo from './users.repo.js'
 import * as svc from './users.service.js'
@@ -19,7 +19,8 @@ export async function getMe(
 
   if (!user) return Errors.UNAUTHORIZED(reply)
 
-  return sendOk(reply, svc.toOwnProfileDto(user, payload.role))
+  const rating = (await ratingsFor(this.prisma, [user.id])).get(user.id) ?? 0
+  return sendOk(reply, svc.toOwnProfileDto(user, payload.role, rating))
 }
 
 // ---------------------------------------------------------------------------
@@ -51,7 +52,8 @@ export async function patchMe(
 
   const user = await repo.updateUser(this.prisma, payload.sub, data)
 
-  return sendOk(reply, svc.toOwnProfileDto(user, payload.role))
+  const rating = (await ratingsFor(this.prisma, [user.id])).get(user.id) ?? 0
+  return sendOk(reply, svc.toOwnProfileDto(user, payload.role, rating))
 }
 
 // ---------------------------------------------------------------------------
@@ -68,7 +70,8 @@ export async function uploadAvatar(
   const result = await svc.storeAvatarUpload(this.prisma, request, payload.sub)
   if ('error' in result) return Errors.VALIDATION_ERROR(reply, result.error)
 
-  return sendOk(reply, svc.toOwnProfileDto(result.user, payload.role))
+  const rating = (await ratingsFor(this.prisma, [result.user.id])).get(result.user.id) ?? 0
+  return sendOk(reply, svc.toOwnProfileDto(result.user, payload.role, rating))
 }
 
 // ---------------------------------------------------------------------------
@@ -125,11 +128,13 @@ export async function getTopUsers(
     const n = row._count._all
     const league = row.category === 'PROGRESS' ? entry.progress : entry.absolute
 
-    if (row.type === 'GOLD')   { league.gold += n;   entry.points += n * (AWARD_POINTS[`${row.category}:GOLD`] ?? 0) }
-    if (row.type === 'SILVER') { league.silver += n; entry.points += n * (AWARD_POINTS[`${row.category}:SILVER`] ?? 0) }
-    if (row.type === 'BRONZE') { league.bronze += n; entry.points += n * (AWARD_POINTS[`${row.category}:BRONZE`] ?? 0) }
-    if (row.type === 'TEAM_CUP') { entry.teamCup += n; entry.points += n * (AWARD_POINTS['TEAM:TEAM_CUP'] ?? 1) }
-    if (row.type === 'CLUB_CUP') { entry.clubCup += n; entry.points += n * (AWARD_POINTS['CLUB:CLUB_CUP'] ?? 1) }
+    if (row.type === 'GOLD')     league.gold   += n
+    if (row.type === 'SILVER')   league.silver += n
+    if (row.type === 'BRONZE')   league.bronze += n
+    if (row.type === 'TEAM_CUP') entry.teamCup += n
+    if (row.type === 'CLUB_CUP') entry.clubCup += n
+    // Очки — общей функцией: профиль считает ими же, и разойтись две страницы не могут.
+    entry.points += n * pointsForAward(row.type, row.category)
 
     userMap.set(row.userId, entry)
   }
@@ -180,5 +185,6 @@ export async function getUserById(
   const user = await repo.findUserById(this.prisma, id)
   if (!user) return Errors.USER_NOT_FOUND(reply)
 
-  return sendOk(reply, svc.toPublicProfileDto(user))
+  const rating = (await ratingsFor(this.prisma, [user.id])).get(user.id) ?? 0
+  return sendOk(reply, svc.toPublicProfileDto(user, rating))
 }

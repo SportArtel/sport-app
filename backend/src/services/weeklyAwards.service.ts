@@ -36,6 +36,33 @@ export type AwardPlan = {
   who: string
 }
 
+/** Очки за одну награду. Единственное место, где это знание живёт. */
+export function pointsForAward(type: AchievementType, category: AchievementCategory): number {
+  return AWARD_POINTS[`${category}:${type}`] ?? 0
+}
+
+/**
+ * Рейтинг — сумма очков за все награды человека.
+ *
+ * Считается запросом, а не хранится в колонке: хранимое значение надо поддерживать в
+ * актуальном состоянии при каждом начислении, и стоит один раз это забыть — как оно
+ * начинает тихо врать. Наград на человека десятки, так что считать дешевле, чем чинить.
+ */
+export async function ratingsFor(prisma: PrismaClient, userIds: number[]): Promise<Map<number, number>> {
+  const result = new Map<number, number>(userIds.map((id) => [id, 0]))
+  if (userIds.length === 0) return result
+
+  const rows = await prisma.achievement.groupBy({
+    by:     ['userId', 'type', 'category'],
+    where:  { userId: { in: userIds } },
+    _count: { _all: true },
+  })
+  for (const r of rows) {
+    result.set(r.userId, (result.get(r.userId) ?? 0) + r._count._all * pointsForAward(r.type, r.category))
+  }
+  return result
+}
+
 /** Что должно быть начислено за неделю по упражнению. */
 export async function planWeeklyAwards(
   prisma: PrismaClient,
