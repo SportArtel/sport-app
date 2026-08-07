@@ -32,8 +32,14 @@ const AUDIO_BITRATE = 64_000
 const CAPTURE_FPS = 30
 /** Как часто проверяем, что обработка вообще движется. */
 const STALL_TICK_MS = 500
-/** Сколько ждём, прежде чем признать её застрявшей и отдать оригинал. */
+/**
+ * Сколько ждём при ОТКРЫТОЙ вкладке, прежде чем признать обработку застрявшей.
+ * Свёрнутую вкладку ждём сколько угодно: там простой ожидаем и умеем его пережить.
+ */
 const STALL_LIMIT_MS = 15_000
+
+/** Причина в CompressResult, когда человек выбрал другой файл, не дождавшись первого. */
+export const CANCELLED = 'отменено'
 
 export type CompressResult = {
   /** Что отправлять. При неудаче — исходный файл. */
@@ -43,6 +49,14 @@ export type CompressResult = {
   originalSize: number
   /** Почему не сжали — для подписи в интерфейсе. */
   reason?: string
+  /** Сколько обработка простояла: свёрнутая вкладка, затык декодера. Для диагностики. */
+  pausedMs: number
+}
+
+export type CompressOptions = {
+  onProgress?: (percent: number) => void
+  /** Отмена: человек выбрал другой файл, пока шло сжатие предыдущего. */
+  signal?: AbortSignal
 }
 
 export function canCompressVideo(): boolean {
@@ -77,13 +91,34 @@ function evenSize(width: number, height: number): { w: number; h: number } {
   }
 }
 
+type WakeLockLike = { release: () => Promise<void> }
+
+/**
+ * Держим экран включённым: обработка идёт в реальном времени, а телефон гасит экран через
+ * полминуты бездействия — и вместе с экраном встаёт вся отрисовка.
+ */
+async function requestWakeLock(): Promise<WakeLockLike | null> {
+  try {
+    const nav = navigator as Navigator & {
+      wakeLock?: { request: (type: 'screen') => Promise<WakeLockLike> }
+    }
+    return (await nav.wakeLock?.request('screen')) ?? null
+  } catch {
+    return null
+  }
+}
+
 export async function compressVideo(
   file: File,
-  onProgress?: (percent: number) => void,
+  options: CompressOptions = {},
 ): Promise<CompressResult> {
-  const fallback = (reason: string): CompressResult =>
-    ({ file, compressed: false, originalSize: file.size, reason })
+  const { onProgress, signal } = options
+  let pausedMs = 0
 
+  const fallback = (reason: string): CompressResult =>
+    ({ file, compressed: false, originalSize: file.size, reason, pausedMs })
+
+  if (signal?.aborted) return fallback(CANCELLED)
   if (!canCompressVideo()) return fallback('браузер не поддерживает сжатие')
   const mimeType = pickMimeType()
   if (!mimeType) return fallback('нет подходящего кодека')
@@ -95,11 +130,20 @@ export async function compressVideo(
   video.preload = 'auto'
 
   let audioCtx: AudioContext | null = null
+  let stream: MediaStream | null = null
+  let recorder: MediaRecorder | null = null
+  let wakeLock: WakeLockLike | null = null
+  let onVisibility: (() => void) | null = null
+  // Цикл отрисовки вызывает сам себя, поэтому останавливать его надо снаружи — в том числе
+  // когда обработку отменили: иначе он продолжит крутиться на файле, у которого уже нет src,
+  // и будет дёргать onProgress поверх следующего выбранного ролика.
+  let stopped = false
 
   try {
     await new Promise<void>((resolve, reject) => {
       video.onloadedmetadata = () => resolve()
       video.onerror = () => reject(new Error('не удалось прочитать файл'))
+      signal?.addEventListener('abort', () => reject(new Error(CANCELLED)), { once: true })
     })
 
     if (!video.videoWidth || !video.videoHeight) return fallback('не удалось прочитать размер кадра')
@@ -115,7 +159,7 @@ export async function compressVideo(
     // Кадры подаём вручную: captureStream(fps) опрашивает канву сам и склеивает кадры —
     // на замере из 180 кадров источника в запись попадало 92, то есть ролик получался вдвое
     // дёрганее оригинала. С captureStream(0) записывается ровно то, что мы нарисовали.
-    let stream = canvas.captureStream(0)
+    stream = canvas.captureStream(0)
     let frameTrack = stream.getVideoTracks()[0] as MediaStreamTrack & { requestFrame?: () => void }
     if (typeof frameTrack?.requestFrame !== 'function') {
       // Браузер не умеет ручную подачу — возвращаемся к опросу по таймеру.
@@ -139,16 +183,17 @@ export async function compressVideo(
       // Без звука сжатие всё равно полезнее, чем отправка оригинала.
     }
 
-    const recorder = new MediaRecorder(stream, {
+    const rec = new MediaRecorder(stream, {
       mimeType,
       videoBitsPerSecond: VIDEO_BITRATE,
       audioBitsPerSecond: AUDIO_BITRATE,
     })
+    recorder = rec
     const chunks: BlobPart[] = []
-    recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data) }
-    const recorded = new Promise<void>((resolve) => { recorder.onstop = () => resolve() })
+    rec.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data) }
+    const recorded = new Promise<void>((resolve) => { rec.onstop = () => resolve() })
 
-    recorder.start(1000)
+    rec.start(1000)
 
     try {
       await video.play()
@@ -163,10 +208,12 @@ export async function compressVideo(
       try {
         await video.play()
       } catch {
-        recorder.stop()
+        rec.stop()
         return fallback('браузер не дал воспроизвести файл')
       }
     }
+
+    wakeLock = await requestWakeLock()
 
     // Кадры рисуем по мере их появления. requestVideoFrameCallback даёт настоящие кадры
     // видео; где его нет — идём по кадрам отрисовки, этого достаточно.
@@ -179,7 +226,6 @@ export async function compressVideo(
     const perSourceFrame = typeof withFrameCallback.requestVideoFrameCallback === 'function'
     const minFrameGap = perSourceFrame ? 0 : 1000 / CAPTURE_FPS
 
-    let stopped = false
     let lastFrameAt = -Infinity
     const draw = () => {
       if (stopped) return
@@ -195,29 +241,80 @@ export async function compressVideo(
     }
     draw()
 
-    // Ждём конца ролика, но с двумя страховками.
-    //
-    // Событие ended приходит не всегда, поэтому дублируем проверкой позиции. И главное:
-    // если человек свернёт браузер, воспроизведение встанет — а ожидание нет. Без датчика
-    // застоя обработка висела бы вечно, и записать подход стало бы невозможно вовсе.
+    // MediaRecorder пишет по стенным часам, а кадры ему подаём мы. Стоит подаче встать —
+    // свёрнутая вкладка, погасший экран, затык декодера — и в файл вклеивается застывший
+    // кадр ровно на длину простоя. Ровно так в присланных роликах появлялись «мёртвые»
+    // секунды в середине. Лечится только паузой самой записи: на паузе её часы стоят.
+    const pauseRecording = () => {
+      if (rec.state === 'recording') { try { rec.pause() } catch { /* не умеет — переживём */ } }
+    }
+    const resumeRecording = () => {
+      if (rec.state === 'paused') { try { rec.resume() } catch { /* см. выше */ } }
+    }
+
+    onVisibility = () => {
+      // Сворачивание ловим сразу, не дожидаясь тика сторожа: так в запись не попадёт
+      // даже полсекунды застывшей картинки.
+      if (document.hidden) { pauseRecording(); return }
+      // Системная блокировка экрана снимается при сворачивании — берём её заново.
+      requestWakeLock().then((w) => { if (w) wakeLock = w })
+      // Звуковой граф телефон усыпляет вместе со вкладкой, и сам он не просыпается:
+      // без этого дорожка после возврата останется пустой.
+      if (audioCtx?.state === 'suspended') audioCtx.resume().catch(() => {})
+      if (video.paused && !video.ended) video.play().catch(() => {})
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
+    // Ждём конца ролика. Единственный надёжный признак живой обработки — растущий
+    // currentTime: событие ended приходит не всегда, а свернуть браузер, погасить экран
+    // или принять звонок человек может как угодно.
     await new Promise<void>((resolve, reject) => {
       let seenTime = -1
       let stalledFor = 0
-      const finish = () => { clearInterval(guard); resolve() }
+      let guard: ReturnType<typeof setInterval> | null = null
+
+      function onAbort() { fail(new Error(CANCELLED)) }
+      const cleanup = () => {
+        if (guard) clearInterval(guard)
+        video.onended = null
+        signal?.removeEventListener('abort', onAbort)
+      }
+      function fail(e: Error) { cleanup(); reject(e) }
+      const finish = () => { cleanup(); resolve() }
+
+      signal?.addEventListener('abort', onAbort, { once: true })
       video.onended = finish
-      const guard = setInterval(() => {
+
+      guard = setInterval(() => {
         if (video.ended || video.currentTime >= video.duration - 0.05) return finish()
-        if (video.currentTime > seenTime) { seenTime = video.currentTime; stalledFor = 0; return }
-        stalledFor += STALL_TICK_MS
-        if (stalledFor >= STALL_LIMIT_MS) {
-          clearInterval(guard)
-          reject(new Error('обработка остановилась'))
+
+        if (video.currentTime > seenTime + 0.001) {
+          seenTime = video.currentTime
+          stalledFor = 0
+          resumeRecording()
+          return
         }
+
+        // Картинка стоит. Запись ставим на паузу в любом случае — это и есть защита от
+        // замирания в готовом ролике.
+        pauseRecording()
+        pausedMs += STALL_TICK_MS
+
+        // Свёрнутую вкладку ждём сколько угодно: человек вернётся, и обработка продолжится
+        // с того же места. Раньше пятнадцати секунд в фоне хватало, чтобы сжатие сдалось и
+        // на сервер уехал стомегабайтный оригинал — то есть ровно то, от чего мы уходим.
+        if (document.hidden) return
+
+        if (video.paused && !video.ended) video.play().catch(() => {})
+        stalledFor += STALL_TICK_MS
+        if (stalledFor >= STALL_LIMIT_MS) fail(new Error('обработка остановилась'))
       }, STALL_TICK_MS)
     })
 
     stopped = true
-    recorder.stop()
+    // Из паузы stop() отдаёт последний кусок не во всех браузерах — снимаем её сами.
+    resumeRecording()
+    rec.stop()
     await recorded
 
     const blob = new Blob(chunks, { type: mimeType.split(';')[0] })
@@ -228,10 +325,15 @@ export async function compressVideo(
     onProgress?.(100)
     const base = file.name.replace(/\.[^.]+$/, '')
     const out = new File([blob], `${base}.${extensionFor(mimeType)}`, { type: blob.type })
-    return { file: out, compressed: true, originalSize: file.size }
+    return { file: out, compressed: true, originalSize: file.size, pausedMs }
   } catch (err) {
     return fallback(err instanceof Error ? err.message : 'не удалось сжать')
   } finally {
+    stopped = true
+    if (onVisibility) document.removeEventListener('visibilitychange', onVisibility)
+    if (recorder && recorder.state !== 'inactive') { try { recorder.stop() } catch { /* уже мёртв */ } }
+    if (stream) for (const t of stream.getTracks()) t.stop()
+    wakeLock?.release().catch(() => {})
     URL.revokeObjectURL(url)
     video.removeAttribute('src')
     audioCtx?.close().catch(() => {})

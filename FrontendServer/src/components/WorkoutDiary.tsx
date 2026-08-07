@@ -1,13 +1,33 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from 'react-query'
-import { api } from '@/lib/api'
+import { api, ensureFreshAccessToken } from '@/lib/api'
 import { DiaryChart, StatTile } from '@/components/charts/Charts'
 import WeekDeadline, { weekTimeLeft } from '@/components/WeekDeadline'
 import type { WorkoutLog, Measurement } from '@/types'
 import { unitLabel } from '@/types'
-import { compressVideo, canCompressVideo, formatSize } from '@/lib/videoCompress'
+import { compressVideo, canCompressVideo, formatSize, CANCELLED } from '@/lib/videoCompress'
+import { reportClientEvent } from '@/lib/clientLog'
 
 const today = () => new Date().toISOString().slice(0, 10)
+
+/**
+ * Отправка идёт в две стадии, и вторая не видна человеку: после того как байты ушли, сервер
+ * ещё перекодирует ролик, не отвечая. Без разделения индикатор замирает на 99% с подписью
+ * «загрузка» — выглядит как повисшая страница, и её закрывают, теряя подход.
+ */
+type UploadPhase = 'idle' | 'uploading' | 'processing'
+
+function uploadErrorText(e: any): string {
+  if (e?.response?.data?.detail) return e.response.data.detail
+  if (e?.response?.status === 401) {
+    return 'Сессия истекла. Обновите страницу и войдите заново — видео останется выбранным.'
+  }
+  // Ответа нет вообще: оборвалась связь или браузер отменил запрос.
+  if (!e?.response) {
+    return 'Связь прервалась во время отправки. Видео никуда не делось — нажмите «Повторить отправку».'
+  }
+  return 'Не удалось сохранить подход'
+}
 
 /**
  * Подходы участника. Каждый подход — отдельная запись со своим видео: за день их может быть
@@ -30,6 +50,31 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
   // понимает, почему кнопка не нажимается, и жмёт её ещё раз.
   const [squeeze, setSqueeze] = useState<number | null>(null)
   const [videoInfo, setVideoInfo] = useState<{ saved: number; reason?: string } | null>(null)
+  const [phase, setPhase] = useState<UploadPhase>('idle')
+  const [done, setDone] = useState(false)
+  // Сжатие предыдущего файла надо уметь прервать: оно идёт в реальном времени, и если человек
+  // выбрал другой ролик, старая обработка не только жжёт батарею, но и перезапишет выбор.
+  const compressRef = useRef<AbortController | null>(null)
+
+  // Что происходило в момент, когда страница закрылась. Читаем из обработчика pagehide,
+  // поэтому держим в ссылке, а не в замыкании эффекта.
+  const liveRef = useRef({ phase, progress, size: 0 })
+  liveRef.current = { phase, progress, size: video?.size ?? 0 }
+
+  useEffect(() => {
+    const onHide = () => {
+      const s = liveRef.current
+      if (s.phase === 'idle') return
+      reportClientEvent('workout_upload_interrupted', {
+        phase: s.phase, percent: s.progress ?? -1, size: s.size,
+      })
+    }
+    window.addEventListener('pagehide', onHide)
+    return () => {
+      window.removeEventListener('pagehide', onHide)
+      compressRef.current?.abort()
+    }
+  }, [])
 
   const { data } = useQuery<WorkoutLog>(
     ['workouts', exerciseId],
@@ -45,20 +90,45 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
       form.append('performedOn', date)
       if (note.trim()) form.append('note', note.trim())
       form.append('video', video!, video!.name)
+      // Токен обновляем до отправки, а не после неудачи: иначе телефон отдаёт всё видео
+      // впустую и получает 401 на последнем байте.
+      await ensureFreshAccessToken()
       setProgress(0)
+      setPhase('uploading')
       await api.post('/me/workouts', form, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-        onUploadProgress: (e) => { if (e.total) setProgress(Math.round((e.loaded / e.total) * 100)) },
+        skipAuthRedirect: true,
+        onUploadProgress: (e) => {
+          if (!e.total) return
+          const percent = Math.round((e.loaded / e.total) * 100)
+          setProgress(percent)
+          // Байты кончились — дальше сервер молча перекодирует, и это самая долгая часть.
+          if (percent >= 100) setPhase('processing')
+        },
       })
     },
     {
       onSuccess: () => {
-        setReps(''); setNote(''); setVideo(null); setError(null)
+        setReps(''); setNote(''); setVideo(null); setError(null); setVideoInfo(null)
         if (fileRef.current) fileRef.current.value = ''
+        // Подтверждение держим на экране до следующего действия: человек только что смотрел
+        // на два индикатора подряд и должен увидеть, чем всё кончилось, а не пустую форму.
+        setDone(true)
         qc.invalidateQueries(['workouts', exerciseId])
       },
-      onError: (e: any) => setError(e.response?.data?.detail ?? 'Не удалось сохранить подход'),
-      onSettled: () => setProgress(null),
+      // Файл намеренно не сбрасываем: человек снял подход один раз, и терять его из-за
+      // оборвавшейся связи он не должен — форма остаётся готовой к повтору.
+      onError: (e: any) => {
+        setError(uploadErrorText(e))
+        reportClientEvent('workout_upload_failed', {
+          phase: liveRef.current.phase,
+          percent: liveRef.current.progress ?? -1,
+          size: video?.size ?? 0,
+          type: video?.type ?? '',
+          status: e?.response?.status ?? 0,
+          code: e?.response?.data?.code ?? e?.code ?? 'NO_RESPONSE',
+        })
+      },
+      onSettled: () => { setProgress(null); setPhase('idle') },
     },
   )
 
@@ -73,10 +143,29 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
-    setError(null)
+    setError(null); setDone(false)
     if (!reps || Number(reps) < 0) { setError('Введите количество повторений'); return }
     if (!video) { setError('К подходу нужно приложить видео'); return }
     save.mutate()
+  }
+
+  /**
+   * Выход из сжатия, если оно встало.
+   *
+   * Пока идёт обработка, кнопка «Записать подход» заблокирована — а сжатие идёт в реальном
+   * времени и зависит от того, отдаёт ли телефон кадры. Стоит ему их не отдать (свернули
+   * браузер, погас экран), и форма превращается в тупик: индикатор стоит, отправить нельзя,
+   * остаётся только уйти со страницы и снять подход заново. Такой тупик недопустим —
+   * оригинал всегда можно отправить как есть, это лишь дороже по трафику.
+   */
+  const skipCompression = () => {
+    compressRef.current?.abort()
+    compressRef.current = null
+    setSqueeze(null)
+    setVideoInfo({ saved: 0, reason: 'сжатие пропущено' })
+    reportClientEvent('video_compress_skipped', {
+      size: video?.size ?? 0, type: video?.type ?? '', percent: squeeze ?? -1,
+    })
   }
 
   const busy = save.isLoading || progress !== null || squeeze !== null
@@ -154,50 +243,98 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
                    onChange={async (e) => {
                      const f = e.target.files?.[0]
                      if (!f) return
-                     setError(null); setVideoInfo(null); setVideo(f)
+                     compressRef.current?.abort()
+                     const ctrl = new AbortController()
+                     compressRef.current = ctrl
+                     setError(null); setVideoInfo(null); setDone(false); setVideo(f)
                      if (!canCompressVideo()) return
                      setSqueeze(0)
-                     const res = await compressVideo(f, setSqueeze)
+                     const res = await compressVideo(f, { onProgress: setSqueeze, signal: ctrl.signal })
+                     // Пока шло сжатие, человек мог выбрать другой файл — его результат уже
+                     // в состоянии, и затирать его нельзя.
+                     if (ctrl.signal.aborted || res.reason === CANCELLED) return
+                     compressRef.current = null
                      setSqueeze(null)
                      setVideo(res.file)
                      setVideoInfo(res.compressed
                        ? { saved: res.originalSize - res.file.size }
                        : { saved: 0, reason: res.reason })
+                     // Запасной путь означает, что на сервер уедет оригинал — а это как раз
+                     // те десятки мегабайт, на которых отправка с телефона и обрывается.
+                     if (!res.compressed) {
+                       reportClientEvent('video_compress_fallback', {
+                         reason: res.reason ?? '', size: f.size, type: f.type, pausedMs: res.pausedMs,
+                       })
+                     }
                    }} />
           </div>
         </div>
 
+        {/* Шаг 1. Сжатие идёт на телефоне и занимает столько же, сколько длится ролик, —
+            без явной нумерации человек считает, что видео уже улетает на сервер. */}
         {squeeze !== null && (
-          <div className="mt-3 space-y-1">
-            <div className="flex justify-between text-xs text-neutral-500">
-              <span>Сжимаю видео на телефоне, чтобы не тратить ваш трафик…</span><span>{squeeze}%</span>
+          <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 space-y-1.5">
+            <div className="flex justify-between text-xs font-medium text-emerald-900">
+              <span>Шаг 1 из 2: сжимаю видео на телефоне</span><span>{squeeze}%</span>
             </div>
-            <div className="h-2 rounded-full bg-neutral-200 overflow-hidden">
+            <div className="h-2 rounded-full bg-emerald-200 overflow-hidden">
               <div className="h-full rounded-full bg-emerald-600 transition-all" style={{ width: `${squeeze}%` }} />
             </div>
-            <p className="text-xs text-neutral-400">
-              Идёт в реальном времени — примерно столько же, сколько длится ролик.
+            <p className="text-xs text-emerald-800">
+              Пожалуйста, не закрывайте браузер и не уходите со страницы — обработка идёт прямо
+              на телефоне и займёт примерно столько же, сколько длится ролик. Отправка начнётся
+              после неё, и её тоже нужно дождаться.
+            </p>
+            <button type="button" onClick={skipCompression}
+                    className="text-xs font-medium text-emerald-900 underline underline-offset-2">
+              Долго? Отправить без сжатия
+            </button>
+          </div>
+        )}
+
+        {/* Шаг 2. У отправки две половины, и вторая молчит: пока сервер перекодирует ролик,
+            индикатор стоит на 100% — без подписи это выглядит как зависшая страница. */}
+        {progress !== null && (
+          <div className="mt-3 rounded-lg border border-primary-200 bg-primary-50 px-3 py-2.5 space-y-1.5">
+            <div className="flex justify-between text-xs font-medium text-primary-900">
+              <span>Шаг 2 из 2: отправляю видео на сервер</span><span>{progress}%</span>
+            </div>
+            <div className="h-2 rounded-full bg-primary-200 overflow-hidden">
+              <div className={`h-full rounded-full bg-primary-600 transition-all ${phase === 'processing' ? 'animate-pulse' : ''}`}
+                   style={{ width: `${progress}%` }} />
+            </div>
+            <p className="text-xs text-primary-900">
+              {phase === 'processing'
+                ? 'Видео ушло, сервер его обрабатывает — обычно до минуты. Пожалуйста, не закрывайте страницу.'
+                : 'Пожалуйста, не закрывайте браузер до конца отправки.'}
             </p>
           </div>
         )}
 
-        {progress !== null && (
-          <div className="mt-3 space-y-1">
-            <div className="flex justify-between text-xs text-neutral-500">
-              <span>Загрузка и конвертация видео…</span><span>{progress}%</span>
-            </div>
-            <div className="h-2 rounded-full bg-neutral-200 overflow-hidden">
-              <div className="h-full rounded-full bg-primary-600 transition-all" style={{ width: `${progress}%` }} />
-            </div>
+        {done && (
+          <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5">
+            <p className="text-sm font-medium text-emerald-900">Видео успешно отправлено</p>
+            <p className="mt-0.5 text-xs text-emerald-800">
+              Подход записан — он уже в вашем дневнике и появится в ленте.
+            </p>
           </div>
         )}
 
         {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
 
-        <button type="submit" disabled={busy}
-                className="mt-4 h-10 px-4 text-sm font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 transition disabled:opacity-50">
-          {busy ? 'Сохраняю…' : 'Записать подход'}
-        </button>
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <button type="submit" disabled={busy}
+                  className="h-10 px-4 text-sm font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 transition disabled:opacity-50">
+            {busy ? 'Сохраняю…' : 'Записать подход'}
+          </button>
+          {/* Повтор без пересъёмки: файл после неудачной отправки остаётся выбранным. */}
+          {error && video && !busy && (
+            <button type="button" onClick={() => save.mutate()}
+                    className="h-10 px-4 text-sm font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition">
+              Повторить отправку
+            </button>
+          )}
+        </div>
       </form>
 
       {days.length > 0 && totals && (
