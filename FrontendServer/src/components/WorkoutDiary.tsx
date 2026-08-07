@@ -226,7 +226,7 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
                     className="h-10 px-4 text-sm font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition">
               {video ? 'Заменить видео' : 'Выбрать видео'}
             </button>
-            {video && squeeze === null && (
+            {video && squeeze === null && progress === null && (
               <span className="text-xs text-neutral-500">
                 {formatSize(video.size)}
                 {videoInfo && videoInfo.saved > 0 && (
@@ -270,6 +270,23 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
           </div>
         </div>
 
+        {/* Пауза между шагами. Сжатие запускается выбором файла, а отправка — кнопкой, потому
+            что до неё человек ещё вводит повторения. Без этой подсказки после сжатия непонятно,
+            закончилось ли что-то вообще и не потерялось ли видео. */}
+        {video && squeeze === null && progress === null && !done && (
+          <div className="mt-3 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2.5">
+            <p className="text-sm text-neutral-800">
+              Видео готово к отправке — {formatSize(video.size)}
+              {videoInfo && videoInfo.saved > 0 && `, сжали и сэкономили ${formatSize(videoInfo.saved)}`}
+              {videoInfo?.reason && `, отправим как есть: ${videoInfo.reason}`}.
+            </p>
+            <p className="mt-0.5 text-xs text-neutral-500">
+              Шаг 2 сам не начнётся. Проверьте количество повторений и нажмите «Записать подход» —
+              тогда видео пойдёт на сервер.
+            </p>
+          </div>
+        )}
+
         {/* Шаг 1. Сжатие идёт на телефоне и занимает столько же, сколько длится ролик, —
             без явной нумерации человек считает, что видео уже улетает на сервер. */}
         {squeeze !== null && (
@@ -282,8 +299,8 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
             </div>
             <p className="text-xs text-emerald-800">
               Пожалуйста, не закрывайте браузер и не уходите со страницы — обработка идёт прямо
-              на телефоне и займёт примерно столько же, сколько длится ролик. Отправка начнётся
-              после неё, и её тоже нужно дождаться.
+              на телефоне и займёт примерно столько же, сколько длится ролик. Сама она видео не
+              отправит: когда закончится, нажмите «Записать подход» — и пойдёт шаг 2.
             </p>
             <button type="button" onClick={skipCompression}
                     className="text-xs font-medium text-emerald-900 underline underline-offset-2">
@@ -325,7 +342,8 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <button type="submit" disabled={busy}
                   className="h-10 px-4 text-sm font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 transition disabled:opacity-50">
-            {busy ? 'Сохраняю…' : 'Записать подход'}
+            {/* Пока идёт сжатие, кнопка заблокирована — и должна сама объяснять, чего ждёт. */}
+            {squeeze !== null ? 'Сжимаю видео…' : busy ? 'Отправляю…' : 'Записать подход'}
           </button>
           {/* Повтор без пересъёмки: файл после неудачной отправки остаётся выбранным. */}
           {error && video && !busy && (
