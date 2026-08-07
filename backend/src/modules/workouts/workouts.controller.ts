@@ -133,7 +133,10 @@ export async function createMyWorkoutSet(this: FastifyInstance, request: Fastify
   })
 
   try {
-    const meta = JSON.parse(await saveAndConvertVideo(file, created.id))
+    const meta = await saveAndConvertVideo(file, created.id)
+    // Отправка с телефона обрывается на молчаливом ожидании ответа, поэтому в логе нужны
+    // обе половины: сколько шло тело запроса и сколько после этого работал ffmpeg.
+    request.log.info({ workoutSetId: created.id, ...meta.stats }, 'Workout video processed')
     const saved = await this.prisma.workoutSet.update({
       where: { id: created.id },
       data:  { videoUrl: getVideoUrl(meta.fileName), videoDurationSec: meta.durationSec },

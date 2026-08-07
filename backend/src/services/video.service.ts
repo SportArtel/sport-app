@@ -14,6 +14,31 @@ const UPLOADS_DIR = process.env.UPLOADS_DIR || '/opt/sport/uploads/videos'
 /** Потолок разрешения. Выше не храним: подтягивания считаются и в 480p. */
 const MAX_HEIGHT = 480
 
+/**
+ * Меньше, чем proxy_read_timeout у nginx (300 с).
+ *
+ * При равных таймаутах гонку выигрывает как повезёт, и человек получает пустой 504 вместо
+ * внятной ошибки. Пусть первым сдаётся ffmpeg — тогда ответ дойдёт до браузера.
+ */
+const FFMPEG_TIMEOUT_MS = 240_000
+
+/**
+ * Перекодирование идёт по одному ролику за раз.
+ *
+ * libx264 забирает все ядра, а сервер у нас маленький. Две одновременные отправки вставали
+ * друг у друга на пути и обе упирались в таймаут — при том, что по очереди успевали обе.
+ * Ждать в очереди дешевле, чем не дождаться вовсе.
+ */
+let ffmpegQueue: Promise<unknown> = Promise.resolve()
+
+function enqueueFfmpeg<T>(task: () => Promise<T>): Promise<T> {
+  const run = ffmpegQueue.then(task, task)
+  // Хвост очереди не должен наследовать чужую ошибку, иначе следующий в очереди упадёт
+  // из-за предыдущего.
+  ffmpegQueue = run.catch(() => {})
+  return run
+}
+
 /** Кодек и высота входного файла — по ним решаем, можно ли обойтись без перекодирования. */
 async function probeVideo(path: string): Promise<{ codec: string; height: number }> {
   try {
@@ -36,7 +61,22 @@ export async function ensureUploadsDir(): Promise<void> {
   await mkdir(UPLOADS_DIR, { recursive: true })
 }
 
-export async function saveAndConvertVideo(file: MultipartFile, resultId: number): Promise<string> {
+export type SavedVideo = {
+  fileName: string
+  durationSec: number
+  /** Как прошла обработка. Нужно, чтобы по логам отличать «медленно» от «сломалось». */
+  stats: {
+    inputBytes: number
+    inputCodec: string
+    inputHeight: number
+    /** Обошлись сменой контейнера или пришлось перекодировать целиком. */
+    copied: boolean
+    receiveMs: number
+    ffmpegMs: number
+  }
+}
+
+export async function saveAndConvertVideo(file: MultipartFile, resultId: number): Promise<SavedVideo> {
   await ensureUploadsDir()
 
   const uuid = randomUUID()
@@ -44,7 +84,9 @@ export async function saveAndConvertVideo(file: MultipartFile, resultId: number)
   const outPath = join(UPLOADS_DIR, `${resultId}_${uuid}.mp4`)
 
   // Save uploaded file to disk
+  const receiveStartedAt = Date.now()
   await pipeline(file.file, createWriteStream(tmpPath))
+  const receiveMs = Date.now() - receiveStartedAt
 
   // Check if file was truncated (exceeded size limit)
   if (file.file.truncated) {
@@ -53,13 +95,16 @@ export async function saveAndConvertVideo(file: MultipartFile, resultId: number)
   }
 
   try {
+    const inputBytes = (await stat(tmpPath)).size
+
     // Браузер уже мог сжать видео перед отправкой. Перекодировать его второй раз — значит
     // терять качество на ровном месте: именно от этого движение рассыпалось на квадраты.
     // Готовому h264 не выше 720p меняем только контейнер и звук.
     const incoming = await probeVideo(tmpPath)
     const canCopy = incoming.codec === 'h264' && incoming.height > 0 && incoming.height <= MAX_HEIGHT
 
-    await execFileAsync('ffmpeg', canCopy
+    const ffmpegStartedAt = Date.now()
+    await enqueueFfmpeg(() => execFileAsync('ffmpeg', canCopy
       ? [
           '-i', tmpPath,
           '-c:v', 'copy',
@@ -83,7 +128,8 @@ export async function saveAndConvertVideo(file: MultipartFile, resultId: number)
           '-movflags', '+faststart',
           '-y',
           outPath,
-        ], { timeout: 300_000 }) // 5 min timeout
+        ], { timeout: FFMPEG_TIMEOUT_MS }))
+    const ffmpegMs = Date.now() - ffmpegStartedAt
 
     // Remove temp file
     await unlink(tmpPath).catch(() => {})
@@ -98,7 +144,18 @@ export async function saveAndConvertVideo(file: MultipartFile, resultId: number)
     const durationSec = Math.round(parseFloat(stdout.trim()) || 0)
 
     const fileName = `${resultId}_${uuid}.mp4`
-    return JSON.stringify({ fileName, durationSec })
+    return {
+      fileName,
+      durationSec,
+      stats: {
+        inputBytes,
+        inputCodec:  incoming.codec,
+        inputHeight: incoming.height,
+        copied:      canCopy,
+        receiveMs,
+        ffmpegMs,
+      },
+    }
   } catch (err) {
     await unlink(tmpPath).catch(() => {})
     await unlink(outPath).catch(() => {})

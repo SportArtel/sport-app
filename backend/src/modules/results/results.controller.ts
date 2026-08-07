@@ -139,7 +139,8 @@ export async function uploadVideo(this: FastifyInstance, request: FastifyRequest
       if (oldFileName) await deleteVideo(oldFileName)
     }
 
-    const meta = JSON.parse(await saveAndConvertVideo(file, r.id))
+    const meta = await saveAndConvertVideo(file, r.id)
+    request.log.info({ resultId: r.id, ...meta.stats }, 'Result video processed')
     const videoUrl = getVideoUrl(meta.fileName)
 
     const updated = await repo.updateResultVideo(this.prisma, r.id, {

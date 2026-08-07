@@ -25,6 +25,7 @@ import { feedRoutes }           from './modules/feed/index.js'
 import { socialRoutes }         from './modules/social/index.js'
 import { clubRequestsRoutes }   from './modules/clubRequests/index.js'
 import { clubsRoutes }          from './modules/clubs/index.js'
+import { clientLogsRoutes }     from './modules/clientLogs/index.js'
 
 export async function buildApp() {
   const app = Fastify({ logger: true })
@@ -63,6 +64,7 @@ export async function buildApp() {
   await app.register(socialRoutes)
   await app.register(clubRequestsRoutes)
   await app.register(clubsRoutes)
+  await app.register(clientLogsRoutes)
   await app.register(adminRoutes)
 
   return app
