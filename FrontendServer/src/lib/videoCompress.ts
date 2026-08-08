@@ -29,6 +29,31 @@
 const TARGET_HEIGHT = 480
 const VIDEO_BITRATE = 2_000_000
 const AUDIO_BITRATE = 64_000
+
+/**
+ * Потолок размера готового ролика.
+ *
+ * Подход — это полминуты, но зарядку меряют минутами, и на длинных роликах постоянный битрейт
+ * растёт линейно: четверть часа при 2 Мбит/с — это 215 МБ, которые телефон отдаёт по мобильной
+ * сети и которые потом кто-то будет смотреть. Поэтому длинным роликам битрейт понижаем, целясь
+ * в этот размер.
+ */
+const TARGET_MAX_BYTES = 120 * 1024 * 1024
+/** Ниже не опускаемся даже на очень длинном ролике: там уже начинается каша вместо движения. */
+const MIN_VIDEO_BITRATE = 800_000
+
+/**
+ * Битрейт под длительность.
+ *
+ * Короткие ролики (а это все подходы) не трогаем вовсе — им достаётся прежние 2 Мбит/с, до
+ * потолка размера они всё равно не дотягивают. Ограничение включается только там, где иначе
+ * получился бы файл, неподъёмный для мобильной сети.
+ */
+function bitrateFor(durationSec: number): number {
+  if (!isFinite(durationSec) || durationSec <= 0) return VIDEO_BITRATE
+  const fitted = (TARGET_MAX_BYTES * 8) / durationSec
+  return Math.round(Math.min(VIDEO_BITRATE, Math.max(MIN_VIDEO_BITRATE, fitted)))
+}
 const CAPTURE_FPS = 30
 /**
  * Допуск к интервалу между кадрами.
@@ -72,6 +97,8 @@ export type CompressStartInfo = {
   height: number
   /** Во что кодируем. Программный VP8/VP9 — совсем другая нагрузка, чем аппаратный h264. */
   mimeType: string
+  /** С каким битрейтом пишем: на длинных роликах он ниже потолка. */
+  bitrate: number
 }
 
 export type CompressOptions = {
@@ -191,6 +218,7 @@ export async function compressVideo(
       width:       video.videoWidth,
       height:      video.videoHeight,
       mimeType,
+      bitrate:     bitrateFor(video.duration),
     })
 
     const { w, h } = evenSize(video.videoWidth, video.videoHeight)
@@ -229,7 +257,7 @@ export async function compressVideo(
 
     const rec = new MediaRecorder(stream, {
       mimeType,
-      videoBitsPerSecond: VIDEO_BITRATE,
+      videoBitsPerSecond: bitrateFor(video.duration),
       audioBitsPerSecond: AUDIO_BITRATE,
     })
     recorder = rec

@@ -27,6 +27,12 @@ type UploadPhase = 'idle' | 'uploading' | 'processing'
  */
 const MAX_UPLOAD_BYTES = 500 * 1024 * 1024
 
+/** «2 мин», «15 мин», «40 сек» — чтобы ожидание было названо словами, а не процентами. */
+function humanDuration(sec: number): string {
+  if (sec < 90) return `${Math.round(sec)} сек`
+  return `${Math.round(sec / 60)} мин`
+}
+
 function uploadErrorText(e: any): string {
   if (e?.response?.data?.detail) return e.response.data.detail
   if (e?.response?.status === 401) {
@@ -62,6 +68,9 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
   const [videoInfo, setVideoInfo] = useState<{ saved: number; reason?: string } | null>(null)
   const [phase, setPhase] = useState<UploadPhase>('idle')
   const [done, setDone] = useState(false)
+  // Длительность ролика = длительность сжатия. На двухминутном подходе это уже стоит сказать
+  // заранее, иначе человек ждёт секунды и уходит со страницы на середине.
+  const [clipSec, setClipSec] = useState<number | null>(null)
   // Сжатие предыдущего файла надо уметь прервать: оно идёт в реальном времени, и если человек
   // выбрал другой ролик, старая обработка не только жжёт батарею, но и перезапишет выбор.
   const compressRef = useRef<AbortController | null>(null)
@@ -282,9 +291,12 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
                      const res = await compressVideo(f, {
                        onProgress: setSqueeze,
                        signal: ctrl.signal,
-                       onStart: (info) => reportClientEvent('video_compress_started', {
-                         size: f.size, type: f.type, ...info,
-                       }),
+                       onStart: (info) => {
+                         setClipSec(info.durationSec)
+                         reportClientEvent('video_compress_started', {
+                           size: f.size, type: f.type, ...info,
+                         })
+                       },
                      })
                      // Пока шло сжатие, человек мог выбрать другой файл — его результат уже
                      // в состоянии, и затирать его нельзя.
@@ -347,8 +359,8 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
             </div>
             <p className="text-xs text-emerald-800">
               Пожалуйста, не закрывайте браузер и не уходите со страницы — обработка идёт прямо
-              на телефоне и займёт примерно столько же, сколько длится ролик. Сама она видео не
-              отправит: когда закончится, нажмите «Записать подход» — и пойдёт шаг 2.
+              на телефоне{clipSec ? ` и займёт около ${humanDuration(clipSec)}: столько же, сколько длится ролик` : ' и займёт примерно столько же, сколько длится ролик'}.
+              Сама она видео не отправит: когда закончится, нажмите «Записать подход» — и пойдёт шаг 2.
             </p>
             <button type="button" onClick={skipCompression}
                     className="text-xs font-medium text-emerald-900 underline underline-offset-2">
