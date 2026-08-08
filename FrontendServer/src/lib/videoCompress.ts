@@ -30,6 +30,19 @@ const TARGET_HEIGHT = 480
 const VIDEO_BITRATE = 2_000_000
 const AUDIO_BITRATE = 64_000
 const CAPTURE_FPS = 30
+/**
+ * Допуск к интервалу между кадрами.
+ *
+ * Ограничивать частоту «в лоб» нельзя: интервалы между кадрами гуляют около 33 мс, и точный
+ * порог выбрасывает каждый второй кадр — именно так ролик когда-то получился вдвое дёрганее
+ * оригинала. Но и не ограничивать нельзя: съёмка на 60 к/с раньше уходила в кодировщик целиком
+ * и роняла вкладки на телефонах без аппаратного h264.
+ *
+ * Допуск в 20% разводит эти два случая. Источник на 30 к/с проходит целиком (33 мс > 26.6 мс),
+ * источник на 60 к/с прореживается ровно вдвое — до тех же 30 к/с, которых для подтягиваний
+ * с запасом хватает.
+ */
+const FRAME_GAP_TOLERANCE = 0.8
 /** Как часто проверяем, что обработка вообще движется. */
 const STALL_TICK_MS = 500
 /**
@@ -53,8 +66,24 @@ export type CompressResult = {
   pausedMs: number
 }
 
+export type CompressStartInfo = {
+  durationSec: number
+  width: number
+  height: number
+  /** Во что кодируем. Программный VP8/VP9 — совсем другая нагрузка, чем аппаратный h264. */
+  mimeType: string
+}
+
 export type CompressOptions = {
   onProgress?: (percent: number) => void
+  /**
+   * Зовётся, когда параметры ролика уже известны и кодирование вот-вот начнётся.
+   *
+   * Нужен для диагностики: если вкладку убьёт нехваткой памяти, никакого события «упало» не
+   * придёт — процесс браузера умирает молча. Зато видно отметку о начале без отметки о конце,
+   * а вместе с ней и то, на чём именно телефон споткнулся.
+   */
+  onStart?: (info: CompressStartInfo) => void
   /** Отмена: человек выбрал другой файл, пока шло сжатие предыдущего. */
   signal?: AbortSignal
 }
@@ -67,12 +96,20 @@ export function canCompressVideo(): boolean {
   )
 }
 
-/** Контейнер выбираем по тому, что умеет браузер: Safari отдаёт mp4, остальные — webm. */
+/**
+ * Контейнер выбираем по тому, что умеет браузер: Safari отдаёт mp4, остальные — webm.
+ *
+ * Порядок здесь — про нагрузку на телефон, а не про качество. Сначала h264: у Chrome на
+ * Android и у Safari за ним аппаратный кодировщик, процессор почти не участвует. Дальше идут
+ * только программные, и VP8 стоит раньше VP9 намеренно — Firefox mp4 записывать не умеет и
+ * без этого уходил в VP9, который на телефоне кодируется в разы дороже и роняет вкладку.
+ * Запаса в 2 Мбит/с на 480p хватает обоим одинаково, так что терять тут нечего.
+ */
 function pickMimeType(): string | null {
   const candidates = [
     'video/mp4;codecs=avc1',
-    'video/webm;codecs=vp9,opus',
     'video/webm;codecs=vp8,opus',
+    'video/webm;codecs=vp9,opus',
     'video/webm',
   ]
   return candidates.find((t) => MediaRecorder.isTypeSupported?.(t)) ?? null
@@ -112,7 +149,7 @@ export async function compressVideo(
   file: File,
   options: CompressOptions = {},
 ): Promise<CompressResult> {
-  const { onProgress, signal } = options
+  const { onProgress, onStart, signal } = options
   let pausedMs = 0
 
   const fallback = (reason: string): CompressResult =>
@@ -148,6 +185,13 @@ export async function compressVideo(
 
     if (!video.videoWidth || !video.videoHeight) return fallback('не удалось прочитать размер кадра')
     if (!isFinite(video.duration) || video.duration <= 0) return fallback('не удалось прочитать длительность')
+
+    onStart?.({
+      durationSec: Math.round(video.duration),
+      width:       video.videoWidth,
+      height:      video.videoHeight,
+      mimeType,
+    })
 
     const { w, h } = evenSize(video.videoWidth, video.videoHeight)
     const canvas = document.createElement('canvas')
@@ -220,11 +264,9 @@ export async function compressVideo(
     const withFrameCallback = video as HTMLVideoElement & {
       requestVideoFrameCallback?: (cb: () => void) => number
     }
-    // Когда браузер умеет requestVideoFrameCallback, он зовёт нас ровно на кадрах источника —
-    // ограничивать частоту тут нельзя: интервалы гуляют около 33 мс, и любой порог выбрасывает
-    // каждый второй кадр. Именно так ролик и получался вдвое дёрганее оригинала.
     const perSourceFrame = typeof withFrameCallback.requestVideoFrameCallback === 'function'
-    const minFrameGap = perSourceFrame ? 0 : 1000 / CAPTURE_FPS
+
+    const minFrameGap = (1000 / CAPTURE_FPS) * FRAME_GAP_TOLERANCE
 
     let lastFrameAt = -Infinity
     const draw = () => {

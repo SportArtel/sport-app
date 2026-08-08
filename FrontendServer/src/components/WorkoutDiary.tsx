@@ -17,6 +17,16 @@ const today = () => new Date().toISOString().slice(0, 10)
  */
 type UploadPhase = 'idle' | 'uploading' | 'processing'
 
+/**
+ * Столько же, сколько принимают nginx и сервер.
+ *
+ * Проверять надо здесь: сервер отвергает такой файл сразу по заголовкам и обрывает соединение,
+ * а браузер показывает это как обычный сбой сети. Человек видит «связь прервалась», жмёт повтор
+ * и снова гонит полтерабайта трафика — так один участник отправлял ролик на 526 МБ семь раз
+ * подряд, каждый раз впустую.
+ */
+const MAX_UPLOAD_BYTES = 500 * 1024 * 1024
+
 function uploadErrorText(e: any): string {
   if (e?.response?.data?.detail) return e.response.data.detail
   if (e?.response?.status === 401) {
@@ -58,12 +68,19 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
 
   // Что происходило в момент, когда страница закрылась. Читаем из обработчика pagehide,
   // поэтому держим в ссылке, а не в замыкании эффекта.
-  const liveRef = useRef({ phase, progress, size: 0 })
-  liveRef.current = { phase, progress, size: video?.size ?? 0 }
+  const liveRef = useRef({ phase, progress, squeeze, size: 0 })
+  liveRef.current = { phase, progress, squeeze, size: video?.size ?? 0 }
 
   useEffect(() => {
     const onHide = () => {
       const s = liveRef.current
+      // Сжатие сообщает о себе отдельно: там статус отправки ещё idle, и раньше уход со
+      // страницы посреди обработки не оставлял в логах ни строчки — ровно те случаи, когда
+      // телефон не вытягивал кодирование и вкладку убивало.
+      if (s.squeeze !== null) {
+        reportClientEvent('video_compress_interrupted', { percent: s.squeeze, size: s.size })
+        return
+      }
       if (s.phase === 'idle') return
       reportClientEvent('workout_upload_interrupted', {
         phase: s.phase, percent: s.progress ?? -1, size: s.size,
@@ -141,12 +158,25 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
   const totals = data?.totals
   const week = data?.currentWeek
 
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault()
+  // Повтор после сбоя идёт этим же путём: иначе он обходил бы проверки и снова гнал на сервер
+  // файл, который тот заведомо не примет.
+  const startUpload = () => {
     setError(null); setDone(false)
     if (!reps || Number(reps) < 0) { setError('Введите количество повторений'); return }
     if (!video) { setError('К подходу нужно приложить видео'); return }
+    if (video.size > MAX_UPLOAD_BYTES) {
+      setError(
+        `Видео весит ${formatSize(video.size)}, а сервер принимает до ${formatSize(MAX_UPLOAD_BYTES)}. ` +
+        'Снимите ролик покороче — на один подход обычно хватает минуты — или дайте сжатию доработать до конца.',
+      )
+      return
+    }
     save.mutate()
+  }
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault()
+    startUpload()
   }
 
   /**
@@ -249,7 +279,13 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
                      setError(null); setVideoInfo(null); setDone(false); setVideo(f)
                      if (!canCompressVideo()) return
                      setSqueeze(0)
-                     const res = await compressVideo(f, { onProgress: setSqueeze, signal: ctrl.signal })
+                     const res = await compressVideo(f, {
+                       onProgress: setSqueeze,
+                       signal: ctrl.signal,
+                       onStart: (info) => reportClientEvent('video_compress_started', {
+                         size: f.size, type: f.type, ...info,
+                       }),
+                     })
                      // Пока шло сжатие, человек мог выбрать другой файл — его результат уже
                      // в состоянии, и затирать его нельзя.
                      if (ctrl.signal.aborted || res.reason === CANCELLED) return
@@ -274,17 +310,29 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
             что до неё человек ещё вводит повторения. Без этой подсказки после сжатия непонятно,
             закончилось ли что-то вообще и не потерялось ли видео. */}
         {video && squeeze === null && progress === null && !done && (
-          <div className="mt-3 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2.5">
-            <p className="text-sm text-neutral-800">
-              Видео готово к отправке — {formatSize(video.size)}
-              {videoInfo && videoInfo.saved > 0 && `, сжали и сэкономили ${formatSize(videoInfo.saved)}`}
-              {videoInfo?.reason && `, отправим как есть: ${videoInfo.reason}`}.
-            </p>
-            <p className="mt-0.5 text-xs text-neutral-500">
-              Шаг 2 сам не начнётся. Проверьте количество повторений и нажмите «Записать подход» —
-              тогда видео пойдёт на сервер.
-            </p>
-          </div>
+          video.size > MAX_UPLOAD_BYTES ? (
+            <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5">
+              <p className="text-sm font-medium text-red-900">
+                Это видео слишком большое — {formatSize(video.size)} при пределе {formatSize(MAX_UPLOAD_BYTES)}.
+              </p>
+              <p className="mt-0.5 text-xs text-red-800">
+                Отправить его не получится. Снимите ролик покороче — на один подход обычно хватает
+                минуты — или выберите видео заново и дайте сжатию доработать до конца.
+              </p>
+            </div>
+          ) : (
+            <div className="mt-3 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2.5">
+              <p className="text-sm text-neutral-800">
+                Видео готово к отправке — {formatSize(video.size)}
+                {videoInfo && videoInfo.saved > 0 && `, сжали и сэкономили ${formatSize(videoInfo.saved)}`}
+                {videoInfo?.reason && `, отправим как есть: ${videoInfo.reason}`}.
+              </p>
+              <p className="mt-0.5 text-xs text-neutral-500">
+                Шаг 2 сам не начнётся. Проверьте количество повторений и нажмите «Записать подход» —
+                тогда видео пойдёт на сервер.
+              </p>
+            </div>
+          )
         )}
 
         {/* Шаг 1. Сжатие идёт на телефоне и занимает столько же, сколько длится ролик, —
@@ -347,7 +395,7 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
           </button>
           {/* Повтор без пересъёмки: файл после неудачной отправки остаётся выбранным. */}
           {error && video && !busy && (
-            <button type="button" onClick={() => save.mutate()}
+            <button type="button" onClick={startUpload}
                     className="h-10 px-4 text-sm font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition">
               Повторить отправку
             </button>
