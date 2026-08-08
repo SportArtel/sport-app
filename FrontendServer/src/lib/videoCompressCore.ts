@@ -1,0 +1,172 @@
+/**
+ * Общая часть двух способов сжатия: типы, лесенка качества и расчёт битрейта.
+ *
+ * Способов ровно два. Быстрый (videoCompressFast) кодирует через WebCodecs со скоростью
+ * процессора. Медленный (videoCompress) проигрывает ролик и пишет с экрана в реальном времени —
+ * он остаётся для браузеров, где WebCodecs нет. Всё, что у них общее, лежит здесь: иначе
+ * настройки качества разъезжаются между путями и один начинает отдавать не то, что другой.
+ */
+
+/** Причина в CompressResult, когда человек выбрал другой файл, не дождавшись первого. */
+export const CANCELLED = 'отменено'
+
+export type CompressResult = {
+  /** Что отправлять. При неудаче — исходный файл. */
+  file: File
+  /** Сжали или вернули оригинал. */
+  compressed: boolean
+  originalSize: number
+  /** Почему не сжали — для подписи в интерфейсе. */
+  reason?: string
+  /** Сколько обработка простояла: свёрнутая вкладка, затык декодера. Для диагностики. */
+  pausedMs: number
+  /** Каким путём шли. Разница в скорости десятикратная, и в логах её надо различать. */
+  path: 'fast' | 'realtime'
+}
+
+export type CompressStartInfo = {
+  durationSec: number
+  width: number
+  height: number
+  /** Во что кодируем. */
+  codec: string
+  /** С каким битрейтом пишем: на длинных роликах он ниже потолка. */
+  bitrate: number
+  path: 'fast' | 'realtime'
+}
+
+export type CompressOptions = {
+  onProgress?: (percent: number) => void
+  /**
+   * Зовётся, когда параметры ролика уже известны и кодирование вот-вот начнётся.
+   *
+   * Нужен для диагностики: если вкладку убьёт нехваткой памяти, никакого события «упало» не
+   * придёт — процесс браузера умирает молча. Зато видно отметку о начале без отметки о конце,
+   * а вместе с ней и то, на чём именно телефон споткнулся.
+   */
+  onStart?: (info: CompressStartInfo) => void
+  /** Разрешение готового ролика. По умолчанию — рекомендованное для его длины. */
+  quality?: VideoQuality
+  /**
+   * Быстрый путь не смог, уходим на запасной.
+   *
+   * Отдельно от общей неудачи: тут сжатие всё ещё будет, просто вдесятеро дольше. В логах это
+   * главный признак, что на телефонах какой-то модели WebCodecs не работает как обещано.
+   */
+  onFallback?: (reason: string) => void
+  /** Отмена: человек выбрал другой файл, пока шло сжатие предыдущего. */
+  signal?: AbortSignal
+}
+
+// ---------------------------------------------------------------------------
+// Качество
+// ---------------------------------------------------------------------------
+
+export type VideoQuality = '480p' | '360p' | '240p'
+
+/**
+ * Лесенка качества.
+ *
+ * 480p при 2 Мбит/с — то, с чем жили до сих пор: на подходе видно и хват, и подбородок над
+ * перекладиной, движение не рассыпается. Ниже спускаемся только ради длины: зарядку меряют
+ * минутами, и постоянный битрейт превращает её в сотни мегабайт, которые человек отдаёт по
+ * мобильной сети, а потом кто-то по такой же сети смотрит.
+ */
+export const QUALITY_LADDER: Record<VideoQuality, {
+  height: number
+  bitrate: number
+  label: string
+  hint: string
+}> = {
+  '480p': { height: 480, bitrate: 2_000_000, label: '480p',
+            hint: 'как раньше — лучше видно детали' },
+  '360p': { height: 360, bitrate: 1_200_000, label: '360p',
+            hint: 'вдвое легче, движение и счёт видны' },
+  '240p': { height: 240, bitrate:   600_000, label: '240p',
+            hint: 'для самых длинных роликов' },
+}
+
+/** Дольше этого сжимать в 480p уже расточительно — и по времени, и по размеру. */
+const LONG_CLIP_SEC = 3 * 60
+const VERY_LONG_CLIP_SEC = 8 * 60
+
+export function recommendedQuality(durationSec: number): VideoQuality {
+  if (!isFinite(durationSec) || durationSec <= 0) return '480p'
+  if (durationSec > VERY_LONG_CLIP_SEC) return '240p'
+  if (durationSec > LONG_CLIP_SEC) return '360p'
+  return '480p'
+}
+
+/** Стоит ли вообще спрашивать человека про качество, или ролик короткий и выбор не нужен. */
+export function needsQualityChoice(durationSec: number): boolean {
+  return isFinite(durationSec) && durationSec > LONG_CLIP_SEC
+}
+
+/**
+ * Потолок размера готового ролика.
+ *
+ * Второй предохранитель поверх лесенки: даже на выбранном качестве очень длинный ролик не
+ * должен разрастись до неподъёмного файла.
+ */
+const TARGET_MAX_BYTES = 120 * 1024 * 1024
+/** Ниже не опускаемся даже на очень длинном ролике: там уже начинается каша вместо движения. */
+const MIN_VIDEO_BITRATE = 500_000
+
+export const AUDIO_BITRATE = 64_000
+
+export function bitrateFor(quality: VideoQuality, durationSec: number): number {
+  const base = QUALITY_LADDER[quality].bitrate
+  if (!isFinite(durationSec) || durationSec <= 0) return base
+  const fitted = (TARGET_MAX_BYTES * 8) / durationSec
+  return Math.round(Math.min(base, Math.max(MIN_VIDEO_BITRATE, fitted)))
+}
+
+/** Ширина и высота должны быть чётными: нечётные ломают кодировщики с субдискретизацией 4:2:0. */
+export function evenSize(width: number, height: number, targetHeight: number): { w: number; h: number } {
+  const scale = Math.min(1, targetHeight / height)
+  return {
+    w: Math.max(2, Math.round((width * scale) / 2) * 2),
+    h: Math.max(2, Math.round((height * scale) / 2) * 2),
+  }
+}
+
+export function formatSize(bytes: number): string {
+  return bytes >= 1024 * 1024
+    ? `${(bytes / 1024 / 1024).toFixed(1)} МБ`
+    : `${Math.max(1, Math.round(bytes / 1024))} КБ`
+}
+
+// ---------------------------------------------------------------------------
+// Разведка файла
+// ---------------------------------------------------------------------------
+
+export type VideoProbe = { durationSec: number; width: number; height: number }
+
+/**
+ * Длительность и размер кадра до начала обработки.
+ *
+ * Нужны, чтобы решить, спрашивать ли про качество: у пятнадцатиминутной зарядки выбор надо
+ * предложить ДО кодирования, иначе человек прождёт впустую и переделает всё заново. Читаем
+ * элементом video, а не разбором контейнера: браузер сам применит поворот и заглянет в файл
+ * ровно настолько, насколько нужно для метаданных.
+ */
+export function probeVideoFile(file: File): Promise<VideoProbe | null> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file)
+    const video = document.createElement('video')
+    const done = (result: VideoProbe | null) => {
+      URL.revokeObjectURL(url)
+      video.removeAttribute('src')
+      resolve(result)
+    }
+    video.preload = 'metadata'
+    video.onloadedmetadata = () => {
+      const { duration, videoWidth, videoHeight } = video
+      done(isFinite(duration) && duration > 0 && videoWidth > 0
+        ? { durationSec: duration, width: videoWidth, height: videoHeight }
+        : null)
+    }
+    video.onerror = () => done(null)
+    video.src = url
+  })
+}

@@ -5,7 +5,11 @@ import { DiaryChart, StatTile } from '@/components/charts/Charts'
 import WeekDeadline, { weekTimeLeft } from '@/components/WeekDeadline'
 import type { WorkoutLog, Measurement } from '@/types'
 import { unitLabel } from '@/types'
-import { compressVideo, canCompressVideo, formatSize, CANCELLED } from '@/lib/videoCompress'
+import {
+  compressVideo, canCompressVideo, formatSize, CANCELLED,
+  probeVideoFile, recommendedQuality, needsQualityChoice, QUALITY_LADDER, bitrateFor,
+  type VideoQuality,
+} from '@/lib/videoCompress'
 import { reportClientEvent } from '@/lib/clientLog'
 
 const today = () => new Date().toISOString().slice(0, 10)
@@ -71,6 +75,12 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
   // Длительность ролика = длительность сжатия. На двухминутном подходе это уже стоит сказать
   // заранее, иначе человек ждёт секунды и уходит со страницы на середине.
   const [clipSec, setClipSec] = useState<number | null>(null)
+  // Длинный ролик ждёт решения о качестве: файл выбран, но кодировать ещё не начали.
+  const [pending, setPending] = useState<{ file: File; durationSec: number } | null>(null)
+  const [quality, setQuality] = useState<VideoQuality>('480p')
+  // Быстрый путь кодирует со скоростью процессора, запасной — со скоростью воспроизведения.
+  // Разница в ожидании десятикратная, и обещать одно вместо другого нельзя.
+  const [compressPath, setCompressPath] = useState<'fast' | 'realtime' | null>(null)
   // Сжатие предыдущего файла надо уметь прервать: оно идёт в реальном времени, и если человек
   // выбрал другой ролик, старая обработка не только жжёт батарею, но и перезапишет выбор.
   const compressRef = useRef<AbortController | null>(null)
@@ -167,6 +177,75 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
   const totals = data?.totals
   const week = data?.currentWeek
 
+  /**
+   * Выбран файл.
+   *
+   * Короткий ролик сжимаем сразу — там выбирать нечего, а лишний вопрос только мешает. Длинный
+   * сначала показываем: качество надо решить ДО кодирования, иначе человек прождёт обработку
+   * впустую и запустит её заново с другими настройками.
+   */
+  const pickFile = async (f: File) => {
+    compressRef.current?.abort()
+    compressRef.current = null
+    setError(null); setVideoInfo(null); setDone(false); setVideo(f)
+    setPending(null); setSqueeze(null)
+    if (!canCompressVideo()) return
+
+    const probe = await probeVideoFile(f)
+    setClipSec(probe?.durationSec ?? null)
+    const recommended = probe ? recommendedQuality(probe.durationSec) : '480p'
+    setQuality(recommended)
+
+    if (probe && needsQualityChoice(probe.durationSec)) {
+      setPending({ file: f, durationSec: probe.durationSec })
+      return
+    }
+    void runCompression(f, recommended)
+  }
+
+  const runCompression = async (f: File, chosen: VideoQuality) => {
+    setPending(null)
+    const ctrl = new AbortController()
+    compressRef.current = ctrl
+    setSqueeze(0)
+
+    const res = await compressVideo(f, {
+      quality:    chosen,
+      onProgress: setSqueeze,
+      signal:     ctrl.signal,
+      onStart: (info) => {
+        setClipSec(info.durationSec)
+        setCompressPath(info.path)
+        reportClientEvent('video_compress_started', {
+          size: f.size, type: f.type, quality: chosen, ...info,
+        })
+      },
+      // Быстрый путь не смог — дальше будет медленный. Знать об этом важнее всего остального:
+      // именно так выяснится, что на каких-то телефонах WebCodecs только обещан.
+      onFallback: (reason) => reportClientEvent('video_compress_slow_path', {
+        reason, size: f.size, type: f.type,
+      }),
+    })
+
+    // Пока шло сжатие, человек мог выбрать другой файл — его результат уже в состоянии,
+    // и затирать его нельзя.
+    if (ctrl.signal.aborted || res.reason === CANCELLED) return
+    compressRef.current = null
+    setSqueeze(null)
+    setVideo(res.file)
+    setVideoInfo(res.compressed
+      ? { saved: res.originalSize - res.file.size }
+      : { saved: 0, reason: res.reason })
+    // Запасной путь означает, что на сервер уедет оригинал — а это как раз те десятки
+    // мегабайт, на которых отправка с телефона и обрывается.
+    if (!res.compressed) {
+      reportClientEvent('video_compress_fallback', {
+        reason: res.reason ?? '', size: f.size, type: f.type,
+        pausedMs: res.pausedMs, path: res.path,
+      })
+    }
+  }
+
   // Повтор после сбоя идёт этим же путём: иначе он обходил бы проверки и снова гнал на сервер
   // файл, который тот заведомо не примет.
   const startUpload = () => {
@@ -207,7 +286,8 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
     })
   }
 
-  const busy = save.isLoading || progress !== null || squeeze !== null
+  // Пока ждём выбора качества, отправлять нечего: под рукой только несжатый оригинал.
+  const busy = save.isLoading || progress !== null || squeeze !== null || pending !== null
 
   return (
     <div className="space-y-3">
@@ -279,49 +359,51 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
               </span>
             )}
             <input ref={fileRef} type="file" accept="video/*" className="hidden"
-                   onChange={async (e) => {
-                     const f = e.target.files?.[0]
-                     if (!f) return
-                     compressRef.current?.abort()
-                     const ctrl = new AbortController()
-                     compressRef.current = ctrl
-                     setError(null); setVideoInfo(null); setDone(false); setVideo(f)
-                     if (!canCompressVideo()) return
-                     setSqueeze(0)
-                     const res = await compressVideo(f, {
-                       onProgress: setSqueeze,
-                       signal: ctrl.signal,
-                       onStart: (info) => {
-                         setClipSec(info.durationSec)
-                         reportClientEvent('video_compress_started', {
-                           size: f.size, type: f.type, ...info,
-                         })
-                       },
-                     })
-                     // Пока шло сжатие, человек мог выбрать другой файл — его результат уже
-                     // в состоянии, и затирать его нельзя.
-                     if (ctrl.signal.aborted || res.reason === CANCELLED) return
-                     compressRef.current = null
-                     setSqueeze(null)
-                     setVideo(res.file)
-                     setVideoInfo(res.compressed
-                       ? { saved: res.originalSize - res.file.size }
-                       : { saved: 0, reason: res.reason })
-                     // Запасной путь означает, что на сервер уедет оригинал — а это как раз
-                     // те десятки мегабайт, на которых отправка с телефона и обрывается.
-                     if (!res.compressed) {
-                       reportClientEvent('video_compress_fallback', {
-                         reason: res.reason ?? '', size: f.size, type: f.type, pausedMs: res.pausedMs,
-                       })
-                     }
-                   }} />
+                   onChange={(e) => { const f = e.target.files?.[0]; if (f) void pickFile(f) }} />
           </div>
         </div>
+
+        {/* Длинный ролик: спрашиваем качество до кодирования. Для зарядки на четверть часа
+            разрешение решает и размер файла, и то, сколько человек будет его отдавать. */}
+        {pending && (
+          <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 space-y-2">
+            <p className="text-sm font-medium text-amber-900">
+              Ролик длинный — {humanDuration(pending.durationSec)}. Выберите качество.
+            </p>
+            <p className="text-xs text-amber-800">
+              Чем ниже разрешение, тем меньше файл и тем быстрее он уйдёт по мобильной сети.
+              Для зарядки движения хорошо видны и в меньшем — деталь важна на подходе, а не здесь.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {(Object.keys(QUALITY_LADDER) as VideoQuality[]).map((q) => {
+                const chosen = q === quality
+                const advised = q === recommendedQuality(pending.durationSec)
+                return (
+                  <button key={q} type="button" onClick={() => setQuality(q)}
+                          className={`h-9 px-3 text-sm font-medium rounded-lg border transition ${
+                            chosen
+                              ? 'bg-amber-600 text-white border-amber-600'
+                              : 'bg-white text-neutral-900 border-neutral-200 hover:bg-neutral-50'}`}>
+                    {QUALITY_LADDER[q].label}{advised ? ' · советуем' : ''}
+                  </button>
+                )
+              })}
+            </div>
+            <p className="text-xs text-amber-800">
+              {QUALITY_LADDER[quality].hint}. Получится примерно{' '}
+              {formatSize(bitrateFor(quality, pending.durationSec) * pending.durationSec / 8)}.
+            </p>
+            <button type="button" onClick={() => void runCompression(pending.file, quality)}
+                    className="h-10 px-4 text-sm font-medium rounded-lg bg-amber-600 text-white hover:bg-amber-700 transition">
+              Сжать видео
+            </button>
+          </div>
+        )}
 
         {/* Пауза между шагами. Сжатие запускается выбором файла, а отправка — кнопкой, потому
             что до неё человек ещё вводит повторения. Без этой подсказки после сжатия непонятно,
             закончилось ли что-то вообще и не потерялось ли видео. */}
-        {video && squeeze === null && progress === null && !done && (
+        {video && squeeze === null && progress === null && !done && !pending && (
           video.size > MAX_UPLOAD_BYTES ? (
             <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5">
               <p className="text-sm font-medium text-red-900">
@@ -359,7 +441,10 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
             </div>
             <p className="text-xs text-emerald-800">
               Пожалуйста, не закрывайте браузер и не уходите со страницы — обработка идёт прямо
-              на телефоне{clipSec ? ` и займёт около ${humanDuration(clipSec)}: столько же, сколько длится ролик` : ' и займёт примерно столько же, сколько длится ролик'}.
+              на телефоне
+              {compressPath === 'realtime' && clipSec
+                ? ` и займёт около ${humanDuration(clipSec)}: столько же, сколько длится ролик`
+                : ' и обычно заметно быстрее, чем длится сам ролик'}.
               Сама она видео не отправит: когда закончится, нажмите «Записать подход» — и пойдёт шаг 2.
             </p>
             <button type="button" onClick={skipCompression}
@@ -403,7 +488,9 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
           <button type="submit" disabled={busy}
                   className="h-10 px-4 text-sm font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 transition disabled:opacity-50">
             {/* Пока идёт сжатие, кнопка заблокирована — и должна сама объяснять, чего ждёт. */}
-            {squeeze !== null ? 'Сжимаю видео…' : busy ? 'Отправляю…' : 'Записать подход'}
+            {pending !== null ? 'Выберите качество выше'
+              : squeeze !== null ? 'Сжимаю видео…'
+              : busy ? 'Отправляю…' : 'Записать подход'}
           </button>
           {/* Повтор без пересъёмки: файл после неудачной отправки остаётся выбранным. */}
           {error && video && !busy && (

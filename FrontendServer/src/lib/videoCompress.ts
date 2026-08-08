@@ -2,58 +2,52 @@
  * Сжатие видео в браузере до отправки.
  *
  * Сервер и так приводит всё к 480p, но делает это ПОСЛЕ загрузки: телефон успевает отдать
- * оригинал целиком. На диске у нас в среднем 3.7 МБ на ролик, а минута съёмки с телефона
- * весит 40–100 МБ — человек платит за трафик, который мы тут же выбрасываем.
+ * оригинал целиком. Минута съёмки с телефона весит 130–190 МБ, а зарядка на четверть часа —
+ * два-три гигабайта, которые не пролезут вообще: человек платит за трафик, который мы тут же
+ * выбрасываем.
  *
- * Кадры перерисовываются в canvas в 480p, MediaRecorder пишет поток с ограниченным битрейтом.
- * Никаких сторонних библиотек: ffmpeg.wasm тянет ~25 МБ вебсборки при первом заходе, работает
- * на телефонах медленнее реального времени и падает по памяти в iOS Safari — экономия трафика,
- * которая начинается с загрузки 25 МБ, себя не окупает.
+ * Путей два, и выбираются они сами:
  *
- * Плата за это — реальное время: сорокасекундный ролик обрабатывается сорок секунд. Всё равно
- * быстрее, чем отдавать 80 МБ по мобильной сети.
+ *   • быстрый (videoCompressFast) — WebCodecs, кодирует со скоростью процессора;
+ *   • запасной (здесь) — проигрывает ролик и пишет с канвы в реальном времени.
+ *
+ * Запасной оставлен для браузеров без WebCodecs и для случаев, когда быстрый почему-то не
+ * справился. Он работает ровно столько, сколько длится ролик, и потому обвешан защитой от
+ * всего, что может прервать воспроизведение на телефоне.
  *
  * Любой сбой — не ошибка: возвращаем оригинал и грузим как раньше. Человек не должен остаться
  * без возможности записать подход из-за того, что его браузер чего-то не умеет.
  */
 
-/**
- * 480p при 2 Мбит/с.
- *
- * Квадраты шли не от разрешения, а от нехватки битрейта на смену кадра — и от того, что
- * сервер добивал результат вторым проходом. Поэтому разрешения хватает прежнего, а запас
- * идёт в битрейт: 2 Мбит/с на 480p — это с большим запасом, движение не рассыпается.
- * Сервер готовое видео больше не перекодирует (см. video.service), так что до человека
- * доходит ровно то, что закодировано здесь.
- */
-const TARGET_HEIGHT = 480
-const VIDEO_BITRATE = 2_000_000
-const AUDIO_BITRATE = 64_000
+import {
+  AUDIO_BITRATE,
+  bitrateFor,
+  CANCELLED,
+  evenSize,
+  QUALITY_LADDER,
+  type CompressOptions,
+  type CompressResult,
+  type VideoQuality,
+} from './videoCompressCore'
+import { canCompressFast, compressFast } from './videoCompressFast'
 
-/**
- * Потолок размера готового ролика.
- *
- * Подход — это полминуты, но зарядку меряют минутами, и на длинных роликах постоянный битрейт
- * растёт линейно: четверть часа при 2 Мбит/с — это 215 МБ, которые телефон отдаёт по мобильной
- * сети и которые потом кто-то будет смотреть. Поэтому длинным роликам битрейт понижаем, целясь
- * в этот размер.
- */
-const TARGET_MAX_BYTES = 120 * 1024 * 1024
-/** Ниже не опускаемся даже на очень длинном ролике: там уже начинается каша вместо движения. */
-const MIN_VIDEO_BITRATE = 800_000
+export {
+  bitrateFor,
+  CANCELLED,
+  formatSize,
+  needsQualityChoice,
+  probeVideoFile,
+  QUALITY_LADDER,
+  recommendedQuality,
+} from './videoCompressCore'
+export type {
+  CompressOptions,
+  CompressResult,
+  CompressStartInfo,
+  VideoQuality,
+  VideoProbe,
+} from './videoCompressCore'
 
-/**
- * Битрейт под длительность.
- *
- * Короткие ролики (а это все подходы) не трогаем вовсе — им достаётся прежние 2 Мбит/с, до
- * потолка размера они всё равно не дотягивают. Ограничение включается только там, где иначе
- * получился бы файл, неподъёмный для мобильной сети.
- */
-function bitrateFor(durationSec: number): number {
-  if (!isFinite(durationSec) || durationSec <= 0) return VIDEO_BITRATE
-  const fitted = (TARGET_MAX_BYTES * 8) / durationSec
-  return Math.round(Math.min(VIDEO_BITRATE, Math.max(MIN_VIDEO_BITRATE, fitted)))
-}
 const CAPTURE_FPS = 30
 /**
  * Допуск к интервалу между кадрами.
@@ -76,51 +70,50 @@ const STALL_TICK_MS = 500
  */
 const STALL_LIMIT_MS = 15_000
 
-/** Причина в CompressResult, когда человек выбрал другой файл, не дождавшись первого. */
-export const CANCELLED = 'отменено'
-
-export type CompressResult = {
-  /** Что отправлять. При неудаче — исходный файл. */
-  file: File
-  /** Сжали или вернули оригинал. */
-  compressed: boolean
-  originalSize: number
-  /** Почему не сжали — для подписи в интерфейсе. */
-  reason?: string
-  /** Сколько обработка простояла: свёрнутая вкладка, затык декодера. Для диагностики. */
-  pausedMs: number
-}
-
-export type CompressStartInfo = {
-  durationSec: number
-  width: number
-  height: number
-  /** Во что кодируем. Программный VP8/VP9 — совсем другая нагрузка, чем аппаратный h264. */
-  mimeType: string
-  /** С каким битрейтом пишем: на длинных роликах он ниже потолка. */
-  bitrate: number
-}
-
-export type CompressOptions = {
-  onProgress?: (percent: number) => void
-  /**
-   * Зовётся, когда параметры ролика уже известны и кодирование вот-вот начнётся.
-   *
-   * Нужен для диагностики: если вкладку убьёт нехваткой памяти, никакого события «упало» не
-   * придёт — процесс браузера умирает молча. Зато видно отметку о начале без отметки о конце,
-   * а вместе с ней и то, на чём именно телефон споткнулся.
-   */
-  onStart?: (info: CompressStartInfo) => void
-  /** Отмена: человек выбрал другой файл, пока шло сжатие предыдущего. */
-  signal?: AbortSignal
-}
-
+/** Умеет ли браузер сжимать хоть каким-нибудь способом. */
 export function canCompressVideo(): boolean {
+  return canCompressFast() || canCompressRealtime()
+}
+
+function canCompressRealtime(): boolean {
   return (
     typeof MediaRecorder !== 'undefined' &&
     typeof HTMLCanvasElement !== 'undefined' &&
     typeof HTMLCanvasElement.prototype.captureStream === 'function'
   )
+}
+
+/**
+ * Точка входа: сначала пробуем быстро, при неудаче — медленно, но верно.
+ *
+ * Провал быстрого пути не должен стоить человеку возможности записать подход, поэтому он не
+ * ошибка, а повод перейти на запасной. Отмену отличаем отдельно — там переходить некуда.
+ */
+export async function compressVideo(
+  file: File,
+  options: CompressOptions = {},
+): Promise<CompressResult> {
+  const quality = options.quality ?? '480p'
+
+  if (canCompressFast()) {
+    try {
+      return await compressFast(file, quality, options)
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : 'не удалось сжать'
+      if (reason === CANCELLED || options.signal?.aborted) {
+        return { file, compressed: false, originalSize: file.size, reason: CANCELLED, pausedMs: 0, path: 'fast' }
+      }
+      options.onFallback?.(reason)
+    }
+  }
+
+  if (!canCompressRealtime()) {
+    return {
+      file, compressed: false, originalSize: file.size,
+      reason: 'браузер не поддерживает сжатие', pausedMs: 0, path: 'realtime',
+    }
+  }
+  return compressRealtime(file, quality, options)
 }
 
 /**
@@ -130,7 +123,7 @@ export function canCompressVideo(): boolean {
  * Android и у Safari за ним аппаратный кодировщик, процессор почти не участвует. Дальше идут
  * только программные, и VP8 стоит раньше VP9 намеренно — Firefox mp4 записывать не умеет и
  * без этого уходил в VP9, который на телефоне кодируется в разы дороже и роняет вкладку.
- * Запаса в 2 Мбит/с на 480p хватает обоим одинаково, так что терять тут нечего.
+ * Запаса битрейта на 480p хватает обоим одинаково, так что терять тут нечего.
  */
 function pickMimeType(): string | null {
   const candidates = [
@@ -144,15 +137,6 @@ function pickMimeType(): string | null {
 
 function extensionFor(mimeType: string): string {
   return mimeType.startsWith('video/mp4') ? 'mp4' : 'webm'
-}
-
-/** Ширина и высота должны быть чётными: нечётные ломают кодировщики с субдискретизацией 4:2:0. */
-function evenSize(width: number, height: number): { w: number; h: number } {
-  const scale = Math.min(1, TARGET_HEIGHT / height)
-  return {
-    w: Math.max(2, Math.round((width * scale) / 2) * 2),
-    h: Math.max(2, Math.round((height * scale) / 2) * 2),
-  }
 }
 
 type WakeLockLike = { release: () => Promise<void> }
@@ -172,18 +156,19 @@ async function requestWakeLock(): Promise<WakeLockLike | null> {
   }
 }
 
-export async function compressVideo(
+/** Запасной путь: проигрываем ролик и пишем то, что нарисовали. Идёт в реальном времени. */
+async function compressRealtime(
   file: File,
+  quality: VideoQuality,
   options: CompressOptions = {},
 ): Promise<CompressResult> {
   const { onProgress, onStart, signal } = options
   let pausedMs = 0
 
   const fallback = (reason: string): CompressResult =>
-    ({ file, compressed: false, originalSize: file.size, reason, pausedMs })
+    ({ file, compressed: false, originalSize: file.size, reason, pausedMs, path: 'realtime' })
 
   if (signal?.aborted) return fallback(CANCELLED)
-  if (!canCompressVideo()) return fallback('браузер не поддерживает сжатие')
   const mimeType = pickMimeType()
   if (!mimeType) return fallback('нет подходящего кодека')
 
@@ -213,15 +198,17 @@ export async function compressVideo(
     if (!video.videoWidth || !video.videoHeight) return fallback('не удалось прочитать размер кадра')
     if (!isFinite(video.duration) || video.duration <= 0) return fallback('не удалось прочитать длительность')
 
+    const bitrate = bitrateFor(quality, video.duration)
     onStart?.({
       durationSec: Math.round(video.duration),
       width:       video.videoWidth,
       height:      video.videoHeight,
-      mimeType,
-      bitrate:     bitrateFor(video.duration),
+      codec:       mimeType,
+      bitrate,
+      path:        'realtime',
     })
 
-    const { w, h } = evenSize(video.videoWidth, video.videoHeight)
+    const { w, h } = evenSize(video.videoWidth, video.videoHeight, QUALITY_LADDER[quality].height)
     const canvas = document.createElement('canvas')
     canvas.width = w
     canvas.height = h
@@ -257,7 +244,7 @@ export async function compressVideo(
 
     const rec = new MediaRecorder(stream, {
       mimeType,
-      videoBitsPerSecond: bitrateFor(video.duration),
+      videoBitsPerSecond: bitrate,
       audioBitsPerSecond: AUDIO_BITRATE,
     })
     recorder = rec
@@ -293,7 +280,6 @@ export async function compressVideo(
       requestVideoFrameCallback?: (cb: () => void) => number
     }
     const perSourceFrame = typeof withFrameCallback.requestVideoFrameCallback === 'function'
-
     const minFrameGap = (1000 / CAPTURE_FPS) * FRAME_GAP_TOLERANCE
 
     let lastFrameAt = -Infinity
@@ -395,7 +381,7 @@ export async function compressVideo(
     onProgress?.(100)
     const base = file.name.replace(/\.[^.]+$/, '')
     const out = new File([blob], `${base}.${extensionFor(mimeType)}`, { type: blob.type })
-    return { file: out, compressed: true, originalSize: file.size, pausedMs }
+    return { file: out, compressed: true, originalSize: file.size, pausedMs, path: 'realtime' }
   } catch (err) {
     return fallback(err instanceof Error ? err.message : 'не удалось сжать')
   } finally {
@@ -408,10 +394,4 @@ export async function compressVideo(
     video.removeAttribute('src')
     audioCtx?.close().catch(() => {})
   }
-}
-
-export function formatSize(bytes: number): string {
-  return bytes >= 1024 * 1024
-    ? `${(bytes / 1024 / 1024).toFixed(1)} МБ`
-    : `${Math.max(1, Math.round(bytes / 1024))} КБ`
 }
