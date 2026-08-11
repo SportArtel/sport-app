@@ -1,7 +1,7 @@
 import type { PrismaClient, AchievementCategory, AchievementType } from '@prisma/client'
 import { getWeeklyStandings } from './weeklyStandings.service.js'
 import { clubsForWeek } from './club.service.js'
-import { weekKey, weekRange } from './week.service.js'
+import { weekEndsAt, weekKey, weekRange } from './week.service.js'
 
 /**
  * Награды за завершившуюся неделю.
@@ -148,4 +148,115 @@ export async function awardWeek(prisma: PrismaClient, when: Date, apply = true) 
     }
   }
   return { week, granted }
+}
+
+// ─── Пересчёт наград задним числом ───────────────────────────────────────────
+
+const MS_PER_WEEK = 7 * 24 * 60 * 60 * 1000
+
+type AwardKey = { userId: number; type: AchievementType; category: AchievementCategory }
+
+const awardKey = (a: AwardKey) => `${a.userId}:${a.type}:${a.category}`
+
+export type WeekReconciliation = {
+  week: string
+  granted: AwardKey[]
+  revoked: AwardKey[]
+}
+
+/** Были ли в эту неделю подходы по упражнению — тот же вопрос, что решает `awardWeek`. */
+async function weekHasSets(prisma: PrismaClient, exerciseId: number, when: Date): Promise<boolean> {
+  const { from, to } = weekRange(when)
+  const count = await prisma.workoutSet.count({
+    where: { exerciseId, deletedAt: null, performedOn: { gte: from, lte: to } },
+  })
+  return count > 0
+}
+
+/**
+ * Приводит награды за неделю в соответствие с её таблицей.
+ *
+ * Отличается от `awardWeek` тем, что умеет ОТБИРАТЬ. Начисление при закрытии недели только
+ * доначисляет — и это правильно: пока данные не менялись, отбирать нечего, а лишняя операция
+ * удаления в еженедельной задаче опаснее, чем её отсутствие. Но подход можно снять или
+ * удалить задним числом, и тогда медаль остаётся у того, кто по таблице её больше не держит.
+ *
+ * Работает без транзакции: план считается десятком запросов, и держать всё это время
+ * транзакцию открытой дороже, чем пережить редкий обрыв на середине. Операция идемпотентна —
+ * повторный прогон доводит до того же состояния.
+ */
+export async function reconcileWeekAwards(
+  prisma: PrismaClient,
+  exerciseId: number,
+  when: Date,
+): Promise<WeekReconciliation> {
+  const week = weekKey(when)
+  const plan = await planWeeklyAwards(prisma, exerciseId, when)
+
+  // Строго по ключу «неделя + упражнение»: у турнирных наград `weekKey` пустой, и они сюда
+  // не попадают ни при каких условиях. Терять их из-за снятого подхода было бы недопустимо.
+  const existing = await prisma.achievement.findMany({
+    where:  { weekKey: week, exerciseId },
+    select: { id: true, userId: true, type: true, category: true },
+  })
+
+  const planned = new Set(plan.map(awardKey))
+  const held    = new Set(existing.map(awardKey))
+
+  const revoked = existing.filter((a) => !planned.has(awardKey(a)))
+  const granted = plan.filter((p) => !held.has(awardKey(p)))
+
+  if (revoked.length > 0) {
+    await prisma.achievement.deleteMany({ where: { id: { in: revoked.map((a) => a.id) } } })
+  }
+  for (const p of granted) {
+    await prisma.achievement.create({
+      data: { userId: p.userId, weekKey: week, exerciseId, type: p.type, category: p.category },
+    })
+  }
+
+  return {
+    week,
+    granted: granted.map(({ userId, type, category }) => ({ userId, type, category })),
+    revoked: revoked.map(({ userId, type, category }) => ({ userId, type, category })),
+  }
+}
+
+/**
+ * Пересчёт наград начиная с недели, в которой изменились данные, и до сегодняшнего дня.
+ *
+ * Каскад обязателен, и вот почему: уровень человека — среднее его лучших результатов за
+ * ПРОШЛЫЕ недели. Убрав подход из недели 30, мы меняем уровень, с которым он входит в недели
+ * 31, 32 и дальше, а вместе с уровнем — и прирост, по которому раздаются медали за прогресс.
+ * Пересчитать одну неделю и остановиться значит оставить расхождение ровно там, где его
+ * труднее всего заметить.
+ *
+ * Текущая неделя не трогается: она ещё идёт, медали за неё не выдавались, и начислять их
+ * досрочно нельзя.
+ *
+ * Недели без подходов пропускаются — тем же правилом, что и в `awardWeek`: иначе недельные
+ * медали поехали бы поверх турнирной эпохи, где зачёт был другой. Исключение — сама неделя,
+ * с которой начали: из неё подход только что убрали, и она могла опустеть совсем, а медали
+ * за пустую неделю стоять не должны.
+ */
+export async function reconcileAwardsSince(
+  prisma: PrismaClient,
+  exerciseId: number,
+  since: Date,
+  now = new Date(),
+): Promise<WeekReconciliation[]> {
+  const changes: WeekReconciliation[] = []
+  let cursor = weekRange(since).from
+  let first = true
+
+  while (weekEndsAt(cursor) < now) {
+    if (first || await weekHasSets(prisma, exerciseId, cursor)) {
+      const result = await reconcileWeekAwards(prisma, exerciseId, cursor)
+      if (result.granted.length > 0 || result.revoked.length > 0) changes.push(result)
+    }
+    first = false
+    cursor = new Date(cursor.getTime() + MS_PER_WEEK)
+  }
+
+  return changes
 }

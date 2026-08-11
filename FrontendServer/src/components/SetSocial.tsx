@@ -26,6 +26,39 @@ const REASONS: { code: string; label: string }[] = [
   { code: 'other',          label: 'Другое' },
 ]
 
+type ModerationResult = {
+  week: string
+  /** null — неделя ещё идёт, медалей за неё не выдавали. */
+  awards: { granted: number; revoked: number; weeks: number } | null
+}
+
+/**
+ * Что сказать администратору после снятия.
+ *
+ * Медали закрытых недель пересчитываются автоматически, но молчать об этом нельзя: одно
+ * снятие может переставить чужие награды, в том числе за недели после той, из которой убрали
+ * подход, — уровень человека считается по прошлым неделям.
+ */
+function moderationNotice({ week, awards }: ModerationResult): string {
+  if (!awards) return 'Подход снят. Неделя ещё идёт — медали за неё пока не выдавались.'
+  if (awards.weeks === 0) return `Подход снят. Медали за неделю ${week} не изменились.`
+
+  const parts = []
+  if (awards.revoked > 0) parts.push(`отобрано ${awards.revoked}`)
+  if (awards.granted > 0) parts.push(`начислено ${awards.granted}`)
+  return `Подход снят. Медали пересчитаны за ${plural(awards.weeks, 'неделю', 'недели', 'недель')}: ${parts.join(', ')}.`
+}
+
+/** «1 неделю», «2 недели», «5 недель» — иначе счётчик режет глаз в самом важном сообщении. */
+function plural(n: number, one: string, few: string, many: string): string {
+  const mod100 = n % 100
+  const mod10 = n % 10
+  if (mod100 >= 11 && mod100 <= 14) return `${n} ${many}`
+  if (mod10 === 1) return `${n} ${one}`
+  if (mod10 >= 2 && mod10 <= 4) return `${n} ${few}`
+  return `${n} ${many}`
+}
+
 function timeAgo(iso: string): string {
   const min = Math.floor((Date.now() - new Date(iso).getTime()) / 60000)
   if (min < 1) return 'только что'
@@ -108,14 +141,9 @@ export default function SetSocial({ item, meId, onRemoved, onModerated }: {
   const moderate = useMutation(
     async () => (await api.delete(`/admin/sets/${item.id}`, { data: { reason: moderationReason.trim() } })).data,
     {
-      onSuccess: (d: { week: string; awardsGranted: boolean }) => {
+      onSuccess: (d: ModerationResult) => {
         setModerating(false)
-        // Медали за неделю выдаются один раз и назад не отзываются. Если они уже розданы,
-        // таблица за неделю пересчитается, а награды — нет, и админ узнаёт об этом здесь,
-        // а не из вопроса участника, у которого место изменилось, а медаль осталась.
-        onModerated?.(item.id, d.awardsGranted
-          ? `Подход снят. Медали за неделю ${d.week} уже розданы — их придётся пересмотреть вручную.`
-          : 'Подход снят.')
+        onModerated?.(item.id, moderationNotice(d))
         qc.invalidateQueries(['workouts'])
         qc.invalidateQueries(['weekly'])
       },
@@ -176,7 +204,8 @@ export default function SetSocial({ item, meId, onRemoved, onModerated }: {
           <p className="text-xs text-amber-900">
             Снять чужой подход. Он перестанет считаться в зачёте и пропадёт из ленты, видео
             будет стёрто с сервера. Запись останется — автор увидит её вместе с причиной,
-            а действие попадёт в журнал администратора.
+            а действие попадёт в журнал администратора. Медали закрытых недель пересчитаются
+            сами, включая недели после этой: уровень считается по прошлым результатам.
           </p>
           <input value={moderationReason} onChange={(e) => setModerationReason(e.target.value)} maxLength={500}
                  placeholder="Причина — её увидит автор"

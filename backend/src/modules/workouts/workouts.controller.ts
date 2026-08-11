@@ -6,6 +6,7 @@ import { writeAudit } from '../../common/audit.js'
 import { saveAndConvertVideo, getVideoUrl, deleteVideo } from '../../services/video.service.js'
 import { weekEndsAt, weekKey, weekRange } from '../../services/week.service.js'
 import { ensureWeeklyTeam } from '../../services/weeklyTeam.service.js'
+import { reconcileAwardsSince } from '../../services/weeklyAwards.service.js'
 
 /**
  * Подходы участника — по одному на каждую попытку, с обязательным видео.
@@ -190,7 +191,47 @@ export async function deleteMyWorkoutSet(this: FastifyInstance, request: Fastify
     if (fileName) await deleteVideo(fileName).catch(() => {})
   }
   await this.prisma.workoutSet.delete({ where: { id } })
+
+  // Удалили подход закрытой недели — медали за неё (и за следующие, потому что изменился
+  // уровень) пересчитываются. Тихо: человек удалял своё, отчёт о чужих медалях ему незачем,
+  // а в зачёте расхождение недопустимо.
+  await settleAwardsAfterRemoval(this, request, set.exerciseId, set.performedOn)
+
   return sendNoContent(reply)
+}
+
+/**
+ * Пересчёт наград после того, как подход убрали.
+ *
+ * Только для закрытых недель: за текущую медали ещё не выдавали, и трогать её нельзя.
+ *
+ * Ошибка пересчёта не отменяет удаление: подхода уже нет, откатывать его из-за наград
+ * неправильно. Поэтому сбой уходит в лог, а расхождение чинится повторным прогоном —
+ * пересчёт идемпотентен.
+ */
+async function settleAwardsAfterRemoval(
+  app: FastifyInstance,
+  request: FastifyRequest,
+  exerciseId: number,
+  performedOn: Date,
+): Promise<{ granted: number; revoked: number; weeks: number } | null> {
+  if (weekEndsAt(performedOn) >= new Date()) return null
+
+  try {
+    const changes = await reconcileAwardsSince(app.prisma, exerciseId, performedOn)
+    const totals = {
+      granted: changes.reduce((a, c) => a + c.granted.length, 0),
+      revoked: changes.reduce((a, c) => a + c.revoked.length, 0),
+      weeks:   changes.length,
+    }
+    if (totals.weeks > 0) {
+      request.log.info({ exerciseId, ...totals, changes }, 'Weekly awards reconciled after set removal')
+    }
+    return totals
+  } catch (err) {
+    request.log.error({ err, exerciseId }, 'Weekly awards reconciliation failed')
+    return null
+  }
 }
 
 /**
@@ -239,6 +280,12 @@ export async function adminDeleteWorkoutSet(
     },
   })
 
+  // Медали закрытых недель пересчитываются здесь же, а не остаются на совести администратора:
+  // снятый подход меняет и таблицу той недели, и уровень, с которым человек входит в
+  // следующие. Результат возвращается наружу — снятие подхода, которое молча переставило
+  // чужие медали, администратор должен видеть, а не узнавать о нём от призёра.
+  const awards = await settleAwardsAfterRemoval(this, request, set.exerciseId, set.performedOn)
+
   await writeAudit(this.prisma, request, {
     action:       'workout_set.remove',
     resourceType: 'workout_set',
@@ -250,22 +297,13 @@ export async function adminDeleteWorkoutSet(
       repetitions: set.repetitions,
       videoUrl:    set.videoUrl,
     },
-    afterJson: { deletedAt: now.toISOString(), reason },
-  })
-
-  // Недельные медали выдаются один раз при закрытии недели и назад не отзываются
-  // (`awardWeek` только доначисляет). Снятый подход закрытой недели пересчитает таблицу,
-  // но не медали: администратор должен узнать об этом сразу, а не из вопроса призёра,
-  // у которого место изменилось, а награда — нет.
-  const week = weekKey(set.performedOn)
-  const awardsGranted = await this.prisma.achievement.count({
-    where: { weekKey: week, exerciseId: set.exerciseId },
+    afterJson: { deletedAt: now.toISOString(), reason, awards },
   })
 
   return sendOk(reply, {
     id,
-    week,
-    /** Медали за эту неделю уже розданы — их придётся пересматривать руками. */
-    awardsGranted: awardsGranted > 0,
+    week: weekKey(set.performedOn),
+    /** Что стало с медалями: null — неделя ещё идёт, медалей за неё не выдавали. */
+    awards,
   })
 }
