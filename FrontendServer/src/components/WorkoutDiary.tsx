@@ -31,6 +31,16 @@ type UploadPhase = 'idle' | 'uploading' | 'processing'
  */
 const MAX_UPLOAD_BYTES = 500 * 1024 * 1024
 
+/**
+ * Потолок для НЕсжатого файла — вдвое с лишним ниже серверного.
+ *
+ * Серверный предел отвечает на вопрос «что мы согласны принять», а этот — на вопрос «что
+ * реально доедет с телефона». Мобильная отдача — это единицы мегабит в секунду, то есть
+ * 150 МБ уходят минуты четыре при идеальной связи, а nginx ждёт ответа 300 секунд. Всё, что
+ * выше, обрывается — и обрывается тем обиднее, что человек уже снял подход.
+ */
+const MAX_UNCOMPRESSED_BYTES = 150 * 1024 * 1024
+
 /** «2 мин», «15 мин», «40 сек» — чтобы ожидание было названо словами, а не процентами. */
 function humanDuration(sec: number): string {
   if (sec < 90) return `${Math.round(sec)} сек`
@@ -84,6 +94,11 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
   // Сжатие предыдущего файла надо уметь прервать: оно идёт в реальном времени, и если человек
   // выбрал другой ролик, старая обработка не только жжёт батарею, но и перезапишет выбор.
   const compressRef = useRef<AbortController | null>(null)
+  // Размер того, что человек снял, до всякого сжатия — по нему видно, справилось ли сжатие
+  // вообще. В состоянии его держать незачем: на экран он не выводится.
+  const originalSizeRef = useRef(0)
+  // Ход текущей попытки отправки, для диагностики обрыва.
+  const attemptRef = useRef<{ startedAt: number; loaded: number }>({ startedAt: 0, loaded: 0 })
 
   // Что происходило в момент, когда страница закрылась. Читаем из обработчика pagehide,
   // поэтому держим в ссылке, а не в замыкании эффекта.
@@ -131,9 +146,14 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
       await ensureFreshAccessToken()
       setProgress(0)
       setPhase('uploading')
+      // Сколько байт реально ушло до обрыва и сколько это заняло. Без этих двух чисел
+      // «связь прервалась» неотличимо от «сервер отверг запрос, не начав его читать»:
+      // первое лечится размером файла, второе — лимитами, и лечить наугад нечего.
+      attemptRef.current = { startedAt: Date.now(), loaded: 0 }
       await api.post('/me/workouts', form, {
         skipAuthRedirect: true,
         onUploadProgress: (e) => {
+          attemptRef.current.loaded = e.loaded
           if (!e.total) return
           const percent = Math.round((e.loaded / e.total) * 100)
           setProgress(percent)
@@ -155,13 +175,27 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
       // оборвавшейся связи он не должен — форма остаётся готовой к повтору.
       onError: (e: any) => {
         setError(uploadErrorText(e))
+        const attempt = attemptRef.current
         reportClientEvent('workout_upload_failed', {
           phase: liveRef.current.phase,
           percent: liveRef.current.progress ?? -1,
-          size: video?.size ?? 0,
+          // Что отправляли и что было до сжатия: один и тот же сбой на 380 МБ означает
+          // разное, если это оригинал, который сжать не удалось, и если это результат сжатия.
+          sentBytes: video?.size ?? 0,
+          originalBytes: originalSizeRef.current,
+          compressed: !!videoInfo && videoInfo.saved > 0,
+          compressPath: compressPath ?? 'none',
+          compressSkipReason: videoInfo?.reason ?? '',
           type: video?.type ?? '',
+          // Дошло ли до сервера хоть что-то и за сколько.
+          uploadedBytes: attempt.loaded,
+          elapsedMs: attempt.startedAt ? Date.now() - attempt.startedAt : 0,
           status: e?.response?.status ?? 0,
           code: e?.response?.data?.code ?? e?.code ?? 'NO_RESPONSE',
+          // Ответ без нашего JSON — значит отвечали не мы, а nginx или промежуточный прокси.
+          // Ровно этого не хватило, чтобы понять августовские 413 с первого взгляда.
+          answeredBy: e?.response ? (e.response.data?.code ? 'app' : 'proxy') : 'none',
+          bodyHint: typeof e?.response?.data === 'string' ? e.response.data.slice(0, 120) : '',
         })
       },
       onSettled: () => { setProgress(null); setPhase('idle') },
@@ -197,6 +231,7 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
     compressRef.current = null
     setError(null); setVideoInfo(null); setDone(false); setVideo(f)
     setPending(null); setSqueeze(null)
+    originalSizeRef.current = f.size
     if (!canCompressVideo()) return
 
     const probe = await probeVideoFile(f)
@@ -265,6 +300,25 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
         `Видео весит ${formatSize(video.size)}, а сервер принимает до ${formatSize(MAX_UPLOAD_BYTES)}. ` +
         'Снимите ролик покороче — на один подход обычно хватает минуты — или дайте сжатию доработать до конца.',
       )
+      return
+    }
+    // Сжатие не сработало, а файл большой: с телефона он не уедет, и «попробовать всё же»
+    // здесь не помощь. Десятого августа человек так отправил 383 МБ четыре раза подряд и
+    // остался без подхода — предел в 500 МБ его не остановил, потому что он в этот предел
+    // укладывался. Дело не в лимите сервера, а в мобильной сети: nginx ждёт ответа 300
+    // секунд, и полгигабайта в это окно не проходят ни при каком терпении.
+    const compressed = !!videoInfo && videoInfo.saved > 0
+    if (!compressed && video.size > MAX_UNCOMPRESSED_BYTES) {
+      setError(
+        `Видео весит ${formatSize(video.size)}, и сжать его не удалось${videoInfo?.reason ? ` (${videoInfo.reason})` : ''}. ` +
+        'Такой файл с телефона почти наверняка оборвётся на середине. Снимите ролик покороче — ' +
+        'на один подход обычно хватает минуты — или выберите его заново, чтобы сжатие отработало.',
+      )
+      reportClientEvent('workout_upload_blocked_uncompressed', {
+        sentBytes: video.size, originalBytes: originalSizeRef.current,
+        reason: videoInfo?.reason ?? 'сжатие не запускалось',
+        type: video.type,
+      })
       return
     }
     save.mutate()
@@ -412,10 +466,14 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
             что до неё человек ещё вводит повторения. Без этой подсказки после сжатия непонятно,
             закончилось ли что-то вообще и не потерялось ли видео. */}
         {video && squeeze === null && progress === null && !done && !pending && (
-          video.size > MAX_UPLOAD_BYTES ? (
+          video.size > MAX_UPLOAD_BYTES || (video.size > MAX_UNCOMPRESSED_BYTES && !(videoInfo && videoInfo.saved > 0)) ? (
             <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5">
               <p className="text-sm font-medium text-red-900">
-                Это видео слишком большое — {formatSize(video.size)} при пределе {formatSize(MAX_UPLOAD_BYTES)}.
+                {/* Про сжатие говорим прямо: «слишком большое» на файле, который в предел
+                    сервера укладывается, звучит как придирка, и человек жмёт отправку снова. */}
+                {video.size > MAX_UPLOAD_BYTES
+                  ? `Это видео слишком большое — ${formatSize(video.size)} при пределе ${formatSize(MAX_UPLOAD_BYTES)}.`
+                  : `Видео весит ${formatSize(video.size)}, и сжать его не удалось${videoInfo?.reason ? ` — ${videoInfo.reason}` : ''}.`}
               </p>
               <p className="mt-0.5 text-xs text-red-800">
                 Отправить его не получится. Снимите ролик покороче — на один подход обычно хватает

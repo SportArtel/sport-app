@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react'
 import { api, setAccessToken } from '@/lib/api'
+import { setClientLogUser } from '@/lib/clientLog'
 import type { UserProfile } from '@/types'
 
 interface AuthContextValue {
@@ -19,6 +20,10 @@ const AuthContext = createContext<AuthContextValue>({
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null)
   const [loading, setLoading] = useState(true)
+
+  // Диагностика с телефона уходит без авторизации, поэтому кто её прислал — знает только
+  // клиент. Без этого сбой отправки видно, а спросить у человека, что он видел, не у кого.
+  useEffect(() => { setClientLogUser(user?.id ?? null) }, [user?.id])
 
   const fetchMe = async () => {
     try {
