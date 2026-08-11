@@ -572,6 +572,21 @@ export interface ClubMember {
   /** Лучший подход за текущую неделю по выбранному упражнению; null — не занимался. */
   weekBest: number | null
   weekSets: number
+  /** Со следующей недели уходит из клуба. */
+  leavingNextWeek: boolean
+  /** Со следующей недели меняет часть; отсутствует, если ничего не меняется. */
+  movingToSubclub?: Subclub | null
+}
+
+/** Состав следующей недели — то, что уже решено, но ещё не действует. */
+export interface ClubNextMember {
+  userId: number
+  displayName: string
+  avatarUrl: string | null
+  subclub: Subclub | null
+  sinceWeek: string
+  /** Новичок: на этой неделе его в клубе ещё нет. */
+  joining: boolean
 }
 
 export interface ClubSubclubScore {
@@ -587,11 +602,16 @@ export interface ClubSubclubScore {
 export interface ClubMembersResponse {
   club: { id: number; name: string; logoUrl: string | null }
   week: { key: string; label: string }
+  nextWeek: { key: string; label: string }
   /** null при ничьей или когда упражнение не выбрано. */
   leaderSubclubId: number | null
   subclubs: ClubSubclubScore[]
+  nextSubclubs: { id: number; name: string; members: number }[]
   unassigned: number
   members: ClubMember[]
+  nextMembers: ClubNextMember[]
+  /** Клуб только что поделили: в частях этой недели ещё никого, а на следующую уже записались. */
+  preferNextWeek: boolean
 }
 
 export interface WeeklyStandings {

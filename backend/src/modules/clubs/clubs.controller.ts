@@ -166,8 +166,18 @@ export async function listClubMembers(
   const week = weekKey(now)
   const { from, to } = weekRange(now)
 
-  const roster = await clubRosterForWeek(this.prisma, clubId, week)
-  const userIds = roster.map((r) => r.userId)
+  // Состав считаем на обе недели сразу.
+  //
+  // Решение о клубе и части вступает в силу со следующей недели, поэтому сразу после
+  // деления клуба текущая неделя показывает пустоту: в частях ещё никого. Отдать только её
+  // значит показать сломанную функцию на неделю вперёд — и человек, только что выбравший
+  // часть, не увидит, что его выбор вообще записался.
+  const nextWeek = nextWeekKey(now)
+  const [roster, nextRoster] = await Promise.all([
+    clubRosterForWeek(this.prisma, clubId, week),
+    clubRosterForWeek(this.prisma, clubId, nextWeek),
+  ])
+  const userIds = [...new Set([...roster.map((r) => r.userId), ...nextRoster.map((r) => r.userId)])]
 
   const [users, subclubs] = await Promise.all([
     this.prisma.user.findMany({
@@ -181,6 +191,7 @@ export async function listClubMembers(
     }),
   ])
   const byId = new Map(users.map((u) => [u.id, u]))
+  const nextByUser = new Map(nextRoster.map((r) => [r.userId, r]))
 
   // Активность за неделю: сколько подходов и какой лучший. Без упражнения не считаем —
   // складывать разные упражнения в одно число нельзя.
@@ -200,17 +211,39 @@ export async function listClubMembers(
 
   const members = roster
     .filter((r) => byId.has(r.userId))
+    .map((r) => {
+      const next = nextByUser.get(r.userId)
+      return {
+        userId:      r.userId,
+        displayName: byId.get(r.userId)!.fullName,
+        avatarUrl:   byId.get(r.userId)!.avatarUrl,
+        subclub:     r.subclub,
+        sinceWeek:   r.sinceWeek,
+        weekBest:    best.get(r.userId) ?? null,
+        weekSets:    setsCount.get(r.userId) ?? 0,
+        /** Что изменится со следующей недели: уходит из клуба или меняет часть. */
+        leavingNextWeek:  !next,
+        movingToSubclub:  next && (next.subclub?.id ?? null) !== (r.subclub?.id ?? null)
+          ? next.subclub
+          : undefined,
+      }
+    })
+    // Кто занимался на этой неделе — выше: состав читают, чтобы увидеть живых.
+    .sort((a, b) => (b.weekBest ?? -1) - (a.weekBest ?? -1) || a.displayName.localeCompare(b.displayName))
+
+  // Состав следующей недели — то, что уже решено, но ещё не действует.
+  const nextMembers = nextRoster
+    .filter((r) => byId.has(r.userId))
     .map((r) => ({
       userId:      r.userId,
       displayName: byId.get(r.userId)!.fullName,
       avatarUrl:   byId.get(r.userId)!.avatarUrl,
       subclub:     r.subclub,
       sinceWeek:   r.sinceWeek,
-      weekBest:    best.get(r.userId) ?? null,
-      weekSets:    setsCount.get(r.userId) ?? 0,
+      /** Новичок: на этой неделе его в клубе ещё нет. */
+      joining:     !roster.some((c) => c.userId === r.userId),
     }))
-    // Кто занимался на этой неделе — выше: состав читают, чтобы увидеть живых.
-    .sort((a, b) => (b.weekBest ?? -1) - (a.weekBest ?? -1) || a.displayName.localeCompare(b.displayName))
+    .sort((a, b) => a.displayName.localeCompare(b.displayName))
 
   const parts = subclubs.map((s) => {
     const mine = members.filter((m) => m.subclub?.id === s.id)
@@ -232,15 +265,32 @@ export async function listClubMembers(
   const top = [...parts].sort((a, b) => b.total - a.total)
   const leaderId = contenders.length >= 2 && top[0].total !== top[1].total ? top[0].id : null
 
+  const nextParts = subclubs.map((s) => ({
+    id:      s.id,
+    name:    s.name,
+    members: nextMembers.filter((m) => m.subclub?.id === s.id).length,
+  }))
+
   return sendOk(reply, {
     club:  { id: club.id, name: club.name, logoUrl: club.logoUrl },
     week:  { key: week, label: weekLabel(now) },
+    nextWeek: { key: nextWeek, label: weekLabel(new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)) },
     /** null, если упражнение не названо или счёт равный. */
     leaderSubclubId: isNaN(exerciseId) ? null : leaderId,
     subclubs: parts,
+    nextSubclubs: nextParts,
     /** Те, кто в клубе, но ни в одной из частей. */
     unassigned: members.filter((m) => !m.subclub).length,
     members,
+    nextMembers,
+    /**
+     * Стоит открыть сразу на следующей неделе.
+     *
+     * Так бывает ровно в одном случае: клуб только что поделили, в частях этой недели ещё
+     * никого, а на следующую люди уже записались. Показать в этот момент текущую неделю
+     * значит показать пустой экран человеку, который только что всё выбрал.
+     */
+    preferNextWeek: parts.every((p) => p.members === 0) && nextParts.some((p) => p.members > 0),
   })
 }
 

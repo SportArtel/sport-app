@@ -45,12 +45,25 @@ export async function adminListClubs(this: FastifyInstance, _request: FastifyReq
   const counts = new Map<number, number>()
   for (const id of current.values()) if (id !== null) counts.set(id, (counts.get(id) ?? 0) + 1)
 
+  // Части клуба: без них редактор частей на этом экране показывал бы пустоту сразу после
+  // того, как их завели, — ровно то, из-за чего казалось, что кнопка не сработала.
+  const subclubs = await this.prisma.subclub.findMany({
+    where:   { deletedAt: null },
+    orderBy: { id: 'asc' },
+    select:  { id: true, name: true, clubId: true },
+  })
+  const byClub = new Map<number, { id: number; name: string }[]>()
+  for (const s of subclubs) {
+    byClub.set(s.clubId, [...(byClub.get(s.clubId) ?? []), { id: s.id, name: s.name }])
+  }
+
   return sendOk(reply, {
     items: clubs.map((c) => ({
       id: c.id, name: c.name, description: c.description, city: c.city,
       logoUrl: c.logoUrl, isOpen: c.isOpen,
       links: Array.isArray(c.linksJson) ? c.linksJson : [],
       members: counts.get(c.id) ?? 0,
+      subclubs: byClub.get(c.id) ?? [],
     })),
   })
 }
