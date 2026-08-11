@@ -62,15 +62,57 @@ export async function clubsForWeek(prisma: PrismaClient, userIds: number[], week
  * clubId = null означает «выйти из клуба»: записываем это тем же способом, чтобы выход
  * тоже вступал в силу со следующей недели, а не задним числом.
  */
-export async function chooseClub(prisma: PrismaClient, userId: number, clubId: number | null, now = new Date()) {
+export async function chooseClub(
+  prisma: PrismaClient,
+  userId: number,
+  clubId: number | null,
+  now = new Date(),
+  subclubId: number | null = null,
+) {
   const fromWeek = nextWeekKey(now)
 
   // Выход записывается той же строкой с clubId = null: без явной отметки предыдущее
-  // членство продолжало бы действовать.
+  // членство продолжало бы действовать. Часть клуба уходит вместе с клубом: остаться
+  // в половине состава, выйдя из самого клуба, нельзя.
+  const part = clubId === null ? null : subclubId
+
   await prisma.clubMembership.upsert({
     where:  { userId_fromWeek: { userId, fromWeek } },
-    create: { userId, clubId, fromWeek },
-    update: { clubId },
+    create: { userId, clubId, subclubId: part, fromWeek },
+    update: { clubId, subclubId: part },
   })
-  return { fromWeek, clubId }
+  return { fromWeek, clubId, subclubId: part }
+}
+
+/**
+ * Действующий состав клуба на неделю: кто в нём и в какой его части.
+ *
+ * Считается тем же правилом, что и всё остальное про клубы, — по последнему решению не
+ * позже этой недели. Наивное `WHERE club_id = ?` вернуло бы и тех, кто давно ушёл: запись
+ * о выходе не удаляет прошлую, а перекрывает её.
+ */
+export async function clubRosterForWeek(prisma: PrismaClient, clubId: number, week: string) {
+  const memberships = await prisma.clubMembership.findMany({
+    where:   { fromWeek: { lte: week } },
+    orderBy: { fromWeek: 'desc' },
+    select: {
+      userId: true, clubId: true, subclubId: true, fromWeek: true,
+      subclub: { select: { id: true, name: true, deletedAt: true } },
+    },
+  })
+
+  const roster: { userId: number; sinceWeek: string; subclub: { id: number; name: string } | null }[] = []
+  const decided = new Set<number>()
+  for (const m of memberships) {
+    if (decided.has(m.userId)) continue
+    decided.add(m.userId)
+    if (m.clubId !== clubId) continue
+    roster.push({
+      userId:    m.userId,
+      sinceWeek: m.fromWeek,
+      // Распущенную часть не показываем: человек остаётся в клубе, но уже вне половин.
+      subclub:   m.subclub && !m.subclub.deletedAt ? { id: m.subclub.id, name: m.subclub.name } : null,
+    })
+  }
+  return roster
 }

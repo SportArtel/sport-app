@@ -2,8 +2,10 @@ import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from 'react-query'
 import MainLayout from '@/components/layout/MainLayout'
 import ClubRequestForm from '@/components/ClubRequestForm'
+import ClubRoster from '@/components/ClubRoster'
 import { api } from '@/lib/api'
-import type { ClubsResponse } from '@/types'
+import { useAuth } from '@/context/AuthContext'
+import type { ClubsResponse, Exercise, PaginatedResponse } from '@/types'
 
 /**
  * Клубы. Клуб общий: вступаешь один раз и выступаешь за него во всех упражнениях.
@@ -13,17 +15,35 @@ import type { ClubsResponse } from '@/types'
  */
 export default function ClubsPage() {
   const qc = useQueryClient()
+  const { user } = useAuth()
   const [error, setError] = useState<string | null>(null)
+  // Состав раскрывается по требованию: на экране выбора клуба важнее список клубов, а
+  // развёрнутые составы всех сразу превратили бы его в простыню.
+  const [openRoster, setOpenRoster] = useState<number | null>(null)
 
   const { data } = useQuery<ClubsResponse>(
     ['clubs'],
     async () => (await api.get('/clubs')).data,
   )
 
+  // Счёт частей считается по одному упражнению. Берём то же, что человек смотрел последним
+  // в соревновании, — иначе пришлось бы спрашивать ещё раз то, что уже выбрано.
+  const { data: exercises } = useQuery<PaginatedResponse<Exercise>>(
+    ['exercises', 'active'],
+    async () => (await api.get('/exercises', { params: { limit: 100 } })).data,
+  )
+  const active = (exercises?.items ?? []).filter((e) => e.isActive)
+  const saved = Number(localStorage.getItem('lastExerciseId'))
+  const exercise = active.find((e) => e.id === saved) ?? active[0]
+
   const choose = useMutation(
-    async (clubId: number | null) => api.put('/me/club', { clubId }),
+    async (body: { clubId: number | null; subclubId?: number | null }) => api.put('/me/club', body),
     {
-      onSuccess: () => { setError(null); qc.invalidateQueries(['clubs']) },
+      onSuccess: () => {
+        setError(null)
+        qc.invalidateQueries(['clubs'])
+        qc.invalidateQueries(['club-members'])
+      },
       onError: (e: any) => setError(e.response?.data?.detail ?? 'Не удалось сохранить выбор'),
     },
   )
@@ -116,16 +136,67 @@ export default function ClubsPage() {
                     </div>
                   )}
 
-                  <p className="mt-2 text-xs text-neutral-500">
-                    участников: {c.members}
-                  </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-3">
+                    <span className="text-xs text-neutral-500">участников: {c.members}</span>
+                    {c.subclubs.length > 0 && (
+                      <span className="text-xs text-neutral-500">
+                        части: {c.subclubs.map((s) => s.name).join(' · ')}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setOpenRoster((v) => (v === c.id ? null : c.id))}
+                      className="text-xs text-primary-600 hover:underline"
+                    >
+                      {openRoster === c.id ? 'Скрыть состав' : 'Показать состав'}
+                    </button>
+                  </div>
+
+                  {/* Выбор части — только своему клубу: за чужую половину состава выступать
+                      нельзя, и предлагать это на экране незачем. */}
+                  {isCurrent && c.subclubs.length > 0 && my && (
+                    <div className="mt-3 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2.5">
+                      <p className="text-xs text-neutral-700">
+                        Ваша часть клуба
+                        {my.currentSubclubId
+                          ? `: ${c.subclubs.find((s) => s.id === my.currentSubclubId)?.name ?? '—'}`
+                          : ' не выбрана'}.
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {c.subclubs.map((s) => {
+                          const chosen = (my.hasPending ? my.pendingSubclubId : my.currentSubclubId) === s.id
+                          return (
+                            <button
+                              key={s.id} type="button"
+                              onClick={() => choose.mutate({ clubId: c.id, subclubId: s.id })}
+                              disabled={choose.isLoading}
+                              className={`h-8 px-3 text-xs font-medium rounded-lg border transition disabled:opacity-50 ${
+                                chosen
+                                  ? 'bg-primary-600 text-white border-primary-600'
+                                  : 'bg-white text-neutral-900 border-neutral-200 hover:bg-neutral-50'}`}
+                            >
+                              {s.name}
+                            </button>
+                          )
+                        })}
+                      </div>
+                      <p className="mt-1.5 text-xs text-neutral-500">
+                        Часть вступает в силу с {my.nextWeekLabel} — по тому же правилу, что и
+                        сам клуб: состав недели заморожен.
+                      </p>
+                    </div>
+                  )}
+
+                  {openRoster === c.id && (
+                    <ClubRoster clubId={c.id} exercise={exercise} meId={user?.id} />
+                  )}
                 </div>
 
                 <div className="flex-shrink-0">
                   {isCurrent || isPending ? (
                     <button
                       type="button"
-                      onClick={() => choose.mutate(null)}
+                      onClick={() => choose.mutate({ clubId: null })}
                       disabled={choose.isLoading}
                       className="h-9 px-3.5 text-sm font-medium rounded-lg text-red-600 border border-red-200 hover:bg-red-50 transition disabled:opacity-50"
                     >
@@ -134,7 +205,7 @@ export default function ClubsPage() {
                   ) : (
                     <button
                       type="button"
-                      onClick={() => choose.mutate(c.id)}
+                      onClick={() => choose.mutate({ clubId: c.id })}
                       disabled={choose.isLoading || !c.isOpen}
                       className="h-9 px-3.5 text-sm font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 transition disabled:opacity-50"
                     >

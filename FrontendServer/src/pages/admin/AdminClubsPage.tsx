@@ -218,9 +218,89 @@ export default function AdminClubsPage() {
                 </button>
               </div>
             </div>
+
+            <SubclubEditor club={c} />
           </div>
         ))}
       </div>
+    </div>
+  )
+}
+
+/**
+ * Части клуба.
+ *
+ * Заводит их администратор, а не участники: название части — то, за что болеют, и право
+ * менять его у каждого означало бы состав, который переименовывается каждую неделю.
+ *
+ * Больше двух частей не даём: смысл деления — соперник, а не рассыпанный на кусочки состав.
+ */
+function SubclubEditor({ club }: { club: Club }) {
+  const qc = useQueryClient()
+  const [name, setName] = useState('')
+  const [error, setError] = useState<string | null>(null)
+
+  const invalidate = () => {
+    qc.invalidateQueries(['admin-clubs'])
+    qc.invalidateQueries(['clubs'])
+    qc.invalidateQueries(['club-members'])
+  }
+
+  const add = useMutation(
+    async () => api.post(`/admin/clubs/${club.id}/subclubs`, { name: name.trim() }),
+    {
+      onSuccess: () => { setName(''); setError(null); invalidate() },
+      onError: (e: any) => setError(e.response?.data?.detail ?? 'Не удалось создать часть'),
+    },
+  )
+
+  const remove = useMutation(
+    async (id: number) => api.delete(`/admin/subclubs/${id}`),
+    { onSuccess: invalidate },
+  )
+
+  const parts = club.subclubs ?? []
+
+  return (
+    <div className="mt-3 border-t border-neutral-100 pt-3">
+      <p className="text-xs font-medium text-neutral-700">Части клуба</p>
+      <p className="mt-0.5 text-xs text-neutral-500">
+        Клуб делится надвое и соревнуется сам с собой. Участник выбирает часть у себя на
+        странице клубов, выбор вступает в силу со следующей недели.
+      </p>
+
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {parts.map((s) => (
+          <span key={s.id} className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-100 px-2 py-1 text-xs">
+            {s.name}
+            <button type="button"
+                    onClick={() => {
+                      if (confirm(`Распустить часть «${s.name}»? Участники останутся в клубе, но вне частей.`)) {
+                        remove.mutate(s.id)
+                      }
+                    }}
+                    className="text-red-600 hover:underline">
+              распустить
+            </button>
+          </span>
+        ))}
+        {parts.length === 0 && <span className="text-xs text-neutral-400">клуб не поделён</span>}
+      </div>
+
+      {parts.length < 2 && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={64}
+                 placeholder="Название части"
+                 className="h-8 w-52 rounded-lg border border-neutral-200 px-2 text-xs" />
+          <button type="button" onClick={() => add.mutate()}
+                  disabled={!name.trim() || add.isLoading}
+                  className="h-8 px-3 text-xs font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 transition disabled:opacity-40">
+            Добавить
+          </button>
+        </div>
+      )}
+
+      {error && <p className="mt-1.5 text-xs text-red-600">{error}</p>}
     </div>
   )
 }

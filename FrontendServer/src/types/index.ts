@@ -530,6 +530,12 @@ export interface ClubStanding {
   counted: number
 }
 
+/** Часть клуба — половина состава, соревнующаяся со второй половиной. */
+export interface Subclub {
+  id: number
+  name: string
+}
+
 export interface Club {
   id: number
   name: string
@@ -539,6 +545,7 @@ export interface Club {
   isOpen: boolean
   links: { label: string; url: string }[]
   members: number
+  subclubs: Subclub[]
 }
 
 export interface ClubsResponse {
@@ -546,11 +553,45 @@ export interface ClubsResponse {
   my: {
     currentClubId: number | null
     currentClubName: string | null
+    currentSubclubId: number | null
     pendingClubId: number | null
+    pendingSubclubId: number | null
     hasPending: boolean
     nextWeek: string
     nextWeekLabel: string
   }
+}
+
+export interface ClubMember {
+  userId: number
+  displayName: string
+  avatarUrl: string | null
+  subclub: Subclub | null
+  /** Неделя, с которой человек в этом клубе. */
+  sinceWeek: string
+  /** Лучший подход за текущую неделю по выбранному упражнению; null — не занимался. */
+  weekBest: number | null
+  weekSets: number
+}
+
+export interface ClubSubclubScore {
+  id: number
+  name: string
+  members: number
+  /** Сколько человек из части выходило на этой неделе. */
+  trained: number
+  /** Сумма лучших подходов — счёт части за неделю. */
+  total: number
+}
+
+export interface ClubMembersResponse {
+  club: { id: number; name: string; logoUrl: string | null }
+  week: { key: string; label: string }
+  /** null при ничьей или когда упражнение не выбрано. */
+  leaderSubclubId: number | null
+  subclubs: ClubSubclubScore[]
+  unassigned: number
+  members: ClubMember[]
 }
 
 export interface WeeklyStandings {

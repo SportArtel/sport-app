@@ -296,9 +296,35 @@ model Club {
   creator     User?            @relation("ClubCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
   memberships ClubMembership[]
   requests    ClubRequest[]
+  subclubs    Subclub[]
 
   @@index([deletedAt])
   @@map("clubs")
+}
+
+/// Часть клуба — половина состава, соревнующаяся с другой половиной.
+///
+/// Клуб остаётся единицей во внешнем зачёте: подклуб не выступает против чужих клубов и не
+/// приносит своих медалей. Он нужен внутрь — чтобы в компании из четырёх человек было с кем
+/// соревноваться, не дожидаясь, пока их станет сорок.
+///
+/// Отдельная сущность, а не поле «половина А / половина Б», потому что делить будут по-живому:
+/// части переименуют, распустят, соберут заново. Имя части — это то, за что болеют, и оно
+/// должно принадлежать клубу, а не быть зашито в код.
+model Subclub {
+  id        Int       @id @default(autoincrement())
+  clubId    Int       @map("club_id")
+  name      String    @db.VarChar(64)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz
+
+  club        Club             @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  memberships ClubMembership[]
+
+  /// Двух одноимённых частей в одном клубе быть не может: болеть станет не за кого.
+  @@unique([clubId, name])
+  @@index([clubId, deletedAt])
+  @@map("subclubs")
 }
 
 /// Членство участника в клубе по неделям.
@@ -315,12 +341,21 @@ model ClubMembership {
   /// NULL — явный выход из клуба с этой недели. Без такой записи прошлое членство
   /// продолжало бы действовать, потому что действующим считается последний выбор.
   clubId    Int?     @map("club_id")
+  /// Часть клуба, за которую человек выступает с этой недели. NULL — состоит в клубе,
+  /// но ни в одной из частей.
+  ///
+  /// Живёт здесь, а не в отдельной таблице, намеренно: принадлежность части — это то же
+  /// решение о том, за кого выступать, и на него должны действовать те же правила заморозки.
+  /// Своя таблица означала бы второй набор тех же правил и первую же неделю, в которую они
+  /// разъедутся.
+  subclubId Int?     @map("subclub_id")
   /// Ключ недели вида 2026-W32, с которой членство действует.
   fromWeek  String   @map("from_week") @db.VarChar(8)
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
 
-  user User  @relation(fields: [userId], references: [id], onDelete: Cascade)
-  club Club? @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  club    Club?    @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  subclub Subclub? @relation(fields: [subclubId], references: [id], onDelete: SetNull)
 
   /// Одно решение на неделю: повторный выбор до её начала правит существующее.
   @@unique([userId, fromWeek])
