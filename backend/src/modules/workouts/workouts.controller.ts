@@ -2,6 +2,7 @@ import type { FastifyRequest, FastifyReply, FastifyInstance } from 'fastify'
 import type { WorkoutSet } from '@prisma/client'
 import { Errors } from '../../common/http/errors.js'
 import { sendOk, sendCreated, sendNoContent } from '../../common/http/reply.js'
+import { writeAudit } from '../../common/audit.js'
 import { saveAndConvertVideo, getVideoUrl, deleteVideo } from '../../services/video.service.js'
 import { weekEndsAt, weekKey, weekRange } from '../../services/week.service.js'
 import { ensureWeeklyTeam } from '../../services/weeklyTeam.service.js'
@@ -34,9 +35,17 @@ const toDto = (s: WorkoutSet) => ({
   note:        s.note,
   videoUrl:    s.videoDeletedAt ? null : s.videoUrl,
   videoExpired: s.videoDeletedAt !== null,
+  /** Подход снят администратором: в зачёт не идёт, но автор его видит — с причиной. */
+  removed:       s.deletedAt !== null,
+  removedReason: s.deletedReason,
 })
 
-/** Дни с подходами: главная цифра дня — лучший подход, объём — вторая. */
+/**
+ * Дни с подходами: главная цифра дня — лучший подход, объём — вторая.
+ *
+ * Снятые администратором подходы в дне видны, но в цифры не входят: автор должен понимать,
+ * почему исчезло видео, и при этом видеть тот же зачёт, что видят остальные.
+ */
 function groupByDay(sets: WorkoutSet[]) {
   const byDay = new Map<string, WorkoutSet[]>()
   for (const s of sets) {
@@ -44,12 +53,15 @@ function groupByDay(sets: WorkoutSet[]) {
     byDay.set(key, [...(byDay.get(key) ?? []), s])
   }
   return [...byDay.entries()]
-    .map(([date, daySets]) => ({
-      date,
-      best:   Math.max(...daySets.map((s) => s.repetitions)),
-      volume: daySets.reduce((a, s) => a + s.repetitions, 0),
-      sets:   daySets.sort((a, b) => b.repetitions - a.repetitions).map(toDto),
-    }))
+    .map(([date, daySets]) => {
+      const counted = daySets.filter((s) => s.deletedAt === null)
+      return {
+        date,
+        best:   counted.length ? Math.max(...counted.map((s) => s.repetitions)) : 0,
+        volume: counted.reduce((a, s) => a + s.repetitions, 0),
+        sets:   [...daySets].sort((a, b) => b.repetitions - a.repetitions).map(toDto),
+      }
+    })
     .sort((a, b) => a.date.localeCompare(b.date))
 }
 
@@ -62,22 +74,26 @@ export async function listMyWorkouts(this: FastifyInstance, request: FastifyRequ
   const days = Math.min(Math.max(parseInt(request.query.days ?? '180', 10) || 180, 1), 3650)
   const from = new Date(Date.now() - days * 24 * 60 * 60 * 1000)
 
+  // Снятые администратором подходы забираем вместе с остальными: в своём дневнике человек
+  // должен увидеть, что видео убрали и почему, — иначе оно просто исчезает без объяснения.
+  // В цифры они не входят.
   const sets = await this.prisma.workoutSet.findMany({
     where:   { userId: payload.sub, exerciseId, performedOn: { gte: from } },
     orderBy: { performedOn: 'asc' },
   })
+  const counted = sets.filter((s) => s.deletedAt === null)
 
   const grouped = groupByDay(sets)
   const { from: weekFrom, to: weekTo } = weekRange(new Date())
-  const thisWeek = sets.filter((s) => s.performedOn >= weekFrom && s.performedOn <= weekTo)
+  const thisWeek = counted.filter((s) => s.performedOn >= weekFrom && s.performedOn <= weekTo)
 
   return sendOk(reply, {
     days: grouped,
     totals: {
-      sets:       sets.length,
-      trainings:  grouped.length,
-      best:       sets.length ? Math.max(...sets.map((s) => s.repetitions)) : null,
-      volume:     sets.reduce((a, s) => a + s.repetitions, 0),
+      sets:       counted.length,
+      trainings:  grouped.filter((d) => d.sets.some((s) => !s.removed)).length,
+      best:       counted.length ? Math.max(...counted.map((s) => s.repetitions)) : null,
+      volume:     counted.reduce((a, s) => a + s.repetitions, 0),
     },
     // Что уйдёт в зачёт этой недели, если ничего лучше не сделать.
     currentWeek: {
@@ -166,7 +182,7 @@ export async function deleteMyWorkoutSet(this: FastifyInstance, request: Fastify
   const payload = request.user as { sub: number }
   const id = parseInt(request.params.workoutId, 10)
 
-  const set = await this.prisma.workoutSet.findFirst({ where: { id, userId: payload.sub } })
+  const set = await this.prisma.workoutSet.findFirst({ where: { id, userId: payload.sub, deletedAt: null } })
   if (!set) return Errors.WORKOUT_NOT_FOUND(reply)
 
   if (set.videoUrl) {
@@ -175,4 +191,81 @@ export async function deleteMyWorkoutSet(this: FastifyInstance, request: Fastify
   }
   await this.prisma.workoutSet.delete({ where: { id } })
   return sendNoContent(reply)
+}
+
+/**
+ * DELETE /api/v1/admin/sets/:setId  { reason }
+ *
+ * Снятие чужого подхода администратором.
+ *
+ * Отличается от удаления своего тремя вещами, и каждая из них — про то, что решение
+ * принимает не автор:
+ *
+ *   1. Запись остаётся (мягкое снятие). Спор возможен только тогда, когда видно, что именно
+ *      сняли; после `DELETE` разговаривать не о чем.
+ *   2. Причина обязательна. Без неё автору нечего ответить, а через месяц — нечего разбирать.
+ *   3. Действие попадает в журнал администратора.
+ *
+ * Файл видео при этом всё равно стирается: каталог раздаётся статикой, и «скрытый» ролик
+ * остался бы доступен по прямой ссылке. Поэтому снятие обратимо только на бумаге — запись
+ * восстановить можно, доказательство нет, и ручки «вернуть» здесь намеренно нет.
+ */
+export async function adminDeleteWorkoutSet(
+  this: FastifyInstance,
+  request: FastifyRequest<{ Params: { setId: string }; Body: { reason?: string } }>,
+  reply: FastifyReply,
+) {
+  const payload = request.user as { sub: number }
+  const id = parseInt(request.params.setId, 10)
+  if (isNaN(id)) return Errors.WORKOUT_NOT_FOUND(reply)
+
+  const reason = request.body?.reason?.trim().slice(0, 500)
+  if (!reason) return Errors.VALIDATION_ERROR(reply, 'Нужна причина снятия')
+
+  const set = await this.prisma.workoutSet.findFirst({ where: { id, deletedAt: null } })
+  if (!set) return Errors.WORKOUT_NOT_FOUND(reply)
+
+  const now = new Date()
+  const fileName = set.videoUrl ? set.videoUrl.split('/').pop() : null
+  if (fileName) await deleteVideo(fileName).catch(() => {})
+
+  await this.prisma.workoutSet.update({
+    where: { id },
+    data: {
+      deletedAt:      now,
+      deletedById:    payload.sub,
+      deletedReason:  reason,
+      videoDeletedAt: set.videoDeletedAt ?? now,
+    },
+  })
+
+  await writeAudit(this.prisma, request, {
+    action:       'workout_set.remove',
+    resourceType: 'workout_set',
+    resourceId:   id,
+    beforeJson: {
+      userId:      set.userId,
+      exerciseId:  set.exerciseId,
+      performedOn: set.performedOn.toISOString().slice(0, 10),
+      repetitions: set.repetitions,
+      videoUrl:    set.videoUrl,
+    },
+    afterJson: { deletedAt: now.toISOString(), reason },
+  })
+
+  // Недельные медали выдаются один раз при закрытии недели и назад не отзываются
+  // (`awardWeek` только доначисляет). Снятый подход закрытой недели пересчитает таблицу,
+  // но не медали: администратор должен узнать об этом сразу, а не из вопроса призёра,
+  // у которого место изменилось, а награда — нет.
+  const week = weekKey(set.performedOn)
+  const awardsGranted = await this.prisma.achievement.count({
+    where: { weekKey: week, exerciseId: set.exerciseId },
+  })
+
+  return sendOk(reply, {
+    id,
+    week,
+    /** Медали за эту неделю уже розданы — их придётся пересматривать руками. */
+    awardsGranted: awardsGranted > 0,
+  })
 }

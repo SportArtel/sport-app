@@ -28,7 +28,7 @@ export async function listStatsExercises(this: FastifyInstance, _request: Fastif
   // Считаем оба источника: у старых упражнений данные только в турнирах, у новых — только
   // в подходах, и упражнение должно показываться в любом случае.
   const [setsBy, resultsBy] = await Promise.all([
-    this.prisma.workoutSet.groupBy({ by: ['exerciseId'], _count: { _all: true } }),
+    this.prisma.workoutSet.groupBy({ by: ['exerciseId'], where: { deletedAt: null }, _count: { _all: true } }),
     this.prisma.result.groupBy({ by: ['tournamentId'], _count: { _all: true } }),
   ])
   const tournaments = await this.prisma.tournament.findMany({

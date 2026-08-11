@@ -70,7 +70,7 @@ export async function weeklyBests(
 
   const [sets, results] = await Promise.all([
     prisma.workoutSet.findMany({
-      where:  { exerciseId, performedOn: { lte: until, ...(since ? { gte: since } : {}) } },
+      where:  { exerciseId, deletedAt: null, performedOn: { lte: until, ...(since ? { gte: since } : {}) } },
       select: { userId: true, repetitions: true, performedOn: true,
                 videoUrl: true, videoDeletedAt: true,
                 user: { select: { fullName: true, avatarUrl: true, deletedAt: true } } },

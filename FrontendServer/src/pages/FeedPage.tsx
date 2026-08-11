@@ -54,7 +54,12 @@ function Badge({ tone, children }: { tone: 'amber' | 'green' | 'neutral'; childr
   )
 }
 
-function Card({ item, meId, onPlay }: { item: FeedItem; meId?: number; onPlay: (i: FeedItem) => void }) {
+function Card({ item, meId, onPlay, onRemoved, onModerated }: {
+  item: FeedItem; meId?: number
+  onPlay: (i: FeedItem) => void
+  onRemoved: (setId: number) => void
+  onModerated: (setId: number, notice: string) => void
+}) {
   const unit = unitLabel(item.exercise.measurement)
   const isMe = item.user.id === meId
 
@@ -114,7 +119,7 @@ function Card({ item, meId, onPlay }: { item: FeedItem; meId?: number; onPlay: (
             )}
           </div>
 
-          <SetSocial item={item} meId={meId} />
+          <SetSocial item={item} meId={meId} onRemoved={onRemoved} onModerated={onModerated} />
         </div>
       </div>
     </article>
@@ -124,6 +129,12 @@ function Card({ item, meId, onPlay }: { item: FeedItem; meId?: number; onPlay: (
 export default function FeedPage() {
   const { user } = useAuth()
   const [playing, setPlaying] = useState<FeedItem | null>(null)
+  // Удалённые прячем сразу, не дожидаясь ответа перезагруженной ленты: иначе карточка
+  // ещё несколько секунд стоит на экране, и человек жмёт «Удалить» второй раз.
+  const [removed, setRemoved] = useState<number[]>([])
+  // Снятое администратором не прячем, а заменяем объяснением: у снятия бывает последствие
+  // (медали недели уже розданы), и оно должно остаться на экране, а не мигнуть и исчезнуть.
+  const [moderated, setModerated] = useState<Record<number, string>>({})
 
   const { data, isLoading, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteQuery<FeedResponse>(
     ['feed'],
@@ -131,7 +142,7 @@ export default function FeedPage() {
     { getNextPageParam: (last) => last.page.nextCursor ?? undefined },
   )
 
-  const items = data?.pages.flatMap((p) => p.items) ?? []
+  const items = (data?.pages.flatMap((p) => p.items) ?? []).filter((i) => !removed.includes(i.id))
 
   return (
     <MainLayout>
@@ -173,7 +184,20 @@ export default function FeedPage() {
 
       <div className="space-y-3">
         {items.map((item) => (
-          <Card key={item.id} item={item} meId={user?.id} onPlay={setPlaying} />
+          moderated[item.id] ? (
+            <div key={item.id} className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+              <span className="font-medium">
+                {item.user.displayName} · {item.exercise.name} · {item.repetitions}
+              </span>
+              <span className="block mt-0.5">{moderated[item.id]}</span>
+            </div>
+          ) : (
+            <Card
+              key={item.id} item={item} meId={user?.id} onPlay={setPlaying}
+              onRemoved={(id) => setRemoved((prev) => [...prev, id])}
+              onModerated={(id, notice) => setModerated((prev) => ({ ...prev, [id]: notice }))}
+            />
+          )
         ))}
       </div>
 

@@ -1,6 +1,8 @@
 import type { FastifyInstance, RouteHandlerMethod } from 'fastify'
-import { requireAuth } from '../../common/auth/guards.js'
-import { listMyWorkouts, createMyWorkoutSet, deleteMyWorkoutSet } from './workouts.controller.js'
+import { requireAuth, requireRole } from '../../common/auth/guards.js'
+import {
+  listMyWorkouts, createMyWorkoutSet, deleteMyWorkoutSet, adminDeleteWorkoutSet,
+} from './workouts.controller.js'
 
 export default async function workoutsRoutes(app: FastifyInstance) {
   const pre = '/api/v1/me/workouts'
@@ -23,5 +25,13 @@ export default async function workoutsRoutes(app: FastifyInstance) {
     schema: { tags: ['workouts'], security: [{ bearerAuth: [] }] },
     preHandler: requireAuth,
     handler: deleteMyWorkoutSet.bind(app) as RouteHandlerMethod,
+  })
+
+  // Снятие чужого подхода. Живёт в модуле подходов, а не в админском: операция та же самая,
+  // разница только в том, кто её делает и что после неё остаётся в базе.
+  app.delete('/api/v1/admin/sets/:setId', {
+    schema: { tags: ['workouts'], security: [{ bearerAuth: [] }] },
+    preHandler: requireRole('admin', 'superuser'),
+    handler: adminDeleteWorkoutSet.bind(app) as RouteHandlerMethod,
   })
 }

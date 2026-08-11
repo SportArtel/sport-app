@@ -126,7 +126,7 @@ export async function awardWeek(prisma: PrismaClient, when: Date, apply = true) 
   // получили и турнирные медали, и недельные, причём с разными местами.
   const exercises = await prisma.workoutSet.groupBy({
     by:    ['exerciseId'],
-    where: { performedOn: { gte: from, lte: to } },
+    where: { deletedAt: null, performedOn: { gte: from, lte: to } },
   })
 
   const granted: (AwardPlan & { exerciseId: number })[] = []

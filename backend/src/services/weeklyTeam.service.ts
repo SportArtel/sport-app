@@ -27,7 +27,7 @@ type Tx = PrismaClient | Prisma.TransactionClient
 export async function levelBeforeWeek(tx: Tx, userId: number, exerciseId: number, week: string): Promise<number | null> {
   const { from } = weekRange(new Date())
   const sets = await tx.workoutSet.findMany({
-    where:  { userId, exerciseId, performedOn: { lt: from } },
+    where:  { userId, exerciseId, deletedAt: null, performedOn: { lt: from } },
     select: { repetitions: true, performedOn: true },
   })
   if (sets.length === 0) return null

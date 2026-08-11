@@ -387,6 +387,9 @@ export interface WorkoutSet {
   /** null, если видео обычного подхода уже удалено по сроку хранения. */
   videoUrl: string | null
   videoExpired: boolean
+  /** Подход снят администратором: в зачёт не идёт, но в своём дневнике виден — с причиной. */
+  removed: boolean
+  removedReason: string | null
 }
 
 export interface WorkoutDay {

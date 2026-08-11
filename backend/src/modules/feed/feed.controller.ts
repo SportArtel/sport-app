@@ -34,7 +34,8 @@ export async function listFeed(this: FastifyInstance, request: FastifyRequest<{ 
     where: {
       ...(exerciseId && !isNaN(exerciseId) ? { exerciseId } : {}),
       ...(cursor && !isNaN(cursor) ? { id: { lt: cursor } } : {}),
-      user: { deletedAt: null },
+      user:      { deletedAt: null },
+      deletedAt: null,
     },
     orderBy: { id: 'desc' },
     take:    limit + 1,
@@ -65,6 +66,7 @@ export async function listFeed(this: FastifyInstance, request: FastifyRequest<{ 
     where: {
       userId:     { in: userIds },
       exerciseId: { in: exerciseIds },
+      deletedAt:  null,
       performedOn: { gte: weekRange(oldest).from, lte: weekRange(newest).to },
     },
     select: { userId: true, exerciseId: true, performedOn: true, repetitions: true },
@@ -85,7 +87,7 @@ export async function listFeed(this: FastifyInstance, request: FastifyRequest<{ 
   const [setMax, resultMax] = await Promise.all([
     this.prisma.workoutSet.groupBy({
       by: ['userId', 'exerciseId'],
-      where: { userId: { in: userIds }, exerciseId: { in: exerciseIds } },
+      where: { userId: { in: userIds }, exerciseId: { in: exerciseIds }, deletedAt: null },
       _max: { repetitions: true },
     }),
     this.prisma.result.findMany({

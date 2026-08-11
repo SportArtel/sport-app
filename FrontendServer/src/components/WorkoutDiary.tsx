@@ -170,7 +170,15 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
 
   const remove = useMutation(
     async (id: number) => api.delete(`/me/workouts/${id}`),
-    { onSuccess: () => qc.invalidateQueries(['workouts', exerciseId]) },
+    {
+      // Удалённый подход исчезает не только из дневника: он мог быть зачётным за неделю,
+      // и лента с таблицей показывали бы его ещё долго после удаления.
+      onSuccess: () => {
+        qc.invalidateQueries(['workouts', exerciseId])
+        qc.invalidateQueries(['feed'])
+        qc.invalidateQueries(['weekly'])
+      },
+    },
   )
 
   const days = data?.days ?? []
@@ -517,9 +525,21 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
 
           <DiaryChart
             title="Мои тренировки"
-            hint="Столбец — лучший подход дня. В подсказке все подходы за день и объём."
+            hint="Столбец — лучший подход дня. В подсказке все подходы за день и объём. Кнопка «Таблицей» — список подходов, там же можно удалить лишний."
             days={days}
-            onDeleteSet={(id) => { if (confirm('Удалить подход вместе с видео?')) remove.mutate(id) }}
+            onDeleteSet={(id) => {
+              // Предупреждаем только про зачётный подход ТЕКУЩЕЙ недели: в дневнике полгода
+              // истории, и старый подход с тем же числом повторений к зачёту отношения не имеет.
+              const day = days.find((d) => d.sets.some((s) => s.id === id))
+              const set = day?.sets.find((s) => s.id === id)
+              const inThisWeek = !!(week && day && day.date >= week.from && day.date <= week.to)
+              const warning = inThisWeek && set && set.repetitions === week!.best
+                ? '\n\nЭто лучший подход недели — сейчас в зачёт идёт именно он. После удаления зачётным станет следующий по величине.'
+                : ''
+              if (confirm(`Удалить подход вместе с видео? Файл сотрётся с сервера безвозвратно.${warning}`)) {
+                remove.mutate(id)
+              }
+            }}
           />
         </>
       )}

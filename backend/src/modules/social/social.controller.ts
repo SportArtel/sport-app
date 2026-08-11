@@ -15,9 +15,14 @@ import { sendOk, sendCreated, sendNoContent } from '../../common/http/reply.js'
 const MAX_COMMENT = 500
 const REASONS = ['technique', 'not_full_range', 'wrong_person', 'edited_video', 'other'] as const
 
+// Снятый подход для реакций, комментариев и жалоб не существует: обсуждать нечего, а новая
+// жалоба на уже снятое только засоряла бы очередь администратора.
 async function findSet(app: FastifyInstance, setId: number) {
   if (isNaN(setId)) return null
-  return app.prisma.workoutSet.findFirst({ where: { id: setId }, select: { id: true, userId: true } })
+  return app.prisma.workoutSet.findFirst({
+    where:  { id: setId, deletedAt: null },
+    select: { id: true, userId: true },
+  })
 }
 
 // PUT /api/v1/sets/:setId/reaction  { type: 'LIKE' | 'WEAK' | null }

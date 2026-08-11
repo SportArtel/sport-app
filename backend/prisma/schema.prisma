@@ -210,6 +210,23 @@ model WorkoutSet {
   videoKeepUntil   DateTime? @map("video_keep_until") @db.Timestamptz
   videoDeletedAt   DateTime? @map("video_deleted_at") @db.Timestamptz
 
+  /// Подход снят администратором.
+  ///
+  /// Мягко, а не `DELETE`: удаление чужого — предмет спора, и разговор с человеком возможен,
+  /// только если видно, что именно и по какой причине убрали. Свой подход участник по-прежнему
+  /// удаляет насовсем: спорить там не с кем.
+  ///
+  /// Снятый подход не идёт в зачёт, не виден в ленте и не считается в статистике — но в своём
+  /// дневнике автор его видит вместе с причиной, иначе видео просто исчезает без объяснения.
+  ///
+  /// Сам файл видео при этом стирается с диска: каталог раздаётся статикой, и «скрытый»
+  /// ролик остался бы доступен по прямой ссылке. Поэтому снятие необратимо по существу —
+  /// запись переживёт его, доказательство нет.
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz
+  /// Кто снял. Без внешнего ключа: администратора могут удалить, а след о снятии должен остаться.
+  deletedById   Int?      @map("deleted_by_id")
+  deletedReason String?   @map("deleted_reason") @db.VarChar(500)
+
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
 

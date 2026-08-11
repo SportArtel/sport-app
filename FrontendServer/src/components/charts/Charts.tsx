@@ -153,7 +153,12 @@ export type DiaryDaySets = {
   date: string
   best: number
   volume: number
-  sets: { id: number; repetitions: number; note: string | null; videoUrl: string | null; videoExpired: boolean }[]
+  sets: {
+    id: number; repetitions: number; note: string | null
+    videoUrl: string | null; videoExpired: boolean
+    /** Снят администратором: в зачёт не идёт, но автору виден — вместе с причиной. */
+    removed?: boolean; removedReason?: string | null
+  }[]
 }
 
 /**
@@ -201,12 +206,24 @@ export function DiaryChart({ days, title, hint, onDeleteSet }: {
                 <td className="py-1.5 pl-3">
                   <div className="flex flex-wrap gap-1.5">
                     {d.sets.map((s) => (
-                      <span key={s.id} className="inline-flex items-center gap-1 rounded bg-neutral-100 px-1.5 py-0.5 text-xs">
+                      <span key={s.id}
+                            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs ${
+                              s.removed ? 'bg-amber-50 text-neutral-400 line-through' : 'bg-neutral-100'}`}>
                         {s.repetitions}
-                        {s.videoUrl && <a href={s.videoUrl} target="_blank" rel="noreferrer" className="text-primary-600 hover:underline">видео</a>}
-                        {s.videoExpired && <span className="text-neutral-400" title="Видео обычного подхода хранится 30 дней">архив</span>}
-                        {onDeleteSet && (
-                          <button type="button" onClick={() => onDeleteSet(s.id)} className="text-red-600 hover:underline">×</button>
+                        {s.videoUrl && !s.removed && <a href={s.videoUrl} target="_blank" rel="noreferrer" className="text-primary-600 hover:underline">видео</a>}
+                        {s.videoExpired && !s.removed && <span className="text-neutral-400" title="Видео обычного подхода хранится 30 дней">архив</span>}
+                        {/* Снятый подход остаётся в дневнике: видео, пропавшее без объяснения,
+                            человек воспринимает как поломку сайта, а не как решение админа. */}
+                        {s.removed && (
+                          <span className="text-amber-700 no-underline" title={s.removedReason ?? undefined}>
+                            снят администратором{s.removedReason ? `: ${s.removedReason}` : ''}
+                          </span>
+                        )}
+                        {/* Словом, а не крестиком: «×» рядом с числом читается как «закрыть
+                            подсказку», и удаление в дневнике так и оставалось ненайденным. */}
+                        {onDeleteSet && !s.removed && (
+                          <button type="button" onClick={() => onDeleteSet(s.id)}
+                                  className="text-red-600 hover:underline">удалить</button>
                         )}
                       </span>
                     ))}
@@ -254,7 +271,9 @@ export function DiaryChart({ days, title, hint, onDeleteSet }: {
           <Tooltip x={(x(times[hover]) / W) * 100} y={(y(days[hover].best) / H) * 100}>
             <div className="font-semibold">Лучший: {days[hover].best}</div>
             <div className="opacity-75">{fmtDay(days[hover].date)}</div>
-            <div className="opacity-75">подходы: {days[hover].sets.map((s) => s.repetitions).join(', ')}</div>
+            <div className="opacity-75">
+              подходы: {days[hover].sets.filter((s) => !s.removed).map((s) => s.repetitions).join(', ') || '—'}
+            </div>
             <div className="opacity-75">объём: {days[hover].volume}</div>
           </Tooltip>
         )}

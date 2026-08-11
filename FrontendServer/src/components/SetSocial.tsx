@@ -1,15 +1,21 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from 'react-query'
 import { api } from '@/lib/api'
+import { useAuth } from '@/context/AuthContext'
 import type { FeedItem, ReactionType, SetComment } from '@/types'
 
 /**
- * Реакции, комментарии и жалоба под подходом.
+ * Реакции, комментарии, удаление своего подхода и жалоба на чужой.
  *
  * Реакция и жалоба разведены намеренно. «Слабовато» — оценка усилия внутри своей компании,
  * жалоба — обращение к администратору о том, что подход нельзя засчитать. Одна кнопка на два
  * смысла превратила бы любой спор о технике в донос, а настоящий донос потеряла бы среди
  * обычных оценок. Поэтому жалоба спрятана в неприметную ссылку: ей пользуются редко.
+ *
+ * Удаление своего подхода стоит в том же углу карточки, что и жалоба на чужой: у каждого
+ * подхода ровно одно действие «что-то здесь не так», и оно на месте. Раньше удаление жило
+ * только внутри табличного вида графика в дневнике — человек, выложивший дубль, искал его
+ * там, где видел лишнее видео, то есть в ленте, и не находил.
  */
 
 const REASONS: { code: string; label: string }[] = [
@@ -29,14 +35,26 @@ function timeAgo(iso: string): string {
   return new Date(iso).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })
 }
 
-export default function SetSocial({ item, meId }: { item: FeedItem; meId?: number }) {
+export default function SetSocial({ item, meId, onRemoved, onModerated }: {
+  item: FeedItem; meId?: number
+  /** Подход удалён — карточку надо убрать с экрана, не дожидаясь перезагрузки ленты. */
+  onRemoved?: (setId: number) => void
+  /** Подход снят администратором: на месте карточки остаётся объяснение, а не пустота. */
+  onModerated?: (setId: number, notice: string) => void
+}) {
   const qc = useQueryClient()
+  const { user } = useAuth()
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
   const [reporting, setReporting] = useState(false)
   const [reported, setReported] = useState(false)
   const [reason, setReason] = useState(REASONS[0].code)
   const [reportNote, setReportNote] = useState('')
+  const [removing, setRemoving] = useState(false)
+  const [moderating, setModerating] = useState(false)
+  const [moderationReason, setModerationReason] = useState('')
+
+  const isAdmin = user?.role === 'admin' || user?.role === 'superuser'
 
   // Считаем локально от того, что пришло с лентой: перезапрашивать всю ленту ради одного
   // нажатия — это перерисовка экрана под пальцем у человека, который просто ставит лайк.
@@ -72,6 +90,38 @@ export default function SetSocial({ item, meId }: { item: FeedItem; meId?: numbe
     { onSuccess: () => { setReporting(false); setReported(true); setReportNote('') } },
   )
 
+  const remove = useMutation(
+    async () => api.delete(`/me/workouts/${item.id}`),
+    {
+      onSuccess: () => {
+        setRemoving(false)
+        onRemoved?.(item.id)
+        // Удаление подхода двигает не только свою карточку: зачётным за неделю становится
+        // другой подход, меняются прирост и таблица. Перезапрашиваем то, что от него зависит.
+        qc.invalidateQueries(['feed'])
+        qc.invalidateQueries(['workouts'])
+        qc.invalidateQueries(['weekly'])
+      },
+    },
+  )
+
+  const moderate = useMutation(
+    async () => (await api.delete(`/admin/sets/${item.id}`, { data: { reason: moderationReason.trim() } })).data,
+    {
+      onSuccess: (d: { week: string; awardsGranted: boolean }) => {
+        setModerating(false)
+        // Медали за неделю выдаются один раз и назад не отзываются. Если они уже розданы,
+        // таблица за неделю пересчитается, а награды — нет, и админ узнаёт об этом здесь,
+        // а не из вопроса участника, у которого место изменилось, а медаль осталась.
+        onModerated?.(item.id, d.awardsGranted
+          ? `Подход снят. Медали за неделю ${d.week} уже розданы — их придётся пересмотреть вручную.`
+          : 'Подход снят.')
+        qc.invalidateQueries(['workouts'])
+        qc.invalidateQueries(['weekly'])
+      },
+    },
+  )
+
   const toggle = (type: ReactionType) => react.mutate(mine === type ? null : type)
   const btn = (active: boolean) =>
     `inline-flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium rounded-lg border transition ${
@@ -95,14 +145,89 @@ export default function SetSocial({ item, meId }: { item: FeedItem; meId?: numbe
           💬 {count > 0 ? <span className="tabular-nums">{count}</span> : 'Комментировать'}
         </button>
 
-        {!item.isMine && !reported && (
-          <button type="button" onClick={() => setReporting((v) => !v)}
-                  className="ml-auto text-xs text-neutral-400 hover:text-red-600 transition">
-            Пожаловаться
-          </button>
-        )}
-        {reported && <span className="ml-auto text-xs text-neutral-400">жалоба отправлена</span>}
+        <div className="ml-auto flex items-center gap-3">
+          {item.isMine && (
+            <button type="button" onClick={() => setRemoving((v) => !v)}
+                    className="text-xs text-neutral-400 hover:text-red-600 transition">
+              Удалить
+            </button>
+          )}
+          {!item.isMine && !reported && (
+            <button type="button" onClick={() => setReporting((v) => !v)}
+                    className="text-xs text-neutral-400 hover:text-red-600 transition">
+              Пожаловаться
+            </button>
+          )}
+          {reported && <span className="text-xs text-neutral-400">жалоба отправлена</span>}
+          {/* Администратор снимает чужой подход из той же карточки, где его видит: отдельный
+              экран модерации заставлял бы искать подход по номеру после того, как он уже
+              найден глазами. */}
+          {isAdmin && !item.isMine && (
+            <button type="button" onClick={() => setModerating((v) => !v)}
+                    className="text-xs text-amber-600 hover:text-amber-800 transition">
+              Снять
+            </button>
+          )}
+        </div>
       </div>
+
+      {moderating && (
+        <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 space-y-2">
+          <p className="text-xs text-amber-900">
+            Снять чужой подход. Он перестанет считаться в зачёте и пропадёт из ленты, видео
+            будет стёрто с сервера. Запись останется — автор увидит её вместе с причиной,
+            а действие попадёт в журнал администратора.
+          </p>
+          <input value={moderationReason} onChange={(e) => setModerationReason(e.target.value)} maxLength={500}
+                 placeholder="Причина — её увидит автор"
+                 className="h-9 w-full rounded-lg border border-amber-300 px-2 text-sm" />
+          {moderate.isError && (
+            <p className="text-xs text-red-700">Не удалось снять подход. Попробуйте ещё раз.</p>
+          )}
+          <div className="flex gap-2">
+            <button type="button" onClick={() => moderate.mutate()}
+                    disabled={!moderationReason.trim() || moderate.isLoading}
+                    className="h-9 px-3 text-xs font-medium rounded-lg bg-amber-600 text-white hover:bg-amber-700 transition disabled:opacity-40">
+              {moderate.isLoading ? 'Снимаем…' : 'Снять подход'}
+            </button>
+            <button type="button" onClick={() => setModerating(false)}
+                    className="h-9 px-3 text-xs font-medium rounded-lg bg-white border border-neutral-200 hover:bg-neutral-50 transition">
+              Отмена
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Видео стирается с сервера безвозвратно, поэтому спрашиваем прямо в карточке и
+          называем последствие для зачёта: удалить лишний дубль и удалить свой лучший подход
+          недели — разные по цене поступки, и человек должен различать их до нажатия. */}
+      {removing && (
+        <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 space-y-2">
+          <p className="text-xs text-red-900">
+            Удалить подход <b>{item.repetitions}</b> вместе с видео? Файл сотрётся с сервера,
+            вернуть его будет нельзя.
+          </p>
+          {item.weekBest && (
+            <p className="text-xs text-red-900">
+              Это ваш лучший подход недели — сейчас в зачёт идёт именно он. После удаления
+              зачётным станет следующий по величине.
+            </p>
+          )}
+          {remove.isError && (
+            <p className="text-xs text-red-700">Не удалось удалить. Попробуйте ещё раз.</p>
+          )}
+          <div className="flex gap-2">
+            <button type="button" onClick={() => remove.mutate()} disabled={remove.isLoading}
+                    className="h-9 px-3 text-xs font-medium rounded-lg bg-red-600 text-white hover:bg-red-700 transition disabled:opacity-50">
+              {remove.isLoading ? 'Удаляем…' : 'Удалить'}
+            </button>
+            <button type="button" onClick={() => setRemoving(false)}
+                    className="h-9 px-3 text-xs font-medium rounded-lg bg-white border border-neutral-200 hover:bg-neutral-50 transition">
+              Отмена
+            </button>
+          </div>
+        </div>
+      )}
 
       {reporting && (
         <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 space-y-2">
