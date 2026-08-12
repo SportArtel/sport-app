@@ -4,7 +4,6 @@ import { Errors } from '../../common/http/errors.js'
 import { sendOk, sendCreated, sendNoContent } from '../../common/http/reply.js'
 import * as repo from './tournaments.repo.js'
 import * as svc  from './tournaments.service.js'
-import { finishTournament as finishTournamentService } from '../../services/tournamentFinish.service.js'
 import { deviationOf, round2, scoreTournament, toScoringRows } from '../../services/scoring.service.js'
 
 // GET /api/v1/tournaments
@@ -50,103 +49,6 @@ export async function getTournament(this: FastifyInstance, request: FastifyReque
   }
 
   return sendOk(reply, detail)
-}
-
-// POST /api/v1/tournaments
-export async function createTournament(this: FastifyInstance, request: FastifyRequest<{ Body: { title: string; description?: string; exerciseId: number; startAt: string; endAt: string; submissionOpenAt: string; submissionCloseAt: string; scoringMethod?: string; teams: { name: string }[] } }>, reply: FastifyReply) {
-  const b = request.body
-  const startAt           = new Date(b.startAt)
-  const endAt             = new Date(b.endAt)
-  const submissionOpenAt  = new Date(b.submissionOpenAt)
-  const submissionCloseAt = new Date(b.submissionCloseAt)
-  if (endAt <= startAt) return Errors.VALIDATION_ERROR(reply, 'endAt must be after startAt')
-  if (submissionCloseAt < submissionOpenAt) return Errors.VALIDATION_ERROR(reply, 'submissionCloseAt must be >= submissionOpenAt')
-  const payload = request.user as { sub: number }
-  const t = await repo.createTournament(this.prisma, {
-    title: b.title, description: b.description, exerciseId: b.exerciseId,
-    startAt, endAt, submissionOpenAt, submissionCloseAt,
-    scoringMethod: (b.scoringMethod ?? 'DEVIATION_SUM') as ScoringMethod,
-    createdBy: payload.sub,
-    teams: b.teams.map((tm, i) => ({ name: tm.name, ordinal: i })),
-  })
-  return sendCreated(reply, svc.toTournamentDetail(t))
-}
-
-// PATCH /api/v1/tournaments/:tournamentId
-export async function patchTournament(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string }; Body: { title?: string; description?: string; exerciseId?: number; startAt?: string; endAt?: string; submissionOpenAt?: string; submissionCloseAt?: string; scoringMethod?: string; status?: string } }>, reply: FastifyReply) {
-  const id = parseInt(request.params.tournamentId, 10)
-  const t  = await repo.findTournamentRaw(this.prisma, id)
-  if (!t) return Errors.TOURNAMENT_NOT_FOUND(reply)
-  const b = request.body
-  const validStatuses = ['draft', 'upcoming', 'active', 'finished']
-  if (b.status !== undefined && !validStatuses.includes(b.status)) return Errors.VALIDATION_ERROR(reply, 'Invalid status')
-  const data: Record<string, unknown> = {}
-  if (b.title !== undefined)            data.title            = b.title
-  if (b.description !== undefined)      data.description      = b.description
-  if (b.exerciseId !== undefined)       data.exerciseId       = b.exerciseId
-  if (b.scoringMethod !== undefined)    data.scoringMethod    = b.scoringMethod as ScoringMethod
-  if (b.startAt !== undefined)          data.startAt          = new Date(b.startAt)
-  if (b.endAt !== undefined)            data.endAt            = new Date(b.endAt)
-  if (b.submissionOpenAt !== undefined) data.submissionOpenAt = new Date(b.submissionOpenAt)
-  if (b.submissionCloseAt !== undefined) data.submissionCloseAt = new Date(b.submissionCloseAt)
-  if (b.status !== undefined)           data.status           = b.status
-  await repo.updateTournament(this.prisma, id, data as Parameters<typeof repo.updateTournament>[2])
-  const full = await repo.findTournamentById(this.prisma, id)
-  return sendOk(reply, svc.toTournamentDetail(full!))
-}
-
-// DELETE /api/v1/tournaments/:tournamentId
-export async function deleteTournament(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string } }>, reply: FastifyReply) {
-  const id = parseInt(request.params.tournamentId, 10)
-  const t  = await repo.findTournamentRaw(this.prisma, id)
-  if (!t) return Errors.TOURNAMENT_NOT_FOUND(reply)
-  await repo.hardDeleteTournament(this.prisma, id)
-  return sendNoContent(reply)
-}
-
-// POST /api/v1/tournaments/:tournamentId/publish
-export async function publishTournament(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string } }>, reply: FastifyReply) {
-  const id = parseInt(request.params.tournamentId, 10)
-  const t  = await repo.findTournamentRaw(this.prisma, id)
-  if (!t) return Errors.TOURNAMENT_NOT_FOUND(reply)
-  if (!svc.canTransition(t.status, 'upcoming')) return Errors.INVALID_STATUS_TRANSITION(reply)
-  await repo.updateTournament(this.prisma, id, { status: 'upcoming' })
-  return sendOk(reply, { tournamentId: id, status: 'upcoming' })
-}
-
-// POST /api/v1/tournaments/:tournamentId/start
-export async function startTournament(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string }; Body: { force?: boolean } }>, reply: FastifyReply) {
-  const id    = parseInt(request.params.tournamentId, 10)
-  const t     = await repo.findTournamentRaw(this.prisma, id)
-  if (!t) return Errors.TOURNAMENT_NOT_FOUND(reply)
-  if (!svc.canTransition(t.status, 'active')) return Errors.INVALID_STATUS_TRANSITION(reply)
-  if (!request.body?.force && new Date() < t.startAt) return Errors.START_TIME_NOT_REACHED(reply)
-  await repo.updateTournament(this.prisma, id, { status: 'active' })
-  return sendOk(reply, { tournamentId: id, status: 'active' })
-}
-
-// POST /api/v1/tournaments/:tournamentId/finish
-export async function finishTournament(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string }; Body: { force?: boolean; reason?: string } }>, reply: FastifyReply) {
-  const id = parseInt(request.params.tournamentId, 10)
-  const t  = await repo.findTournamentRaw(this.prisma, id)
-  if (!t) return Errors.TOURNAMENT_NOT_FOUND(reply)
-  if (!svc.canTransition(t.status, 'finished')) return Errors.INVALID_STATUS_TRANSITION(reply)
-  if (!request.body?.force && new Date() < t.endAt) return Errors.END_TIME_NOT_REACHED(reply)
-
-  // Общая логика с планировщиком: подсчёт с гандикапом, снимки и награды.
-  const score = await finishTournamentService(this.prisma, id)
-  if (!score) return Errors.TOURNAMENT_NOT_FOUND(reply)
-
-  return sendOk(reply, {
-    tournamentId:  id,
-    status:        'finished',
-    winnerTeamId:  score.winnerTeamId,
-    appliedMethod: score.appliedMethod,
-    isCalibration: score.isCalibration,
-    handicap:      score.handicap,
-    handicapTeamId: score.handicapTeamId,
-    teams:         score.teams,
-  })
 }
 
 // GET /api/v1/tournaments/:tournamentId/leaderboard
@@ -196,17 +98,4 @@ export async function getTeams(this: FastifyInstance, request: FastifyRequest<{ 
   return sendOk(reply, {
     items: teams.map((tm) => ({ id: tm.id, name: tm.name, membersCount: tm._count.participations })),
   })
-}
-
-// PATCH /api/v1/tournaments/:tournamentId/teams/:teamId
-export async function patchTeam(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string; teamId: string }; Body: { name: string } }>, reply: FastifyReply) {
-  const tournamentId = parseInt(request.params.tournamentId, 10)
-  const teamId       = parseInt(request.params.teamId, 10)
-  const t            = await repo.findTournamentRaw(this.prisma, tournamentId)
-  if (!t) return Errors.TOURNAMENT_NOT_FOUND(reply)
-  if (t.status === 'active' || t.status === 'finished') return Errors.TEAM_IMMUTABLE(reply)
-  const team = await repo.findTeamById(this.prisma, teamId, tournamentId)
-  if (!team) return Errors.TEAM_NOT_FOUND(reply)
-  const updated = await repo.updateTeam(this.prisma, teamId, { name: request.body.name })
-  return sendOk(reply, { id: updated.id, name: updated.name, ordinal: updated.ordinal })
 }

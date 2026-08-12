@@ -1,7 +1,14 @@
 import type { FastifyInstance, RouteHandlerMethod } from 'fastify'
-import { requireAuth } from '../../common/auth/guards.js'
-import { joinTournament, leaveTournament, switchTeam, listParticipations, getMyParticipation } from './participations.controller.js'
+import { requireAuth, requireRole } from '../../common/auth/guards.js'
+import { listParticipations, getMyParticipation } from './participations.controller.js'
 
+/**
+ * Участие в турнире — только чтение.
+ *
+ * Вступить, выйти и сменить команду больше нельзя: турниров, в которые можно вступить,
+ * не существует. Осталось то, ради чего в архив и заходят, — посмотреть, за кого ты
+ * выступал и кто был рядом.
+ */
 export default async function participationsRoutes(app: FastifyInstance) {
   const pre = '/api/v1/tournaments/:tournamentId'
 
@@ -11,27 +18,9 @@ export default async function participationsRoutes(app: FastifyInstance) {
     handler: getMyParticipation.bind(app) as RouteHandlerMethod,
   })
 
-  app.post(`${pre}/participations`, {
-    schema: { tags: ['participations'], security: [{ bearerAuth: [] }] },
-    preHandler: requireAuth,
-    handler: joinTournament.bind(app) as RouteHandlerMethod,
-  })
-
-  app.delete(`${pre}/participations/me`, {
-    schema: { tags: ['participations'], security: [{ bearerAuth: [] }] },
-    preHandler: requireAuth,
-    handler: leaveTournament.bind(app) as RouteHandlerMethod,
-  })
-
-  app.patch(`${pre}/participations/me`, {
-    schema: { tags: ['participations'], security: [{ bearerAuth: [] }] },
-    preHandler: requireAuth,
-    handler: switchTeam.bind(app) as RouteHandlerMethod,
-  })
-
   app.get(`${pre}/participations`, {
     schema: { tags: ['participations'], security: [{ bearerAuth: [] }] },
-    preHandler: requireAuth,
+    preHandler: requireRole('admin', 'superuser'),
     handler: listParticipations.bind(app) as RouteHandlerMethod,
   })
 }

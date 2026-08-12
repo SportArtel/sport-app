@@ -3,10 +3,9 @@ import { requireRole } from '../../common/auth/guards.js'
 import {
   listUsers, banUser, unbanUser, changeRole, adminSoftDeleteUser, listAuditLogs,
   getDashboardStats, getDashboardActivity,
-  listAdminTournaments, duplicateTournament,
+  listAdminTournaments,
   getAdminUser, getUserParticipations, getUserResults, getUserAchievements,
   adminUploadUserAvatar,
-  adminCreateParticipation, adminRemoveParticipation, adminUpdateParticipation,
 } from './admin.controller.js'
 import {
   adminListClubs, adminCreateClub, adminPatchClub, adminDeleteClub, adminUploadClubLogo,
@@ -34,11 +33,7 @@ export default async function adminRoutes(app: FastifyInstance) {
     preHandler: adminGuard,
     handler: listAdminTournaments.bind(app) as RouteHandlerMethod,
   })
-  app.post(`${pre}/tournaments/:tournamentId/duplicate`, {
-    schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
-    preHandler: adminGuard,
-    handler: duplicateTournament.bind(app) as RouteHandlerMethod,
-  })
+  // Дублирования турнира больше нет: копировать нечего в мир, где турниров не создают.
 
   // Клубы
   app.get(`${pre}/clubs`, {
@@ -67,22 +62,8 @@ export default async function adminRoutes(app: FastifyInstance) {
     handler: adminDeleteClub.bind(app) as RouteHandlerMethod,
   })
 
-  // Admin participation management
-  app.post(`${pre}/tournaments/:tournamentId/participations`, {
-    schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
-    preHandler: adminGuard,
-    handler: adminCreateParticipation.bind(app) as RouteHandlerMethod,
-  })
-  app.delete(`${pre}/tournaments/:tournamentId/participations/:participationId`, {
-    schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
-    preHandler: adminGuard,
-    handler: adminRemoveParticipation.bind(app) as RouteHandlerMethod,
-  })
-  app.patch(`${pre}/tournaments/:tournamentId/participations/:participationId`, {
-    schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
-    preHandler: adminGuard,
-    handler: adminUpdateParticipation.bind(app) as RouteHandlerMethod,
-  })
+  // Ручного управления составом турнира больше нет: составы семнадцати завершённых турниров
+  // менять незачем, а восемнадцатого не будет.
 
   // Users
   app.get(`${pre}/users`, {

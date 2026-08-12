@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate, useParams, Link } from 'react-router-dom'
 import { useQuery, useMutation } from 'react-query'
-import { TrophyIcon, ArrowLeftIcon, HandThumbUpIcon, HandThumbDownIcon, ChevronDownIcon } from '@/components/ui/Icons'
+import { TrophyIcon, ArrowLeftIcon } from '@/components/ui/Icons'
 import { api } from '@/lib/api'
 import { useAuth } from '@/context/AuthContext'
 
@@ -31,7 +31,6 @@ export default function ProofViewPage() {
   const { resultId } = useParams<{ resultId: string }>()
   const { user } = useAuth()
 
-  const [dislikeMenuOpen, setDislikeMenuOpen] = useState(false)
   const [reportType, setReportType] = useState<ReportType>(null)
   const [reportValue, setReportValue] = useState('')
 
@@ -44,7 +43,7 @@ export default function ProofViewPage() {
     { enabled: !!resultId },
   )
 
-  const { data: votesData, refetch: refetchVotes } = useQuery<VotesData>(
+  const { data: votesData } = useQuery<VotesData>(
     ['votes', resultId],
     async () => {
       const res = await api.get(`/results/${resultId}/votes`)
@@ -53,35 +52,15 @@ export default function ProofViewPage() {
     { enabled: !!resultId && !!user },
   )
 
-  const voted = votesData?.myVote?.type === 'LIKE' ? 'like' : votesData?.myVote?.type === 'DISLIKE' ? 'dislike' : null
-
-  const likeMutation = useMutation(
-    async () => {
-      await api.put(`/results/${resultId}/vote`, { type: 'LIKE' })
-    },
-    { onSuccess: () => { refetchVotes(); setDislikeMenuOpen(false) } },
-  )
-
-  const dislikeMutation = useMutation(
-    async ({ reasonCode, comment }: { reasonCode: string; comment: string }) => {
-      await api.put(`/results/${resultId}/vote`, { type: 'DISLIKE', reasonCode, comment })
-    },
-    { onSuccess: () => refetchVotes() },
-  )
-
   const reportMutation = useMutation(
     async ({ reasonCode, comment }: { reasonCode: string; comment: string }) => {
       await api.post(`/results/${resultId}/reports`, { reasonCode, comment })
     },
   )
 
-  const openDislikeMenu = () => {
-    setDislikeMenuOpen((v) => !v)
-  }
 
   const openReport = (type: ReportType) => {
     setReportType(type)
-    setDislikeMenuOpen(false)
   }
 
   const closeModal = () => {
@@ -96,7 +75,6 @@ export default function ProofViewPage() {
       violation: 'VIOLATION',
     }
     const reasonCode = reasonCodeMap[reportType ?? 'violation'] ?? 'VIOLATION'
-    dislikeMutation.mutate({ reasonCode, comment: reportValue })
     reportMutation.mutate({ reasonCode, comment: reportValue })
     closeModal()
   }
@@ -195,62 +173,26 @@ export default function ProofViewPage() {
             </div>
           </div>
 
-          {/* Лайк / дизлайк */}
+          {/*
+            Оценивать здесь больше нечего: голосование было частью живого турнира, где оно
+            решало судьбу результата до его закрытия. Все турниры завершены, и новый голос
+            не изменил бы ни одного места в уже подведённой таблице. Оставить кнопку значило
+            бы предложить действие без последствий.
+
+            Пожаловаться по-прежнему можно: жалоба идёт администратору, а не в зачёт.
+          */}
           {user && result && result.userId !== user.id && (
             <div className="rounded-xl border border-neutral-200 bg-white shadow-sm p-4 sm:p-5">
-              <div className="text-sm font-medium text-neutral-900 mb-3">Ваша оценка</div>
-              <div className="flex gap-3">
-                <button
-                  type="button"
-                  onClick={() => likeMutation.mutate()}
-                  disabled={likeMutation.isLoading}
-                  className={`flex-1 inline-flex items-center justify-center gap-2 h-11 px-4 text-sm font-medium rounded-lg border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:opacity-50 ${
-                    voted === 'like'
-                      ? 'bg-emerald-600 text-white border-emerald-600 focus-visible:ring-emerald-500'
-                      : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 focus-visible:ring-emerald-500'
-                  }`}
-                >
-                  <HandThumbUpIcon className="h-5 w-5" />
-                  {voted === 'like' ? 'Вы лайкнули' : 'Лайк'}
-                  {votesData && votesData.counts.likes > 0 && (
-                    <span className={`text-xs ml-1 ${voted === 'like' ? 'text-emerald-200' : 'text-emerald-500'}`}>
-                      {votesData.counts.likes}
-                    </span>
-                  )}
-                </button>
-
-                <div className="flex-1 relative">
-                  <button
-                    type="button"
-                    onClick={voted === 'dislike' ? undefined : openDislikeMenu}
-                    className={`w-full inline-flex items-center justify-center gap-2 h-11 px-4 text-sm font-medium rounded-lg border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${
-                      voted === 'dislike'
-                        ? 'bg-red-600 text-white border-red-600 focus-visible:ring-red-500'
-                        : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100 focus-visible:ring-red-500'
-                    }`}
-                  >
-                    <HandThumbDownIcon className="h-5 w-5" />
-                    {voted === 'dislike' ? 'Жалоба отправлена' : 'Дизлайк'}
-                    {voted !== 'dislike' && <ChevronDownIcon className="h-4 w-4 ml-auto" />}
-                  </button>
-
-                  {dislikeMenuOpen && (
-                    <div className="absolute bottom-full mb-1 left-0 w-full rounded-xl border border-neutral-200 bg-white shadow-lg overflow-hidden z-20">
-                      <button type="button" onClick={() => openReport('wrong_reps')} className="w-full flex items-center gap-3 px-4 py-3 text-sm text-neutral-700 hover:bg-neutral-50 transition text-left">
-                        Неправильное количество повторений
-                      </button>
-                      <div className="border-t border-neutral-100" />
-                      <button type="button" onClick={() => openReport('wrong_form')} className="w-full flex items-center gap-3 px-4 py-3 text-sm text-neutral-700 hover:bg-neutral-50 transition text-left">
-                        Неправильно делает упражнение
-                      </button>
-                      <div className="border-t border-neutral-100" />
-                      <button type="button" onClick={() => openReport('violation')} className="w-full flex items-center gap-3 px-4 py-3 text-sm text-red-600 hover:bg-red-50 transition text-left">
-                        Нарушение
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
+              <p className="text-sm text-neutral-600">
+                Турнир завершён — оценки закрыты. Ниже видно, кто оценил результат тогда.
+              </p>
+              <button
+                type="button"
+                onClick={() => openReport('violation')}
+                className="mt-2 text-xs text-neutral-400 hover:text-red-600 transition"
+              >
+                Пожаловаться администратору
+              </button>
             </div>
           )}
 

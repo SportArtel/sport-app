@@ -59,38 +59,6 @@ export async function getResultById(this: FastifyInstance, request: FastifyReque
  * недели складывается из записанных подходов. Эндпоинт оставлен, чтобы старые клиенты получали
  * внятную причину, а не 404, и знали, куда идти.
  */
-export async function submitResult(this: FastifyInstance, _request: FastifyRequest, reply: FastifyReply) {
-  return Errors.TOURNAMENTS_RETIRED(reply)
-}
-
-export async function getMyResult(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string } }>, reply: FastifyReply) {
-  const tournamentId = parseInt(request.params.tournamentId, 10)
-  const payload      = request.user as { sub: number }
-  const p = await this.prisma.participation.findUnique({ where: { tournamentId_userId: { tournamentId, userId: payload.sub } } })
-  if (!p) return Errors.NOT_PARTICIPATING(reply)
-  const r = await repo.findResultByParticipation(this.prisma, p.id)
-  if (!r) return Errors.RESULT_NOT_FOUND(reply)
-  return sendOk(reply, toResultDto(r))
-}
-
-export async function updateMyVideo(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string }; Body: { video: VideoInput } }>, reply: FastifyReply) {
-  const tournamentId = parseInt(request.params.tournamentId, 10)
-  const payload      = request.user as { sub: number }
-  const t = await this.prisma.tournament.findFirst({ where: { id: tournamentId, deletedAt: null } })
-  if (!t) return Errors.TOURNAMENT_NOT_FOUND(reply)
-  const now = new Date()
-  if (now > t.submissionCloseAt) return Errors.SUBMISSION_WINDOW_CLOSED(reply)
-  const p = await this.prisma.participation.findUnique({ where: { tournamentId_userId: { tournamentId, userId: payload.sub } } })
-  if (!p) return Errors.NOT_PARTICIPATING(reply)
-  const r = await repo.findResultByParticipation(this.prisma, p.id)
-  if (!r) return Errors.RESULT_NOT_FOUND(reply)
-  const updated = await repo.updateResultVideo(this.prisma, r.id, {
-    ...videoFields(request.body.video),
-    isVideoEdited: true,
-    videoEditedAt: new Date(),
-  })
-  return sendOk(reply, toResultDto(updated))
-}
 
 export async function listResults(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string }; Querystring: { teamId?: string; limit?: string; cursor?: string } }>, reply: FastifyReply) {
   const tournamentId = parseInt(request.params.tournamentId, 10)
@@ -112,76 +80,5 @@ export async function listResults(this: FastifyInstance, request: FastifyRequest
       isVideoEdited: r.isVideoEdited, submittedAt: r.submittedAt.toISOString(),
     })),
     page: { limit, nextCursor: hasMore ? String(page[page.length - 1].id) : null },
-  })
-}
-
-export async function uploadVideo(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string } }>, reply: FastifyReply) {
-  const tournamentId = parseInt(request.params.tournamentId, 10)
-  const payload      = request.user as { sub: number }
-  const t = await this.prisma.tournament.findFirst({ where: { id: tournamentId, deletedAt: null } })
-  if (!t) return Errors.TOURNAMENT_NOT_FOUND(reply)
-  if (t.status !== 'active') return Errors.TOURNAMENT_IMMUTABLE(reply)
-  const now = new Date()
-  if (now > t.submissionCloseAt) return Errors.SUBMISSION_WINDOW_CLOSED(reply)
-  const p = await this.prisma.participation.findUnique({ where: { tournamentId_userId: { tournamentId, userId: payload.sub } } })
-  if (!p || p.leftAt) return Errors.NOT_PARTICIPATING(reply)
-  const r = await repo.findResultByParticipation(this.prisma, p.id)
-  if (!r) return Errors.RESULT_NOT_FOUND(reply)
-
-  const file = await request.file()
-  if (!file) return reply.status(400).send({ status: 400, code: 'NO_FILE', detail: 'No video file provided' })
-  if (!file.mimetype.startsWith('video/')) return reply.status(400).send({ status: 400, code: 'INVALID_TYPE', detail: 'File must be a video' })
-
-  try {
-    // Delete old video if exists
-    if (r.videoUrl) {
-      const oldFileName = r.videoUrl.split('/').pop()
-      if (oldFileName) await deleteVideo(oldFileName)
-    }
-
-    const meta = await saveAndConvertVideo(file, r.id)
-    request.log.info({ resultId: r.id, ...meta.stats }, 'Result video processed')
-    const videoUrl = getVideoUrl(meta.fileName)
-
-    const updated = await repo.updateResultVideo(this.prisma, r.id, {
-      videoUrl,
-      videoDurationSec: meta.durationSec,
-      videoUploadedAt: new Date(),
-      isVideoEdited: !!r.videoUrl,
-      videoEditedAt: r.videoUrl ? new Date() : undefined,
-    })
-    return sendOk(reply, { ...toResultDto(updated), videoUrl })
-  } catch (err: unknown) {
-    if (err instanceof Error && err.message === 'FILE_TOO_LARGE') {
-      return reply.status(413).send({ status: 413, code: 'FILE_TOO_LARGE', detail: 'Video file exceeds 500 MB limit' })
-    }
-    request.log.error(err, 'Video upload failed')
-    return reply.status(500).send({ status: 500, code: 'UPLOAD_FAILED', detail: 'Video processing failed' })
-  }
-}
-
-export async function adminAdjustResult(this: FastifyInstance, request: FastifyRequest<{ Params: { resultId: string }; Body: { finalRepetitions: number; reason: string } }>, reply: FastifyReply) {
-  const id = parseInt(request.params.resultId, 10)
-  const r  = await repo.findResultById(this.prisma, id)
-  if (!r) return Errors.RESULT_NOT_FOUND(reply)
-  const t = await this.prisma.tournament.findFirst({ where: { id: r.tournamentId } })
-  if (t?.status === 'finished') return Errors.TOURNAMENT_FINISHED(reply)
-  if (request.body.finalRepetitions > r.repetitions) return Errors.FINAL_EXCEEDS_ORIGINAL(reply)
-  const payload = request.user as { sub: number }
-  const updated = await this.prisma.result.update({
-    where: { id },
-    data:  {
-      finalRepetitions: request.body.finalRepetitions,
-      adjustedAt:       new Date(),
-      adjustedBy:       payload.sub,
-      adjustReason:     request.body.reason,
-    },
-  })
-  return sendOk(reply, {
-    id: updated.id, repetitions: updated.repetitions,
-    finalRepetitions: updated.finalRepetitions,
-    adjustedAt: updated.adjustedAt?.toISOString(),
-    adjustedBy: updated.adjustedBy,
-    adjustReason: updated.adjustReason,
   })
 }

@@ -206,41 +206,6 @@ export async function listAdminTournaments(this: FastifyInstance, request: Fasti
   })
 }
 
-export async function duplicateTournament(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string } }>, reply: FastifyReply) {
-  const id = parseInt(request.params.tournamentId, 10)
-  const t  = await this.prisma.tournament.findUnique({
-    where:   { id },
-    include: { teams: true },
-  })
-  if (!t) return Errors.TOURNAMENT_NOT_FOUND(reply)
-
-  const payload = request.user as { sub: number }
-  const dup = await this.prisma.tournament.create({
-    data: {
-      title:             `${t.title} (копия)`,
-      description:       t.description,
-      exerciseId:        t.exerciseId,
-      status:            'draft',
-      scoringMethod:     t.scoringMethod,
-      startAt:           t.startAt,
-      endAt:             t.endAt,
-      submissionOpenAt:  t.submissionOpenAt,
-      submissionCloseAt: t.submissionCloseAt,
-      createdBy:         payload.sub,
-      teams: { create: t.teams.map((tm) => ({ name: tm.name, ordinal: tm.ordinal })) },
-    },
-    include: { exercise: true, teams: { include: { _count: { select: { participations: true } } } } },
-  })
-
-  return sendCreated(reply, {
-    id:            dup.id,
-    title:         dup.title,
-    status:        dup.status,
-    exerciseName:  dup.exercise.name,
-    startAt:       dup.startAt.toISOString(),
-  })
-}
-
 // ---- Admin user detail ----
 
 export async function getAdminUser(this: FastifyInstance, request: FastifyRequest<{ Params: { userId: string } }>, reply: FastifyReply) {
@@ -327,66 +292,6 @@ export async function getUserResults(this: FastifyInstance, request: FastifyRequ
     })),
     page: { limit, nextCursor: hasMore ? String(page[page.length - 1].id) : null },
   })
-}
-
-// ---- Admin participation management ----
-
-export async function adminCreateParticipation(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string }; Body: { userId: number; teamId: number } }>, reply: FastifyReply) {
-  const tournamentId = parseInt(request.params.tournamentId, 10)
-  const { userId, teamId } = request.body
-
-  const tournament = await this.prisma.tournament.findUnique({ where: { id: tournamentId } })
-  if (!tournament) return Errors.TOURNAMENT_NOT_FOUND(reply)
-
-  const team = await this.prisma.team.findUnique({ where: { id: teamId } })
-  if (!team || team.tournamentId !== tournamentId) return Errors.TEAM_NOT_FOUND(reply)
-
-  const existing = await this.prisma.participation.findUnique({
-    where: { tournamentId_userId: { tournamentId, userId } },
-  })
-  if (existing && !existing.leftAt) return Errors.ALREADY_PARTICIPATING(reply)
-
-  const participation = await this.prisma.participation.create({
-    data: { tournamentId, userId, teamId },
-  })
-
-  return sendCreated(reply, {
-    id: participation.id, userId: participation.userId,
-    teamId: participation.teamId, joinedAt: participation.joinedAt.toISOString(),
-  })
-}
-
-export async function adminRemoveParticipation(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string; participationId: string } }>, reply: FastifyReply) {
-  const tournamentId    = parseInt(request.params.tournamentId, 10)
-  const participationId = parseInt(request.params.participationId, 10)
-
-  const participation = await this.prisma.participation.findUnique({ where: { id: participationId } })
-  if (!participation || participation.tournamentId !== tournamentId) return Errors.PARTICIPATION_NOT_FOUND(reply)
-
-  await this.prisma.participation.update({
-    where: { id: participationId },
-    data:  { leftAt: new Date() },
-  })
-
-  return sendNoContent(reply)
-}
-
-export async function adminUpdateParticipation(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string; participationId: string }; Body: { teamId: number } }>, reply: FastifyReply) {
-  const tournamentId    = parseInt(request.params.tournamentId, 10)
-  const participationId = parseInt(request.params.participationId, 10)
-
-  const participation = await this.prisma.participation.findUnique({ where: { id: participationId } })
-  if (!participation || participation.tournamentId !== tournamentId) return Errors.PARTICIPATION_NOT_FOUND(reply)
-
-  const team = await this.prisma.team.findUnique({ where: { id: request.body.teamId } })
-  if (!team || team.tournamentId !== tournamentId) return Errors.TEAM_NOT_FOUND(reply)
-
-  const updated = await this.prisma.participation.update({
-    where: { id: participationId },
-    data:  { teamId: request.body.teamId },
-  })
-
-  return sendOk(reply, { id: updated.id, teamId: updated.teamId })
 }
 
 export async function getUserAchievements(this: FastifyInstance, request: FastifyRequest<{ Params: { userId: string }; Querystring: { limit?: string; cursor?: string } }>, reply: FastifyReply) {

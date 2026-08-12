@@ -16,8 +16,6 @@ import ProofViewPage from '@/pages/ProofViewPage'
 import ProfilePage from '@/pages/ProfilePage'
 import AdminLayout from '@/pages/admin/AdminLayout'
 import AdminDashboardPage from '@/pages/admin/AdminDashboardPage'
-import AdminTournamentsPage from '@/pages/admin/AdminTournamentsPage'
-import AdminTournamentDetailPage from '@/pages/admin/AdminTournamentDetailPage'
 import AdminUsersPage from '@/pages/admin/AdminUsersPage'
 import AdminUserDetailPage from '@/pages/admin/AdminUserDetailPage'
 import AdminExercisesPage from '@/pages/admin/AdminExercisesPage'
@@ -132,8 +130,7 @@ export default function App() {
         {/* Admin panel */}
         <Route path="/admin" element={<RequireAdmin><AdminLayout /></RequireAdmin>}>
           <Route index element={<AdminDashboardPage />} />
-          <Route path="tournaments" element={<AdminTournamentsPage />} />
-          <Route path="tournaments/:id" element={<AdminTournamentDetailPage />} />
+          {/* Управления турнирами больше нет: архив открыт всем по /tournaments. */}
           <Route path="users" element={<AdminUsersPage />} />
           <Route path="users/:userId" element={<AdminUserDetailPage />} />
           <Route path="exercises" element={<AdminExercisesPage />} />

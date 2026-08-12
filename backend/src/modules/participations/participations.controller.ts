@@ -8,18 +8,8 @@ import * as repo from './participations.repo.js'
  * команду назначает система (docs/logics.md 2.3). Эндпоинты оставлены, чтобы старые клиенты
  * получали внятную причину, а не 404.
  */
-export async function joinTournament(this: FastifyInstance, _request: FastifyRequest, reply: FastifyReply) {
-  return Errors.REGISTRATION_NOT_REQUIRED(reply)
-}
 
 /** Назначение команды необратимо — иначе выход и повторный вход стали бы способом его переиграть. */
-export async function leaveTournament(this: FastifyInstance, _request: FastifyRequest, reply: FastifyReply) {
-  return Errors.PARTICIPATION_IMMUTABLE(reply)
-}
-
-export async function switchTeam(this: FastifyInstance, _request: FastifyRequest, reply: FastifyReply) {
-  return Errors.PARTICIPATION_IMMUTABLE(reply)
-}
 
 export async function getMyParticipation(this: FastifyInstance, request: FastifyRequest<{ Params: { tournamentId: string } }>, reply: FastifyReply) {
   const tournamentId = parseInt(request.params.tournamentId, 10)
