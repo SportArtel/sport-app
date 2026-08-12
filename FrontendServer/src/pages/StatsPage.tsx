@@ -125,9 +125,7 @@ export default function StatsPage() {
               <ProgressChart
                 title={isMe ? 'Мой прогресс' : `Прогресс: ${person.displayName}`}
                 hint={
-                  personLevel.inScoring
-                    ? `Пунктир — текущий уровень ${personLevel.level.toFixed(2)}. Лучший результат: ${personLevel.best}, недель в истории: ${personLevel.resultsCount}.`
-                    : `Пунктир — текущий уровень ${personLevel.level.toFixed(2)}. Идёт калибровка: ещё ${stats.calibrationWeeks - personLevel.resultsCount} недел(и), и результат начнёт учитываться в «Прогрессе».`
+                  `Пунктир — текущий уровень ${personLevel.level.toFixed(2)}. Лучший результат: ${personLevel.best}, недель в истории: ${personLevel.resultsCount}.`
                 }
                 level={personLevel.level}
                 points={person.points.map((p) => ({

@@ -1,6 +1,6 @@
 import type { FastifyRequest, FastifyReply, FastifyInstance } from 'fastify'
 import { sendOk } from '../../common/http/reply.js'
-import { BASELINE_WINDOW, CALIBRATION_TOURNAMENTS, mean, round2 } from '../../services/scoring.service.js'
+import { BASELINE_WINDOW, mean, round2 } from '../../services/scoring.service.js'
 import { weekKey, weekLabel, weekRange } from '../../services/week.service.js'
 import { weeklyBests } from '../../services/weeklyHistory.service.js'
 
@@ -115,9 +115,12 @@ export async function listFeed(this: FastifyInstance, request: FastifyRequest<{ 
       for (const [wk] of weeks) {
         // Уровень считается по неделям СТРОГО до этой: иначе человек сравнивался бы сам с собой.
         const past = weeks.filter(([k]) => k < wk).map(([, w]) => w.best)
-        if (past.length === 0) continue
         const key = `${userId}:${exId}:${wk}`
-        levelByKey.set(key, round2(mean(past.slice(-BASELINE_WINDOW))))
+        // Первая неделя: уровень равен показанному тогда результату, прирост выходит нулевым.
+        // То же правило, что в недельном зачёте, — две цифры об одном подходе расходиться
+        // не должны.
+        const own = weeks.find(([k]) => k === wk)?.[1].best ?? 0
+        levelByKey.set(key, round2(past.length > 0 ? mean(past.slice(-BASELINE_WINDOW)) : own))
         countedByKey.set(key, past.length)
       }
     }
@@ -164,9 +167,7 @@ export async function listFeed(this: FastifyInstance, request: FastifyRequest<{ 
       /** Повторил или побил свой лучший результат за всю историю. */
       personalRecord: r.repetitions > 0 && r.repetitions === allTimeMax.get(`${r.userId}:${r.exerciseId}`),
       /** Прирост к своему уровню — только у зачётного подхода и только после калибровки. */
-      gain: isWeekBest && level !== null && counted >= CALIBRATION_TOURNAMENTS
-        ? round2(r.repetitions - level)
-        : null,
+      gain: isWeekBest && level !== null ? round2(r.repetitions - level) : null,
       level: isWeekBest ? level : null,
       likes:      likes.get(r.id) ?? 0,
       weak:       weak.get(r.id) ?? 0,

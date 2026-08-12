@@ -1,5 +1,5 @@
 import type { PrismaClient } from '@prisma/client'
-import { BASELINE_WINDOW, CALIBRATION_TOURNAMENTS, mean, round2 } from './scoring.service.js'
+import { BASELINE_WINDOW, mean, round2 } from './scoring.service.js'
 import { weekEndsAt, weekKey, weekLabel, weekRange } from './week.service.js'
 import { clubsForWeek } from './club.service.js'
 import { weeklyBests as history } from './weeklyHistory.service.js'
@@ -32,12 +32,12 @@ export type WeeklyEntry = {
   sets: number
   /** Суммарный объём за неделю — справочно, в зачёт не идёт. */
   volume: number
-  /** Уровень: среднее лучших результатов прошлых недель. null, пока недель мало. */
-  level: number | null
-  /** Прирост к своему уровню. null у тех, кто ещё калибруется. */
-  gain: number | null
+  /** Уровень: среднее лучших результатов прошлых недель, а в первую неделю — свой же результат. */
+  level: number
+  /** Прирост к своему уровню. В первую неделю всегда 0: сравнивать не с чем. */
+  gain: number
+  /** Сколько прошлых недель попало в уровень. 0 — человек выступает впервые. */
   weeksCounted: number
-  inProgressTable: boolean
   /** Команда недели: 0 — синие, 1 — красные. null, если назначения нет. */
   team: number | null
   /** Видео зачётного подхода: результат в таблице должен быть проверяемым на месте. */
@@ -67,7 +67,7 @@ export type ClubStanding = {
   avgGain: number
   /** Лучший результат клуба за неделю — справочно. */
   best: number
-  /** Сколько участников клуба уже прошли калибровку и попали в счёт. */
+  /** Сколько участников клуба выступало на этой неделе. */
   counted: number
 }
 
@@ -76,17 +76,8 @@ export type WeeklyStandings = {
   week: { key: string; label: string; from: string; to: string; endsAt: string; isCurrent: boolean }
   absolute: WeeklyEntry[]
   progress: WeeklyEntry[]
-  /**
-   * Кто выступал на этой неделе, но ещё калибруется.
-   *
-   * Отдельно от `progress`, а не внутри него: по `progress` начисляются медали, и человек
-   * без прироста не должен попадать в тройку. Но и молча выкидывать его нельзя — иначе
-   * новичок открывает «Прогресс», не находит себя и решает, что его подходы не засчитались.
-   */
-  calibrating: WeeklyEntry[]
   teams: TeamStanding[]
   clubs: ClubStanding[]
-  calibrationWeeks: number
 }
 
 /**
@@ -118,15 +109,25 @@ export async function getWeeklyStandings(
     const thisWeek = row.weeks.get(key)
     if (!thisWeek) continue
 
-    // Уровень считается по ПРОШЛЫМ неделям: результат текущей недели в него не входит,
-    // иначе прирост всегда стремился бы к нулю — человек сравнивался бы сам с собой.
+    /**
+     * Уровень считается по ПРОШЛЫМ неделям: результат текущей недели в него не входит,
+     * иначе прирост всегда стремился бы к нулю — человек сравнивался бы сам с собой.
+     *
+     * У кого прошлых недель ещё нет, уровень равен показанному сейчас результату. Раньше
+     * такой человек три недели ждал «калибровки»: в «Прогрессе» его не было вовсе, а в
+     * командный зачёт он входил нулевым ожиданием и приносил своей команде незаслуженную
+     * фору. Три недели ожидания — это месяц в компании из четырёх человек, и всё это время
+     * новичок видит, что он как будто не участвует.
+     *
+     * Цена решения названа прямо: в свою первую неделю человек показывает прирост 0 —
+     * сравнивать не с чем. Это честнее, чем прочерк, и не мешает ему участвовать везде.
+     */
     const past = [...row.weeks.entries()]
       .filter(([k]) => k < key)
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([, w]) => w.best)
     const window = past.slice(-BASELINE_WINDOW)
-    const level = window.length > 0 ? round2(mean(window)) : null
-    const inProgress = past.length >= CALIBRATION_TOURNAMENTS
+    const level = round2(window.length > 0 ? mean(window) : thisWeek.best)
 
     entries.push({
       userId,
@@ -136,9 +137,8 @@ export async function getWeeklyStandings(
       sets:        thisWeek.sets,
       volume:      thisWeek.volume,
       level,
-      gain:        inProgress && level !== null ? round2(thisWeek.best - level) : null,
+      gain:        round2(thisWeek.best - level),
       weeksCounted: past.length,
-      inProgressTable: inProgress,
       team: null as number | null,
       videoUrl: thisWeek.bestVideoUrl,
     })
@@ -241,13 +241,8 @@ export async function getWeeklyStandings(
     // с неизвестным уровнем нельзя.
     progress: entries
       .filter((e) => e.gain !== null)
-      .sort((a, b) => (b.gain ?? 0) - (a.gain ?? 0) || a.displayName.localeCompare(b.displayName)),
-    // Кто ближе к концу калибровки — выше: так виднее, что это состояние временное.
-    calibrating: entries
-      .filter((e) => e.gain === null)
-      .sort((a, b) => b.weeksCounted - a.weeksCounted || a.displayName.localeCompare(b.displayName)),
+      .sort((a, b) => b.gain - a.gain || a.displayName.localeCompare(b.displayName)),
     teams,
     clubs,
-    calibrationWeeks: CALIBRATION_TOURNAMENTS,
   }
 }

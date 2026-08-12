@@ -373,7 +373,6 @@ export interface ExerciseStats {
     points: { index: number; reps: number; volume: number; sets: number }[]
   }[]
   weeks: StatsWeek[]
-  calibrationWeeks: number
 }
 
 // ─── Подходы (дневник тренировок) ────────────────────────────────────────────
@@ -493,12 +492,12 @@ export interface WeeklyEntry {
   best: number
   sets: number
   volume: number
-  /** Среднее лучших результатов прошлых недель. null, пока недель мало. */
-  level: number | null
-  /** Прирост к своему уровню. null у тех, кто ещё калибруется. */
-  gain: number | null
+  /** Среднее лучших результатов прошлых недель, а в первую неделю — свой же результат. */
+  level: number
+  /** Прирост к своему уровню. В первую неделю всегда 0: сравнивать не с чем. */
+  gain: number
+  /** Сколько прошлых недель попало в уровень. 0 — человек выступает впервые. */
   weeksCounted: number
-  inProgressTable: boolean
   /** Команда недели: 0 — синие, 1 — красные. */
   team: number | null
   /** Видео зачётного подхода. null, если его уже нет. */
@@ -627,8 +626,6 @@ export interface WeeklyStandings {
   absolute: WeeklyEntry[]
   progress: WeeklyEntry[]
   /** Выступали на этой неделе, но уровень ещё не определён — прироста у них пока нет. */
-  calibrating: WeeklyEntry[]
   teams: TeamStanding[]
   clubs: ClubStanding[]
-  calibrationWeeks: number
 }

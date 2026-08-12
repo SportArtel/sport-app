@@ -1,7 +1,7 @@
 import type { FastifyRequest, FastifyReply, FastifyInstance } from 'fastify'
 import { Errors } from '../../common/http/errors.js'
 import { sendOk } from '../../common/http/reply.js'
-import { BASELINE_WINDOW, CALIBRATION_TOURNAMENTS, mean, round2 } from '../../services/scoring.service.js'
+import { BASELINE_WINDOW, mean, round2 } from '../../services/scoring.service.js'
 import { getWeeklyStandings as weeklyStandings } from '../../services/weeklyStandings.service.js'
 import { orderedWeeks, weeklyBests } from '../../services/weeklyHistory.service.js'
 import { weekLabel } from '../../services/week.service.js'
@@ -103,7 +103,7 @@ export async function getExerciseStats(this: FastifyInstance, request: FastifyRe
         level:        round2(mean(bests.slice(-BASELINE_WINDOW))),
         resultsCount: bests.length,
         best:         Math.max(...bests),
-        inScoring:    bests.length >= CALIBRATION_TOURNAMENTS,
+        inScoring:    bests.length > 0,
       }
     })
     .sort((a, b) => b.level - a.level)
@@ -135,7 +135,7 @@ export async function getExerciseStats(this: FastifyInstance, request: FastifyRe
     })),
     level:     myBests.length > 0 ? round2(mean(myBests.slice(-BASELINE_WINDOW))) : null,
     best:      myBests.length > 0 ? Math.max(...myBests) : null,
-    inScoring: myBests.length >= CALIBRATION_TOURNAMENTS,
+    inScoring: myBests.length > 0,
     totals: {
       weeks:  myWeeks.length,
       sets:   myWeeks.reduce((a, w) => a + w.agg.sets, 0),
@@ -161,7 +161,6 @@ export async function getExerciseStats(this: FastifyInstance, request: FastifyRe
     levels,
     series,
     weeks,
-    calibrationWeeks: CALIBRATION_TOURNAMENTS,
   })
 }
 

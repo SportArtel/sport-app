@@ -22,7 +22,7 @@ function Row({ e, mode, meId, side, onPlay }: {
 }) {
   const value = mode === 'absolute'
     ? String(e.best)
-    : (e.gain ?? 0) > 0 ? `+${e.gain?.toFixed(2)}` : `${e.gain?.toFixed(2)}`
+    : e.gain > 0 ? `+${e.gain.toFixed(2)}` : e.gain.toFixed(2)
   const tone = side === 'left' ? 'text-blue-700' : 'text-red-700'
   // Результат кликабелен, когда есть видео: цифра в таблице должна проверяться на месте,
   // иначе за ней приходится идти в ленту и искать нужный подход глазами.
@@ -40,7 +40,9 @@ function Row({ e, mode, meId, side, onPlay }: {
         {e.displayName}{e.userId === meId && <span className="text-neutral-400"> — вы</span>}
       </div>
       <div className="text-xs text-neutral-500">
-        {mode === 'absolute' ? `подходов ${e.sets}` : `уровень ${e.level?.toFixed(2) ?? '—'}`}
+        {mode === 'absolute'
+          ? `подходов ${e.sets}`
+          : `уровень ${e.level.toFixed(2)}${e.weeksCounted === 0 ? ' · первая неделя' : ''}`}
       </div>
     </div>
   )
@@ -119,12 +121,19 @@ function Table({ rows, mode, meId, teams, empty, onPlay }: {
  * цифру можно, но тогда пропадает видно, откуда взялся перевес. В «Прогрессе» команды
  * сравниваются средним приростом, потому что состав может отличаться на человека.
  */
-function TeamsScoreboard({ teams, mode }: { teams: TeamStanding[]; mode: 'absolute' | 'progress' }) {
+function TeamsScoreboard({ teams, mode, entries, unit }: {
+  teams: TeamStanding[]; mode: 'absolute' | 'progress'
+  /** Нужны, чтобы разложить фору по людям: из чего сложилось ожидание каждой команды. */
+  entries: WeeklyEntry[]
+  unit: string
+}) {
+  const [showMath, setShowMath] = useState(false)
   if (teams.length !== 2 || teams.every((t) => t.members === 0)) return null
   const [a, b] = teams
   const scoreOf = (t: TeamStanding) => (mode === 'absolute' ? t.total + t.handicap : t.avgGain)
   const leader = scoreOf(a) === scoreOf(b) ? null : scoreOf(a) > scoreOf(b) ? 0 : 1
   const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2))
+  const weaker = teams.find((t) => t.handicap > 0) ?? null
 
   return (
     <div className="mb-4">
@@ -149,48 +158,79 @@ function TeamsScoreboard({ teams, mode }: { teams: TeamStanding[]; mode: 'absolu
           ? 'Составы собираются автоматически при первом подходе недели и по ходу не меняются. Разница в силе составов компенсируется форой.'
           : 'Команды сравниваются средним приростом, а не суммой: иначе побеждала бы та, где больше зачётных участников.'}
       </p>
-    </div>
-  )
-}
 
-/**
- * Кто ещё калибруется.
- *
- * Без этого блока новичок открывает «Прогресс», не находит там себя и решает, что его
- * подходы не засчитались. Пустое место объяснить нечем, поэтому объясняем явно: почему
- * прироста нет, куда при этом идут результаты и сколько ждать.
- */
-function Calibrating({ rows, weeks, meId, unit }: {
-  rows: WeeklyEntry[]; weeks: number; meId?: number; unit: string
-}) {
-  const mine = rows.some((r) => r.userId === meId)
-  return (
-    <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
-      <h3 className="text-sm font-semibold text-amber-900">
-        {mine ? 'Вы ещё калибруетесь' : 'Идёт калибровка'} · {rows.length} участн.
-      </h3>
-      <p className="mt-1.5 text-sm text-amber-900/90">
-        Прирост считается от уровня — среднего лучших результатов прошлых недель. Пока таких
-        недель меньше {weeks}, сравнивать не с чем, поэтому в этой таблице места ещё нет.
-        Результаты при этом не пропадают: они идут в «Абсолют» и в командный зачёт — и как раз
-        набирают тот самый уровень.
-      </p>
-      <ul className="mt-3 divide-y divide-amber-200/70 border-t border-amber-200/70">
-        {rows.map((r) => (
-          <li key={r.userId} className="flex items-center gap-3 py-2">
-            <span className="text-sm text-amber-900 truncate">
-              {r.displayName}
-              {r.userId === meId && <span className="text-amber-700/70"> — вы</span>}
-            </span>
-            <span className="ml-auto text-xs text-amber-800/80 whitespace-nowrap">
-              неделя {r.weeksCounted + 1} из {weeks}
-            </span>
-            <span className="text-sm font-semibold tabular-nums text-amber-900 w-16 text-right">
-              {r.best} <span className="font-normal text-xs text-amber-800/70">{unit}</span>
-            </span>
-          </li>
-        ))}
-      </ul>
+      {/* Фора — единственное число на экране, которое человек не может проверить сам:
+          остальные он видит своими глазами в таблице. Поэтому её расчёт показываем целиком,
+          по людям, а не просим верить на слово. */}
+      {mode === 'absolute' && (
+        <div className="mt-1.5">
+          <button
+            type="button"
+            onClick={() => setShowMath((v) => !v)}
+            className="text-xs text-primary-600 hover:underline"
+          >
+            {showMath ? 'Скрыть расчёт форы' : 'Как посчитана фора'}
+          </button>
+
+          {showMath && (
+            <div className="mt-2 rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-xs text-neutral-700 space-y-2.5">
+              <p>
+                Ожидание команды — сумма уровней её участников. Уровень это среднее лучших
+                результатов за прошлые недели, а у того, кто выступает впервые, — его же
+                сегодняшний результат.
+              </p>
+
+              {teams.map((t) => {
+                const mine = entries.filter((e) => e.team === t.team)
+                return (
+                  <div key={t.team}>
+                    <div className="font-medium text-neutral-900">
+                      {t.name}: ожидание {fmt(t.expected)}
+                    </div>
+                    <ul className="mt-0.5 space-y-0.5">
+                      {mine.map((e) => (
+                        <li key={e.userId} className="flex justify-between gap-3">
+                          <span className="truncate">
+                            {e.displayName}
+                            {e.weeksCounted === 0 && (
+                              <span className="text-neutral-400"> · первая неделя</span>
+                            )}
+                          </span>
+                          <span className="tabular-nums whitespace-nowrap">
+                            уровень {fmt(e.level)} · показал {e.best} {unit}
+                          </span>
+                        </li>
+                      ))}
+                      {mine.length === 0 && <li className="text-neutral-400">пока никого</li>}
+                    </ul>
+                  </div>
+                )
+              })}
+
+              <p>
+                {weaker
+                  ? <>
+                      Разница ожиданий {fmt(Math.abs(a.expected - b.expected))} отдаётся более
+                      слабому составу — это {weaker.name}. Итог: {teams.map((t, i) => (
+                        <span key={t.team}>
+                          {i > 0 && ', '}
+                          {t.name} {t.handicap > 0 ? `${t.total} + ${fmt(t.handicap)} = ` : ''}
+                          <b>{fmt(t.total + t.handicap)}</b>
+                        </span>
+                      ))}.
+                    </>
+                  : 'Составы равны по ожиданию, поэтому форы нет.'}
+              </p>
+
+              <p className="text-neutral-500">
+                Смысл форы: соревнование должно быть про то, кто превзошёл свой уровень, а не
+                про то, кому достался состав посильнее. Кто выступает впервые, на фору не
+                влияет — его ожидание равно его же результату.
+              </p>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -332,11 +372,16 @@ export default function WeeklyPage() {
             {tab === 'absolute'
               ? `По результату лучшего подхода (${unitLabel(data.exercise.measurement, 'long')}). Здесь выигрывает самый сильный.`
               : tab === 'progress'
-              ? `По превышению своего обычного уровня — среднего из лучших результатов прошлых недель. Здесь у новичка те же шансы, что у ветерана. Нужно минимум ${data.calibrationWeeks} недели истории.`
+              ? 'По превышению своего обычного уровня — среднего из лучших результатов прошлых недель. Здесь у новичка те же шансы, что у ветерана: в первую неделю уровнем считается его собственный результат, поэтому прирост выходит нулевым, а со второй недели уже есть с чем сравнивать.'
               : 'Место клуба — по среднему приросту его участников, а не по сумме: иначе большой клуб выигрывал бы численностью, а не тем, как занимались люди.'}
           </p>
 
-          {tab !== 'clubs' && <TeamsScoreboard teams={data.teams} mode={tab} />}
+          {tab !== 'clubs' && (
+            <TeamsScoreboard
+              teams={data.teams} mode={tab} entries={data.absolute}
+              unit={unitLabel(data.exercise.measurement)}
+            />
+          )}
 
           <div className="rounded-xl border border-neutral-200 bg-white shadow-sm overflow-hidden">
             {tab === 'clubs'
@@ -344,18 +389,10 @@ export default function WeeklyPage() {
               : <Table
                   rows={tab === 'absolute' ? data.absolute : data.progress}
                   mode={tab} meId={user?.id} teams={data.teams} onPlay={setPlaying}
-                  empty={tab === 'progress' && data.calibrating.length > 0
-                    ? 'Зачёт по приросту ещё не начался: все, кто выступал на этой неделе, пока калибруются.'
-                    : 'На этой неделе ещё никто не записал подход.'}
+                  empty="На этой неделе ещё никто не записал подход."
                 />}
           </div>
 
-          {tab === 'progress' && data.calibrating.length > 0 && (
-            <Calibrating
-              rows={data.calibrating} weeks={data.calibrationWeeks} meId={user?.id}
-              unit={unitLabel(data.exercise.measurement)}
-            />
-          )}
 
           {playing?.videoUrl && (
             <VideoModal
