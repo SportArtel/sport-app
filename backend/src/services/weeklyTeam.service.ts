@@ -26,18 +26,41 @@ type Tx = PrismaClient | Prisma.TransactionClient
  */
 export async function levelBeforeWeek(tx: Tx, userId: number, exerciseId: number, week: string): Promise<number | null> {
   const { from } = weekRange(new Date())
-  const sets = await tx.workoutSet.findMany({
-    where:  { userId, exerciseId, deletedAt: null, performedOn: { lt: from } },
-    select: { repetitions: true, performedOn: true },
-  })
-  if (sets.length === 0) return null
+
+  // Турнирные результаты идут в уровень наравне с подходами.
+  //
+  // Раньше здесь читались только подходы, и человек с годом турниров за спиной выходил на
+  // балансировку как новичок: у Фёдора двенадцать турнирных недель по подтягиваниям, а
+  // уровень считался по единственной неделе дневника. Хуже того, показанный ему на экране
+  // уровень считается в другом месте (`weeklyBests`) и турниры учитывает — то есть два
+  // числа на одной странице расходились.
+  //
+  // Неделя у результата — по дате отправки: турниры шли неделю, и это их неделя.
+  const [sets, results] = await Promise.all([
+    tx.workoutSet.findMany({
+      where:  { userId, exerciseId, deletedAt: null, performedOn: { lt: from } },
+      select: { repetitions: true, performedOn: true },
+    }),
+    tx.result.findMany({
+      where:  {
+        userId,
+        tournament:  { exerciseId, status: 'finished', deletedAt: null },
+        submittedAt: { lt: from },
+      },
+      select: { finalRepetitions: true, submittedAt: true },
+    }),
+  ])
+  if (sets.length === 0 && results.length === 0) return null
 
   const bests = new Map<string, number>()
-  for (const s of sets) {
-    const k = weekKey(s.performedOn)
-    if (k >= week) continue
-    bests.set(k, Math.max(bests.get(k) ?? 0, s.repetitions))
+  const bump = (date: Date, reps: number) => {
+    const k = weekKey(date)
+    if (k >= week) return
+    bests.set(k, Math.max(bests.get(k) ?? 0, reps))
   }
+  for (const s of sets) bump(s.performedOn, s.repetitions)
+  for (const r of results) bump(r.submittedAt, r.finalRepetitions)
+
   const ordered = [...bests.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, v]) => v)
   if (ordered.length === 0) return null
   return round2(mean(ordered.slice(-BASELINE_WINDOW)))
