@@ -155,6 +155,24 @@ export async function getWeeklyStandings(
   const teamByUser = await teamsForWeek(prisma, exerciseId, key)
   for (const e of entries) e.team = teamByUser.get(e.userId)?.team ?? null
 
+  /**
+   * Чего ждём от человека в этой неделе.
+   *
+   * Обычно это его уровень. У новичка уровня ещё нет, и раньше он входил в ожидание нулём —
+   * а результат его при этом считался полностью. Команда с новичком выглядела слабой ровно
+   * настолько, насколько он силён, и получала фору за силу: в неделю 2026-W33 синие получили
+   * +8 за то, что Сергей, подтянувшийся 25 раз, был засчитан как ноль.
+   *
+   * Поэтому пока уровень неизвестен, ожидание равно показанному результату. Тогда новичок
+   * не даёт команде ни форы, ни штрафа, и это не приблизительно, а точно: перевес в зачёте
+   * равен (свой результат − своё ожидание) одной команды минус то же самое у другой, так что
+   * человек, у которого эти два числа совпали, добавляет к перевесу ровно ноль.
+   *
+   * Балансировку составов это не касается: там людей делят ДО того, как они что-то показали,
+   * и ноль за неизвестную силу там осмыслен — см. `ensureWeeklyTeam`.
+   */
+  const expectedOf = (e: WeeklyEntry) => teamByUser.get(e.userId)?.level ?? e.best
+
   const teamAgg = [0, 1].map((t) => {
     const mine = entries.filter((e) => e.team === t)
     const gains = mine.map((e) => e.gain).filter((g): g is number => g !== null)
@@ -163,7 +181,7 @@ export async function getWeeklyStandings(
       name:     TEAM_NAMES[t],
       members:  mine.length,
       total:    mine.reduce((a, e) => a + e.best, 0),
-      expected: round2(mine.reduce((a, e) => a + (teamByUser.get(e.userId)?.level ?? 0), 0)),
+      expected: round2(mine.reduce((a, e) => a + expectedOf(e), 0)),
       handicap: 0,
       avgGain:  gains.length ? round2(mean(gains)) : 0,
       counted:  gains.length,
