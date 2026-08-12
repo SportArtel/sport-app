@@ -57,6 +57,28 @@ async function probeVideo(path: string): Promise<{ codec: string; height: number
   }
 }
 
+/**
+ * Есть ли в присланном файле звук.
+ *
+ * Само по себе на обработку не влияет — снимать молча никто не запрещает. Нужно в логе:
+ * браузерное сжатие однажды уже выбросило звуковую дорожку молча, и узнали мы об этом
+ * от человека, открывшего свой ролик, а не из своих же записей.
+ */
+async function hasAudioStream(path: string): Promise<boolean> {
+  try {
+    const { stdout } = await execFileAsync('ffprobe', [
+      '-v', 'error',
+      '-select_streams', 'a',
+      '-show_entries', 'stream=codec_name',
+      '-of', 'csv=p=0',
+      path,
+    ])
+    return stdout.trim().length > 0
+  } catch {
+    return false
+  }
+}
+
 export async function ensureUploadsDir(): Promise<void> {
   await mkdir(UPLOADS_DIR, { recursive: true })
 }
@@ -71,6 +93,8 @@ export type SavedVideo = {
     inputHeight: number
     /** Обошлись сменой контейнера или пришлось перекодировать целиком. */
     copied: boolean
+    /** Был ли звук в присланном файле. Немой ролик — повод посмотреть на сжатие в браузере. */
+    hasAudio: boolean
     receiveMs: number
     ffmpegMs: number
   }
@@ -100,7 +124,7 @@ export async function saveAndConvertVideo(file: MultipartFile, resultId: number)
     // Браузер уже мог сжать видео перед отправкой. Перекодировать его второй раз — значит
     // терять качество на ровном месте: именно от этого движение рассыпалось на квадраты.
     // Готовому h264 не выше 720p меняем только контейнер и звук.
-    const incoming = await probeVideo(tmpPath)
+    const [incoming, withAudio] = await Promise.all([probeVideo(tmpPath), hasAudioStream(tmpPath)])
     const canCopy = incoming.codec === 'h264' && incoming.height > 0 && incoming.height <= MAX_HEIGHT
 
     const ffmpegStartedAt = Date.now()
@@ -152,6 +176,7 @@ export async function saveAndConvertVideo(file: MultipartFile, resultId: number)
         inputCodec:  incoming.codec,
         inputHeight: incoming.height,
         copied:      canCopy,
+        hasAudio:    withAudio,
         receiveMs,
         ffmpegMs,
       },

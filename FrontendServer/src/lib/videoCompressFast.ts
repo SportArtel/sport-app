@@ -16,7 +16,6 @@
  */
 
 import {
-  AUDIO_BITRATE,
   bitrateFor,
   CANCELLED,
   evenSize,
@@ -47,7 +46,7 @@ export async function compressFast(
   const {
     Input, Output, Conversion, ALL_FORMATS, BlobSource,
     Mp4OutputFormat, BufferTarget, Quality,
-    canEncodeVideo, getFirstEncodableAudioCodec,
+    canEncodeVideo,
   } = await import('mediabunny')
 
   if (signal?.aborted) throw new Error(CANCELLED)
@@ -72,8 +71,9 @@ export async function compressFast(
   if (!await canEncodeVideo('avc', { width: w, height: h })) {
     throw new Error('нет аппаратного кодировщика h264')
   }
-  // aac в mp4 играют все; opus — запасной вариант, сервер всё равно приводит звук к aac.
-  const audioCodec = await getFirstEncodableAudioCodec(['aac', 'opus'])
+  // Был ли звук в исходнике. Нужно, чтобы отличить «сняли молча» от «звук потеряли мы» —
+  // без этого различия жалоба «видео без звука» неразбираема.
+  const hasAudio = !!await input.getPrimaryAudioTrack()
 
   onStart?.({
     durationSec: Math.round(durationSec),
@@ -101,10 +101,25 @@ export async function compressFast(
       codec: 'avc',
       quality: new Quality({ bitrate }),
     },
-    audio: audioCodec
-      ? { codec: audioCodec, quality: new Quality({ bitrate: AUDIO_BITRATE }) }
-      : { discard: true },
+    // Звук намеренно не настраиваем.
+    //
+    // Раньше здесь стоял «первый кодек, который браузер умеет кодировать», а если такого не
+    // нашлось — `discard: true`. На телефоне, где WebCodecs не кодирует ни aac, ни opus,
+    // это молча выбрасывало звук: видео уходило на сервер, отправка удавалась, и человек
+    // узнавал о немом ролике, только открыв его. Так и случилось: четыре подхода подряд
+    // с одного Poco X5 Pro приехали без звуковой дорожки.
+    //
+    // Без настройки mediabunny переносит закодированный звук как есть, не трогая кодировщик:
+    // в mp4 с телефона это aac, который в mp4 и остаётся. Экономить на нём нечего — при
+    // видео в 2 Мбит/с звук занимает проценты, а перекодирование только теряет качество.
   })
+
+  // Дорожка, которая была и пропала, — это потеря, а не мелочь. Пусть лучше отработает
+  // медленный путь: он пишет звук через MediaRecorder и кодировщик WebCodecs ему не нужен.
+  const lostAudio = conversion.discardedTracks.filter((d) => d.track.isAudioTrack())
+  if (hasAudio && lostAudio.length > 0) {
+    throw new Error(`звук не переносится (${lostAudio[0].reason})`)
+  }
 
   if (!conversion.isValid) {
     throw new Error(`не получилось разобрать файл (${conversion.discardedTracks.length} дорожек отброшено)`)
