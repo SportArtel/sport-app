@@ -79,12 +79,11 @@ export async function planWeeklyAwards(
     const e = standings.absolute[i]
     plan.push({ userId: e.userId, type: MEDALS[i], category: 'ABSOLUTE', who: e.displayName })
   }
-  // Медаль за прогресс — только тем, у кого прирост означает прирост. В свою первую неделю
-  // человек показывает ноль по построению: сравнивать не с чем. В неделю, где все просели,
-  // этот ноль оказался бы лучшим и забрал бы золото у того, кто единственный вырос.
-  const improved = standings.progress.filter((e) => e.weeksCounted > 0)
-  for (let i = 0; i < Math.min(3, improved.length); i++) {
-    const e = improved[i]
+  // В `progress` попадают только те, у кого есть прошлые недели, — за первую неделю медаль
+  // за прогресс не даётся. Иначе в неделю, где все просели, её забрал бы нулевой прирост
+  // человека, у которого просто не было чего терять.
+  for (let i = 0; i < Math.min(3, standings.progress.length); i++) {
+    const e = standings.progress[i]
     plan.push({ userId: e.userId, type: MEDALS[i], category: 'PROGRESS', who: e.displayName })
   }
 

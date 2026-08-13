@@ -75,8 +75,12 @@ export type WeeklyStandings = {
   exercise: { id: number; name: string; measurement: 'REPS' | 'MINUTES' }
   week: { key: string; label: string; from: string; to: string; endsAt: string; isCurrent: boolean }
   absolute: WeeklyEntry[]
+  /** Только те, кому есть с чем сравнивать: в первую неделю прироста не существует. */
   progress: WeeklyEntry[]
+  /** Команды «Абсолюта». */
   teams: TeamStanding[]
+  /** Команды «Прогресса» — состав другой, и это намеренно. */
+  progressTeams: TeamStanding[]
   clubs: ClubStanding[]
 }
 
@@ -152,8 +156,11 @@ export async function getWeeklyStandings(
   // не бывает идеальной, и остаток компенсируется арифметикой.
   // «Прогресс» — СРЕДНИЙ прирост, а не сумма: иначе команда с большим числом зачётных
   // участников выигрывала бы численностью.
-  const teamByUser = await teamsForWeek(prisma, exerciseId, key)
-  for (const e of entries) e.team = teamByUser.get(e.userId)?.team ?? null
+  const [absTeamByUser, progTeamByUser] = await Promise.all([
+    teamsForWeek(prisma, exerciseId, key, 'ABSOLUTE'),
+    teamsForWeek(prisma, exerciseId, key, 'PROGRESS'),
+  ])
+  for (const e of entries) e.team = absTeamByUser.get(e.userId)?.team ?? null
 
   /**
    * Чего ждём от человека в этой неделе.
@@ -192,24 +199,37 @@ export async function getWeeklyStandings(
    */
   const comparable = (e: WeeklyEntry) => e.weeksCounted > 0
 
-  const teamAgg = [0, 1].map((t) => {
-    const mine = entries.filter((e) => e.team === t)
-    const gains = mine.filter(comparable).map((e) => e.gain)
+  const aggregate = (members: WeeklyEntry[], t: number): TeamStanding => {
+    const gains = members.map((e) => e.gain)
     return {
       team:     t,
       name:     TEAM_NAMES[t],
-      members:  mine.length,
-      total:    mine.reduce((a, e) => a + e.best, 0),
-      expected: round2(mine.reduce((a, e) => a + expectedOf(e), 0)),
+      members:  members.length,
+      total:    members.reduce((a, e) => a + e.best, 0),
+      expected: round2(members.reduce((a, e) => a + expectedOf(e), 0)),
       handicap: 0,
       avgGain:  gains.length ? round2(mean(gains)) : 0,
       counted:  gains.length,
     }
-  })
-  const gap = round2(Math.abs(teamAgg[0].expected - teamAgg[1].expected))
-  const weaker = teamAgg[0].expected <= teamAgg[1].expected ? 0 : 1
-  teamAgg[weaker].handicap = gap
-  const teams: TeamStanding[] = teamAgg
+  }
+
+  // «Абсолют»: сумма результатов плюс фора по разнице ожиданий.
+  const teams = [0, 1].map((t) => aggregate(entries.filter((e) => e.team === t), t))
+  const gap = round2(Math.abs(teams[0].expected - teams[1].expected))
+  teams[teams[0].expected <= teams[1].expected ? 0 : 1].handicap = gap
+
+  /**
+   * «Прогресс»: свой состав и свои участники.
+   *
+   * Форы здесь нет и быть не может — счёт это средний прирост, а ожидаемый прирост у всех
+   * нулевой, компенсировать нечего. Участвуют только те, у кого есть прошлые недели: в свою
+   * первую неделю человек не показывает ни роста, ни спада, и место в этой таблице ему
+   * нечем занять.
+   */
+  const progressEntries = entries
+    .filter(comparable)
+    .map((e) => ({ ...e, team: progTeamByUser.get(e.userId)?.team ?? null }))
+  const progressTeams = [0, 1].map((t) => aggregate(progressEntries.filter((e) => e.team === t), t))
 
   // ─── Межклубный зачёт ──────────────────────────────────────────────────────
   // Счёт клуба — СРЕДНИЙ прирост его участников, а не сумма: иначе большой клуб выигрывал бы
@@ -250,12 +270,11 @@ export async function getWeeklyStandings(
       isCurrent: weekKey(new Date()) === key,
     },
     absolute: [...entries].sort((a, b) => b.best - a.best || a.displayName.localeCompare(b.displayName)),
-    // В «Прогрессе» участвуют только те, у кого уровень уже определён: сравнивать прирост
-    // с неизвестным уровнем нельзя.
-    progress: entries
-      .filter((e) => e.gain !== null)
+    // В «Прогрессе» участвуют только те, у кого есть прошлые недели, и команда у них своя.
+    progress: [...progressEntries]
       .sort((a, b) => b.gain - a.gain || a.displayName.localeCompare(b.displayName)),
     teams,
+    progressTeams,
     clubs,
   }
 }

@@ -259,6 +259,17 @@ model WeeklyTeam {
   exerciseId Int      @map("exercise_id")
   /// Ключ недели вида 2026-W32.
   weekKey    String   @map("week_key") @db.VarChar(8)
+  /// Какой зачёт: ABSOLUTE — по повторениям, PROGRESS — по приросту.
+  ///
+  /// Составы у них РАЗНЫЕ и балансируются по-разному, потому что соревнования разные.
+  /// В «Абсолюте» команду делает сумма сил, и делить надо по силе. В «Прогрессе» счёт —
+  /// средний прирост, а ожидаемый прирост у всех одинаково нулевой: уровень и есть среднее
+  /// прошлых недель, отклониться от него вверх и вниз равновероятно. Балансировать там
+  /// нечего, кроме числа людей — от него зависит разброс среднего.
+  ///
+  /// Побочный эффект нарочный: болеть приходится за разных людей, и выигрыш в одном зачёте
+  /// не тянет за собой выигрыш в другом.
+  scope      String   @default("ABSOLUTE") @map("scope") @db.VarChar(10)
   /// 0 — синие, 1 — красные.
   team       Int
   /// Снимок уровня на момент назначения: по нему балансировались составы.
@@ -268,8 +279,8 @@ model WeeklyTeam {
   user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   exercise Exercise @relation(fields: [exerciseId], references: [id], onDelete: Restrict)
 
-  @@unique([userId, exerciseId, weekKey])
-  @@index([exerciseId, weekKey])
+  @@unique([userId, exerciseId, weekKey, scope])
+  @@index([exerciseId, weekKey, scope])
   @@map("weekly_teams")
 }
 

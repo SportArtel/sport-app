@@ -66,29 +66,66 @@ export async function levelBeforeWeek(tx: Tx, userId: number, exerciseId: number
   return round2(mean(ordered.slice(-BASELINE_WINDOW)))
 }
 
+export type TeamScope = 'ABSOLUTE' | 'PROGRESS'
+
 /**
- * Возвращает команду участника на неделю, назначая её при первом обращении.
+ * Куда определить человека в конкретном зачёте.
  *
- * Вызывать внутри транзакции: без сериализации две одновременные первые отправки увидят
- * одинаковые суммы и уедут в одну команду.
+ * Правила разные, потому что зачёты разные.
+ *
+ * ABSOLUTE — счёт складывается из повторений, значит команду делает суммарная сила.
+ * Делим жадно: туда, где перекос сумм окажется меньше. Про неизвестный уровень — ниже.
+ *
+ * PROGRESS — счёт это СРЕДНИЙ прирост, а ожидаемый прирост у всех одинаковый и нулевой:
+ * уровень и есть среднее прошлых недель, отклониться от него вверх и вниз равновероятно.
+ * Складывать там нечего, и «сильная» команда никакого преимущества не даёт. Что действительно
+ * решает — сколько людей в команде: среднее по двоим скачет вдвое сильнее, чем по четверым,
+ * и команда поменьше выигрывает и проигрывает случайностью. Поэтому равняем численность,
+ * а сумма уровней идёт лишь вторым признаком — чтобы силачи не собрались в кучу и таблица
+ * не выглядела странно.
  */
-export async function ensureWeeklyTeam(
+function pickTeam(
+  scope: TeamScope,
+  side: { sum: number; count: number }[],
+  myLevel: number,
+  exerciseId: number,
+  userId: number,
+): number {
+  // Ничьи в двух зачётах ломаем по-разному.
+  //
+  // Иначе составы часто совпадают: правила расходятся не всегда, а при равенстве оба
+  // спрашивают один и тот же хеш и получают один ответ. Ничья — это место, где выбор и так
+  // произволен, поэтому развести её ничего не стоит, а смысл разных составов от этого
+  // появляется чаще: болеть приходится за разных людей.
+  const tie = scope === 'PROGRESS' ? hashPick(exerciseId + 7919, userId) : hashPick(exerciseId, userId)
+
+  if (scope === 'PROGRESS') {
+    if (side[0].count !== side[1].count) return side[0].count < side[1].count ? 0 : 1
+    if (side[0].sum !== side[1].sum) return side[0].sum < side[1].sum ? 0 : 1
+    return tie
+  }
+
+  // Куда бы ни попал человек, он делает свою команду тяжелее ровно на свой уровень. Значит
+  // выбор минимизирующий перекос — это выбор команды с меньшей суммой; считаем явно, чтобы
+  // правило читалось как правило, а не как следствие.
+  const gapIfBlue = Math.abs((side[0].sum + myLevel) - side[1].sum)
+  const gapIfRed  = Math.abs(side[0].sum - (side[1].sum + myLevel))
+  if (gapIfBlue !== gapIfRed) return gapIfBlue < gapIfRed ? 0 : 1
+  // Силы равны — выравниваем по числу людей, иначе новички соберутся в одной команде.
+  if (side[0].count !== side[1].count) return side[0].count < side[1].count ? 0 : 1
+  return tie
+}
+
+async function assignScope(
   tx: Tx,
   userId: number,
   exerciseId: number,
   week: string,
-): Promise<{ team: number; level: number | null; assigned: boolean }> {
-  const existing = await tx.weeklyTeam.findUnique({
-    where: { userId_exerciseId_weekKey: { userId, exerciseId, weekKey: week } },
-  })
-  if (existing) {
-    return { team: existing.team, level: existing.level === null ? null : Number(existing.level), assigned: false }
-  }
-
-  const level = await levelBeforeWeek(tx, userId, exerciseId, week)
-
+  scope: TeamScope,
+  level: number | null,
+): Promise<number> {
   const rows = await tx.weeklyTeam.findMany({
-    where:  { exerciseId, weekKey: week },
+    where:  { exerciseId, weekKey: week, scope },
     select: { team: true, level: true },
   })
 
@@ -104,38 +141,62 @@ export async function ensureWeeklyTeam(
    * обычный». Медиана, а не среднее, — выборка крошечная, и один силач её перекашивает.
    * Если известных нет вообще, ноль безвреден: сравнивать всё равно не с чем.
    */
-  const known = rows.map((r) => r.level).filter((l): l is NonNullable<typeof l> => l !== null).map(Number)
+  const known = rows.map((r) => r.level).filter((l) => l !== null).map(Number)
   const typical = known.length > 0 ? median(known) : 0
   const levelOf = (l: number | null) => l ?? typical
 
   const side = [0, 1].map((t) => {
     const mine = rows.filter((r) => r.team === t)
-    return { sum: mine.reduce((a, r) => a + levelOf(r.level === null ? null : Number(r.level)), 0), count: mine.length }
+    return {
+      sum:   mine.reduce((a, r) => a + levelOf(r.level === null ? null : Number(r.level)), 0),
+      count: mine.length,
+    }
   })
 
-  // Куда бы ни попал человек, он делает свою команду тяжелее ровно на свой уровень. Значит
-  // выбор минимизирующий перекос — это выбор команды с меньшей суммой; считаем явно, чтобы
-  // правило читалось как правило, а не как следствие.
-  const mySide = levelOf(level)
-  const gapIfBlue = Math.abs((side[0].sum + mySide) - side[1].sum)
-  const gapIfRed  = Math.abs(side[0].sum - (side[1].sum + mySide))
-
-  let team: number
-  if (gapIfBlue !== gapIfRed) {
-    team = gapIfBlue < gapIfRed ? 0 : 1
-  } else if (side[0].count !== side[1].count) {
-    // Силы равны — выравниваем по числу людей, иначе новички соберутся в одной команде.
-    team = side[0].count < side[1].count ? 0 : 1
-  } else {
-    team = hashPick(exerciseId, userId)
-  }
-
-  await tx.weeklyTeam.create({ data: { userId, exerciseId, weekKey: week, team, level } })
-  return { team, level, assigned: true }
+  const team = pickTeam(scope, side, levelOf(level), exerciseId, userId)
+  await tx.weeklyTeam.create({ data: { userId, exerciseId, weekKey: week, scope, team, level } })
+  return team
 }
 
-/** Команды всех участников недели — для таблиц зачёта. */
-export async function teamsForWeek(prisma: PrismaClient, exerciseId: number, week: string) {
-  const rows = await prisma.weeklyTeam.findMany({ where: { exerciseId, weekKey: week } })
+/**
+ * Назначает участнику команды на неделю — по одной в каждом зачёте.
+ *
+ * Вызывать внутри транзакции: без сериализации две одновременные первые отправки увидят
+ * одинаковые суммы и уедут в одну команду.
+ *
+ * В «Прогресс» человек попадает не сразу: пока прошлых недель нет, прироста у него быть не
+ * может, и место в той таблице ему нечем занять. Появится на следующей неделе — вместе с
+ * первым настоящим приростом.
+ */
+export async function ensureWeeklyTeams(
+  tx: Tx,
+  userId: number,
+  exerciseId: number,
+  week: string,
+): Promise<{ absolute: number; progress: number | null; level: number | null }> {
+  const existing = await tx.weeklyTeam.findMany({ where: { userId, exerciseId, weekKey: week } })
+  const found = (scope: TeamScope) => existing.find((r) => r.scope === scope)
+
+  const level = existing.length > 0
+    ? (existing[0].level === null ? null : Number(existing[0].level))
+    : await levelBeforeWeek(tx, userId, exerciseId, week)
+
+  const absolute = found('ABSOLUTE')?.team
+    ?? await assignScope(tx, userId, exerciseId, week, 'ABSOLUTE', level)
+
+  const progress = found('PROGRESS')?.team
+    ?? (level === null ? null : await assignScope(tx, userId, exerciseId, week, 'PROGRESS', level))
+
+  return { absolute, progress: progress ?? null, level }
+}
+
+/** Команды всех участников недели в одном зачёте — для таблиц. */
+export async function teamsForWeek(
+  prisma: PrismaClient,
+  exerciseId: number,
+  week: string,
+  scope: TeamScope = 'ABSOLUTE',
+) {
+  const rows = await prisma.weeklyTeam.findMany({ where: { exerciseId, weekKey: week, scope } })
   return new Map(rows.map((r) => [r.userId, { team: r.team, level: r.level === null ? null : Number(r.level) }]))
 }

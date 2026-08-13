@@ -624,8 +624,11 @@ export interface WeeklyStandings {
     isCurrent: boolean
   }
   absolute: WeeklyEntry[]
+  /** Только те, у кого есть прошлые недели: в первую неделю прироста не существует. */
   progress: WeeklyEntry[]
-  /** Выступали на этой неделе, но уровень ещё не определён — прироста у них пока нет. */
+  /** Команды «Абсолюта». */
   teams: TeamStanding[]
+  /** Команды «Прогресса» — состав другой, и это намеренно. */
+  progressTeams: TeamStanding[]
   clubs: ClubStanding[]
 }

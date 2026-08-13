@@ -5,7 +5,7 @@ import { sendOk, sendCreated, sendNoContent } from '../../common/http/reply.js'
 import { writeAudit } from '../../common/audit.js'
 import { saveAndConvertVideo, getVideoUrl, deleteVideo } from '../../services/video.service.js'
 import { weekEndsAt, weekKey, weekRange } from '../../services/week.service.js'
-import { ensureWeeklyTeam } from '../../services/weeklyTeam.service.js'
+import { ensureWeeklyTeams } from '../../services/weeklyTeam.service.js'
 import { reconcileAwardsSince } from '../../services/weeklyAwards.service.js'
 
 /**
@@ -164,9 +164,11 @@ export async function createMyWorkoutSet(this: FastifyInstance, request: Fastify
     // и уедут в одну команду.
     const week = weekKey(performedOn)
     const assignment = await this.prisma.$transaction((tx) =>
-      ensureWeeklyTeam(tx, payload.sub, exerciseId, week))
+      ensureWeeklyTeams(tx, payload.sub, exerciseId, week))
 
-    return sendCreated(reply, { ...toDto(saved), week, team: assignment.team })
+    // Команда «Абсолюта» — та, что показывается сразу: она есть у всех с первого подхода.
+    // В «Прогресс» человек попадает со второй недели, когда появляется с чем сравнивать.
+    return sendCreated(reply, { ...toDto(saved), week, team: assignment.absolute })
   } catch (err) {
     // Подход без видео существовать не должен — откатываем запись.
     await this.prisma.workoutSet.delete({ where: { id: created.id } }).catch(() => {})
