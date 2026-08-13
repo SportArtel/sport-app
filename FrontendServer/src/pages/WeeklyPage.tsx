@@ -6,7 +6,7 @@ import { api } from '@/lib/api'
 import { useAuth } from '@/context/AuthContext'
 import WeekDeadline from '@/components/WeekDeadline'
 import VideoModal from '@/components/VideoModal'
-import type { Exercise, PaginatedResponse, WeeklyStandings, WeeklyEntry, ClubStanding, TeamStanding } from '@/types'
+import type { Exercise, PaginatedResponse, WeeklyStandings, WeeklyEntry, ClubStanding, TeamStanding, AssignmentStep } from '@/types'
 import { unitLabel } from '@/types'
 
 /**
@@ -240,6 +240,89 @@ function TeamsScoreboard({ teams, mode, entries, unit }: {
   )
 }
 
+/**
+ * Как собрались команды.
+ *
+ * Автоматическое деление — единственное на странице, чего человек не выбирал сам, и потому
+ * единственное, что вызывает вопрос «почему я здесь». Показываем расчёт по шагам: кто пришёл,
+ * каким числом его посчитали, что было на весах в тот момент и какое правило решило.
+ *
+ * Числа тут — оценки силы, а не результаты. Их легко перепутать, поэтому результат недели
+ * в этой таблице не показывается вовсе: он рядом, в основной.
+ */
+function AssignmentLog({ steps, teams, unit }: {
+  steps: AssignmentStep[]; teams: TeamStanding[]; unit: string
+}) {
+  const [open, setOpen] = useState(false)
+  if (steps.length === 0) return null
+
+  const name = (t: number) => teams[t]?.name ?? (t === 0 ? 'Синие' : 'Красные')
+  const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2))
+  const source: Record<AssignmentStep['estimateFrom'], string> = {
+    history: 'уровень по прошлым неделям',
+    result:  'выступает впервые — считаем по его результату этой недели',
+    median:  'выступает впервые и результата ещё нет — считаем как среднего из уже назначенных',
+  }
+  const why: Record<AssignmentStep['reason'], string> = {
+    gap:   'перекос сил меньше',
+    count: 'силы поровну — выровняли по числу людей',
+    hash:  'разницы нет — решил жребий',
+  }
+  const mismatch = steps.some((s) => !s.matchesStored)
+
+  return (
+    <div className="mt-1.5">
+      <button type="button" onClick={() => setOpen((v) => !v)}
+              className="text-xs text-primary-600 hover:underline">
+        {open ? 'Скрыть, как собрались команды' : 'Как собрались команды'}
+      </button>
+
+      {open && (
+        <div className="mt-2 rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-xs text-neutral-700 space-y-2.5">
+          <p>
+            Команду назначают в момент первого подхода недели, и дальше она не меняется —
+            иначе можно было бы перебежать к тем, кто выигрывает. Каждый следующий участник
+            уходит туда, где после его прихода разница сил окажется меньше.
+          </p>
+
+          <ol className="space-y-2">
+            {steps.map((s, i) => (
+              <li key={s.userId} className="border-t border-neutral-200 pt-2 first:border-0 first:pt-0">
+                <div className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="text-neutral-400 tabular-nums">{i + 1}.</span>
+                  <span className="font-medium text-neutral-900">{s.displayName}</span>
+                  <span className={s.team === 0 ? 'text-blue-700' : 'text-red-700'}>
+                    → {name(s.team)}
+                  </span>
+                </div>
+                <div className="mt-0.5 text-neutral-600">
+                  Считаем за <b>{fmt(s.estimate)}</b> {unit} — {source[s.estimateFrom]}.
+                </div>
+                <div className="text-neutral-600">
+                  {i === 0
+                    ? 'Пришёл первым — сравнивать не с кем.'
+                    : <>
+                        На весах было: {name(0)} {fmt(s.sumBefore[0])} ({s.countBefore[0]} чел.),{' '}
+                        {name(1)} {fmt(s.sumBefore[1])} ({s.countBefore[1]} чел.). {why[s.reason]}.
+                      </>}
+                </div>
+              </li>
+            ))}
+          </ol>
+
+          {mismatch && (
+            <p className="text-amber-700">
+              Часть шагов не сходится с записанным составом: правила менялись уже после
+              деления, и пересчёт сегодня дал бы другой ответ. Команды при этом остаются
+              теми, что были назначены.
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function ClubsTable({ rows }: { rows: ClubStanding[] }) {
   if (rows.length === 0) {
     return (
@@ -386,6 +469,14 @@ export default function WeeklyPage() {
               teams={tab === 'absolute' ? data.teams : data.progressTeams}
               mode={tab}
               entries={tab === 'absolute' ? data.absolute : data.progress}
+              unit={unitLabel(data.exercise.measurement)}
+            />
+          )}
+
+          {tab !== 'clubs' && (
+            <AssignmentLog
+              steps={tab === 'absolute' ? data.assignment.absolute : data.assignment.progress}
+              teams={tab === 'absolute' ? data.teams : data.progressTeams}
               unit={unitLabel(data.exercise.measurement)}
             />
           )}

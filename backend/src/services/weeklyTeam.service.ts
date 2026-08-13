@@ -85,13 +85,21 @@ export type TeamScope = 'ABSOLUTE' | 'PROGRESS'
  * а сумма уровней идёт лишь вторым признаком — чтобы силачи не собрались в кучу и таблица
  * не выглядела странно.
  */
+export type PickReason =
+  /** Ушёл туда, где перекос сил окажется меньше. */
+  | 'gap'
+  /** Силы равны — выровняли по числу людей. */
+  | 'count'
+  /** Всё равно куда — решил жребий (детерминированный, по хешу). */
+  | 'hash'
+
 function pickTeam(
   scope: TeamScope,
   side: { sum: number; count: number }[],
   myLevel: number,
   exerciseId: number,
   userId: number,
-): number {
+): { team: number; reason: PickReason } {
   // Ничьи в двух зачётах ломаем по-разному.
   //
   // Иначе составы часто совпадают: правила расходятся не всегда, а при равенстве оба
@@ -101,9 +109,9 @@ function pickTeam(
   const tie = scope === 'PROGRESS' ? hashPick(exerciseId + 7919, userId) : hashPick(exerciseId, userId)
 
   if (scope === 'PROGRESS') {
-    if (side[0].count !== side[1].count) return side[0].count < side[1].count ? 0 : 1
-    if (side[0].sum !== side[1].sum) return side[0].sum < side[1].sum ? 0 : 1
-    return tie
+    if (side[0].count !== side[1].count) return { team: side[0].count < side[1].count ? 0 : 1, reason: 'count' }
+    if (side[0].sum !== side[1].sum) return { team: side[0].sum < side[1].sum ? 0 : 1, reason: 'gap' }
+    return { team: tie, reason: 'hash' }
   }
 
   // Куда бы ни попал человек, он делает свою команду тяжелее ровно на свой уровень. Значит
@@ -111,10 +119,10 @@ function pickTeam(
   // правило читалось как правило, а не как следствие.
   const gapIfBlue = Math.abs((side[0].sum + myLevel) - side[1].sum)
   const gapIfRed  = Math.abs(side[0].sum - (side[1].sum + myLevel))
-  if (gapIfBlue !== gapIfRed) return gapIfBlue < gapIfRed ? 0 : 1
+  if (gapIfBlue !== gapIfRed) return { team: gapIfBlue < gapIfRed ? 0 : 1, reason: 'gap' }
   // Силы равны — выравниваем по числу людей, иначе новички соберутся в одной команде.
-  if (side[0].count !== side[1].count) return side[0].count < side[1].count ? 0 : 1
-  return tie
+  if (side[0].count !== side[1].count) return { team: side[0].count < side[1].count ? 0 : 1, reason: 'count' }
+  return { team: tie, reason: 'hash' }
 }
 
 async function assignScope(
@@ -168,7 +176,7 @@ async function assignScope(
     }
   })
 
-  const team = pickTeam(scope, side, levelOf(userId, level), exerciseId, userId)
+  const { team } = pickTeam(scope, side, levelOf(userId, level), exerciseId, userId)
   await tx.weeklyTeam.create({ data: { userId, exerciseId, weekKey: week, scope, team, level } })
   return team
 }
@@ -215,4 +223,101 @@ export async function teamsForWeek(
 ) {
   const rows = await prisma.weeklyTeam.findMany({ where: { exerciseId, weekKey: week, scope } })
   return new Map(rows.map((r) => [r.userId, { team: r.team, level: r.level === null ? null : Number(r.level) }]))
+}
+
+// ─── Как собрались составы ───────────────────────────────────────────────────
+
+export type AssignmentStep = {
+  userId: number
+  displayName: string
+  /** Уровень по прошлым неделям. null — выступает впервые. */
+  level: number | null
+  /** Каким числом его посчитали при делении. */
+  estimate: number
+  /** Откуда это число: из истории, из результата этой недели или из медианы уже назначенных. */
+  estimateFrom: 'history' | 'result' | 'median'
+  /** Суммы и численность команд ДО его прихода. */
+  sumBefore: [number, number]
+  countBefore: [number, number]
+  team: number
+  reason: PickReason
+  /** Совпал ли пересчёт с тем, что записано. Расхождение — повод не верить объяснению. */
+  matchesStored: boolean
+}
+
+/**
+ * Восстанавливает, как собирался состав: кто пришёл, с каким числом и почему попал именно сюда.
+ *
+ * Не хранится, а проигрывается заново по `weekly_teams`: там есть порядок прихода, уровень на
+ * тот момент и итоговая команда. Решение принимает та же `pickTeam`, что и при настоящем
+ * назначении, поэтому объяснение не может разойтись с правилом — разойтись может только вход,
+ * и на этот случай каждый шаг сверяется с записанной командой.
+ *
+ * Единственная вольность: человеку без уровня подставляется его ПЕРВЫЙ подход недели, а не
+ * лучший. В момент назначения других подходов у него ещё не было, так что это ровно то число,
+ * которым его тогда и посчитали.
+ */
+export async function explainAssignment(
+  prisma: PrismaClient,
+  exerciseId: number,
+  when: Date,
+  scope: TeamScope = 'ABSOLUTE',
+): Promise<AssignmentStep[]> {
+  const week = weekKey(when)
+  const { from, to } = weekRange(when)
+
+  const [rows, sets] = await Promise.all([
+    prisma.weeklyTeam.findMany({
+      where:   { exerciseId, weekKey: week, scope },
+      orderBy: { createdAt: 'asc' },
+      select:  { userId: true, team: true, level: true, user: { select: { fullName: true } } },
+    }),
+    prisma.workoutSet.findMany({
+      where:   { exerciseId, deletedAt: null, performedOn: { gte: from, lte: to } },
+      orderBy: { createdAt: 'asc' },
+      select:  { userId: true, repetitions: true },
+    }),
+  ])
+
+  const firstOfWeek = new Map<number, number>()
+  for (const s of sets) if (!firstOfWeek.has(s.userId)) firstOfWeek.set(s.userId, s.repetitions)
+
+  const steps: AssignmentStep[] = []
+  const placed: { userId: number; team: number; level: number | null; estimate: number }[] = []
+
+  for (const row of rows) {
+    const known = placed.map((p) => p.level).filter((l): l is number => l !== null)
+    const typical = known.length > 0 ? median(known) : 0
+
+    const level = row.level === null ? null : Number(row.level)
+    const fromResult = firstOfWeek.get(row.userId)
+    const estimate = level ?? fromResult ?? typical
+    const estimateFrom: AssignmentStep['estimateFrom'] =
+      level !== null ? 'history' : fromResult !== undefined ? 'result' : 'median'
+
+    const side = [0, 1].map((t) => {
+      const mine = placed.filter((p) => p.team === t)
+      return { sum: mine.reduce((a, p) => a + p.estimate, 0), count: mine.length }
+    })
+
+    const { team, reason } = pickTeam(scope, side, estimate, exerciseId, row.userId)
+
+    steps.push({
+      userId:      row.userId,
+      displayName: row.user.fullName,
+      level,
+      estimate:    round2(estimate),
+      estimateFrom,
+      sumBefore:   [round2(side[0].sum), round2(side[1].sum)],
+      countBefore: [side[0].count, side[1].count],
+      // Показываем ЗАПИСАННУЮ команду, а не пересчитанную: человек видит на экране её.
+      team:          row.team,
+      reason,
+      matchesStored: team === row.team,
+    })
+
+    placed.push({ userId: row.userId, team: row.team, level, estimate })
+  }
+
+  return steps
 }

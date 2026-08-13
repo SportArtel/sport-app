@@ -3,7 +3,8 @@ import { BASELINE_WINDOW, mean, round2 } from './scoring.service.js'
 import { weekEndsAt, weekKey, weekLabel, weekRange } from './week.service.js'
 import { clubsForWeek } from './club.service.js'
 import { weeklyBests as history } from './weeklyHistory.service.js'
-import { TEAM_NAMES, teamsForWeek } from './weeklyTeam.service.js'
+import { TEAM_NAMES, teamsForWeek, explainAssignment } from './weeklyTeam.service.js'
+import type { AssignmentStep } from './weeklyTeam.service.js'
 
 /**
  * Недельный зачёт по упражнению.
@@ -81,6 +82,14 @@ export type WeeklyStandings = {
   teams: TeamStanding[]
   /** Команды «Прогресса» — состав другой, и это намеренно. */
   progressTeams: TeamStanding[]
+  /**
+   * Как собирались составы: кто пришёл, с каким числом и почему попал именно сюда.
+   *
+   * Автоматическое деление — единственное на странице, чего человек не выбирал сам. Показать
+   * его расчёт дешевле, чем каждый раз объяснять, почему восемнадцать повторений оказались
+   * рядом с двадцатью пятью, а не с тринадцатью.
+   */
+  assignment: { absolute: AssignmentStep[]; progress: AssignmentStep[] }
   clubs: ClubStanding[]
 }
 
@@ -156,9 +165,11 @@ export async function getWeeklyStandings(
   // не бывает идеальной, и остаток компенсируется арифметикой.
   // «Прогресс» — СРЕДНИЙ прирост, а не сумма: иначе команда с большим числом зачётных
   // участников выигрывала бы численностью.
-  const [absTeamByUser, progTeamByUser] = await Promise.all([
+  const [absTeamByUser, progTeamByUser, absSteps, progSteps] = await Promise.all([
     teamsForWeek(prisma, exerciseId, key, 'ABSOLUTE'),
     teamsForWeek(prisma, exerciseId, key, 'PROGRESS'),
+    explainAssignment(prisma, exerciseId, when, 'ABSOLUTE'),
+    explainAssignment(prisma, exerciseId, when, 'PROGRESS'),
   ])
   for (const e of entries) e.team = absTeamByUser.get(e.userId)?.team ?? null
 
@@ -275,6 +286,7 @@ export async function getWeeklyStandings(
       .sort((a, b) => b.gain - a.gain || a.displayName.localeCompare(b.displayName)),
     teams,
     progressTeams,
+    assignment: { absolute: absSteps, progress: progSteps },
     clubs,
   }
 }

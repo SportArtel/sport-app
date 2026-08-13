@@ -630,5 +630,25 @@ export interface WeeklyStandings {
   teams: TeamStanding[]
   /** Команды «Прогресса» — состав другой, и это намеренно. */
   progressTeams: TeamStanding[]
+  /** Как собирались составы: кто пришёл, с каким числом и почему попал именно сюда. */
+  assignment: { absolute: AssignmentStep[]; progress: AssignmentStep[] }
   clubs: ClubStanding[]
+}
+
+/** Один шаг автоматического деления на команды. */
+export interface AssignmentStep {
+  userId: number
+  displayName: string
+  /** Уровень по прошлым неделям. null — выступает впервые. */
+  level: number | null
+  /** Каким числом его посчитали при делении. */
+  estimate: number
+  estimateFrom: 'history' | 'result' | 'median'
+  /** Суммы и численность команд ДО его прихода. */
+  sumBefore: [number, number]
+  countBefore: [number, number]
+  team: number
+  /** gap — где перекос меньше, count — по числу людей, hash — жребий. */
+  reason: 'gap' | 'count' | 'hash'
+  matchesStored: boolean
 }
