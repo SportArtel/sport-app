@@ -1,5 +1,5 @@
 import type { PrismaClient, Prisma } from '@prisma/client'
-import { BASELINE_WINDOW, hashPick, mean, round2 } from './scoring.service.js'
+import { BASELINE_WINDOW, hashPick, mean, median, round2 } from './scoring.service.js'
 import { weekKey, weekRange } from './week.service.js'
 
 /**
@@ -87,22 +87,42 @@ export async function ensureWeeklyTeam(
 
   const level = await levelBeforeWeek(tx, userId, exerciseId, week)
 
-  // Суммарная сила уже назначенных. Участники без уровня считаются нулём — они и правда
-  // неизвестной силы, и раскидывать их поровну по счёту важнее, чем по силе.
-  const rows = await tx.weeklyTeam.groupBy({
-    by:    ['team'],
-    where: { exerciseId, weekKey: week },
-    _sum:  { level: true },
-    _count: { _all: true },
-  })
-  const side = [0, 1].map((t) => {
-    const r = rows.find((x) => x.team === t)
-    return { sum: r?._sum.level === undefined || r?._sum.level === null ? 0 : Number(r._sum.level), count: r?._count._all ?? 0 }
+  const rows = await tx.weeklyTeam.findMany({
+    where:  { exerciseId, weekKey: week },
+    select: { team: true, level: true },
   })
 
+  /**
+   * За кого считать человека, о котором мы ещё ничего не знаем.
+   *
+   * Раньше он шёл нулём, и это ломало балансировку в очевидную сторону: команда с новичком
+   * выглядела слабой, и следующий сильный участник уходил туда же. Ровно так и вышло в
+   * неделю 2026-W33 — синие собрали 31, 25 и 15 против 17 и 16 у красных, потому что Сергей
+   * числился нулём и «облегчал» свою команду на всю свою силу.
+   *
+   * Берём медиану уровней тех, кто уже назначен на эту неделю: «неизвестный — вероятно,
+   * обычный». Медиана, а не среднее, — выборка крошечная, и один силач её перекашивает.
+   * Если известных нет вообще, ноль безвреден: сравнивать всё равно не с чем.
+   */
+  const known = rows.map((r) => r.level).filter((l): l is NonNullable<typeof l> => l !== null).map(Number)
+  const typical = known.length > 0 ? median(known) : 0
+  const levelOf = (l: number | null) => l ?? typical
+
+  const side = [0, 1].map((t) => {
+    const mine = rows.filter((r) => r.team === t)
+    return { sum: mine.reduce((a, r) => a + levelOf(r.level === null ? null : Number(r.level)), 0), count: mine.length }
+  })
+
+  // Куда бы ни попал человек, он делает свою команду тяжелее ровно на свой уровень. Значит
+  // выбор минимизирующий перекос — это выбор команды с меньшей суммой; считаем явно, чтобы
+  // правило читалось как правило, а не как следствие.
+  const mySide = levelOf(level)
+  const gapIfBlue = Math.abs((side[0].sum + mySide) - side[1].sum)
+  const gapIfRed  = Math.abs(side[0].sum - (side[1].sum + mySide))
+
   let team: number
-  if (side[0].sum !== side[1].sum) {
-    team = side[0].sum < side[1].sum ? 0 : 1
+  if (gapIfBlue !== gapIfRed) {
+    team = gapIfBlue < gapIfRed ? 0 : 1
   } else if (side[0].count !== side[1].count) {
     // Силы равны — выравниваем по числу людей, иначе новички соберутся в одной команде.
     team = side[0].count < side[1].count ? 0 : 1

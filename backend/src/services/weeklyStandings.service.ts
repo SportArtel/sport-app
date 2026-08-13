@@ -67,7 +67,7 @@ export type ClubStanding = {
   avgGain: number
   /** Лучший результат клуба за неделю — справочно. */
   best: number
-  /** Сколько участников клуба выступало на этой неделе. */
+  /** Сколько участников клуба идёт в счёт прогресса: у остальных первая неделя. */
   counted: number
 }
 
@@ -168,8 +168,8 @@ export async function getWeeklyStandings(
    * равен (свой результат − своё ожидание) одной команды минус то же самое у другой, так что
    * человек, у которого эти два числа совпали, добавляет к перевесу ровно ноль.
    *
-   * Балансировку составов это не касается: там людей делят ДО того, как они что-то показали,
-   * и ноль за неизвестную силу там осмыслен — см. `ensureWeeklyTeam`.
+   * Балансировка составов решает ту же задачу своим способом: там человек ещё ничего не
+   * показал, поэтому неизвестному приписывается медиана уже назначенных — см. `ensureWeeklyTeam`.
    *
    * Уровень берём тот же, что показан человеку в таблице, а не снимок из `weekly_teams`.
    * Снимок хранит, по чему делили составы в понедельник, — это запись о прошлом, и она
@@ -177,11 +177,24 @@ export async function getWeeklyStandings(
    * показанным другим, необъяснима: именно на этом расхождении и вскрылось, что турнирная
    * история в снимок не попадала вовсе.
    */
-  const expectedOf = (e: WeeklyEntry) => e.level ?? e.best
+  const expectedOf = (e: WeeklyEntry) => e.level
+
+  /**
+   * В счёт прогресса идут только те, кому есть с чем сравнивать.
+   *
+   * У человека в его первую неделю прирост равен нулю по построению — не потому, что он
+   * стоял на месте, а потому, что сравнивать не с чем. Средний прирост команды такой ноль
+   * тянет вниз, то есть получить новичка в состав означало бы штраф в «Прогрессе». Это
+   * ровно наоборот тому, ради чего таблица заведена.
+   *
+   * В таблице он при этом виден, с пометкой «первая неделя», и в «Абсолюте» участвует
+   * полностью: там его результат — такой же результат, как у всех.
+   */
+  const comparable = (e: WeeklyEntry) => e.weeksCounted > 0
 
   const teamAgg = [0, 1].map((t) => {
     const mine = entries.filter((e) => e.team === t)
-    const gains = mine.map((e) => e.gain).filter((g): g is number => g !== null)
+    const gains = mine.filter(comparable).map((e) => e.gain)
     return {
       team:     t,
       name:     TEAM_NAMES[t],
@@ -211,7 +224,7 @@ export async function getWeeklyStandings(
     const row = clubAgg.get(club.id) ?? { name: club.name, gains: [], members: 0, best: 0 }
     row.members += 1
     row.best = Math.max(row.best, e.best)
-    if (e.gain !== null) row.gains.push(e.gain)
+    if (comparable(e)) row.gains.push(e.gain)
     clubAgg.set(club.id, row)
   }
   const clubs: ClubStanding[] = [...clubAgg.entries()]
@@ -223,7 +236,7 @@ export async function getWeeklyStandings(
       best:    v.best,
       avgGain: v.gains.length ? round2(mean(v.gains)) : 0,
     }))
-    // Клубы, где ещё никто не прошёл калибровку, показываем внизу: сравнивать их не с чем.
+    // Клубы, где ещё не с кем сравнивать, показываем внизу.
     .sort((a, b) => (b.counted > 0 ? 1 : 0) - (a.counted > 0 ? 1 : 0) || b.avgGain - a.avgGain)
 
   return {

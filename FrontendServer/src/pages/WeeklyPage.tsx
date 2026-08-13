@@ -20,9 +20,12 @@ function Row({ e, mode, meId, side, onPlay }: {
   e: WeeklyEntry; mode: 'absolute' | 'progress'; meId?: number; side: 'left' | 'right'
   onPlay: (e: WeeklyEntry) => void
 }) {
+  const firstWeek = e.weeksCounted === 0
   const value = mode === 'absolute'
     ? String(e.best)
-    : e.gain > 0 ? `+${e.gain.toFixed(2)}` : e.gain.toFixed(2)
+    // В первую неделю прирост нулевой по построению, и в счёт команды он не идёт: показываем
+    // прочерк, иначе ноль читается как «стоял на месте».
+    : firstWeek ? '—' : e.gain > 0 ? `+${e.gain.toFixed(2)}` : e.gain.toFixed(2)
   const tone = side === 'left' ? 'text-blue-700' : 'text-red-700'
   // Результат кликабелен, когда есть видео: цифра в таблице должна проверяться на месте,
   // иначе за ней приходится идти в ленту и искать нужный подход глазами.
@@ -42,7 +45,9 @@ function Row({ e, mode, meId, side, onPlay }: {
       <div className="text-xs text-neutral-500">
         {mode === 'absolute'
           ? `подходов ${e.sets}`
-          : `уровень ${e.level.toFixed(2)}${e.weeksCounted === 0 ? ' · первая неделя' : ''}`}
+          : firstWeek
+            ? `первая неделя · ${e.best} — с чем сравнивать, появится на следующей`
+            : `уровень ${e.level.toFixed(2)}`}
       </div>
     </div>
   )
