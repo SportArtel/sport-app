@@ -28,7 +28,7 @@ export interface UserProfile {
   createdAt: string
 }
 
-export type AchievementCategory = 'ABSOLUTE' | 'PROGRESS' | 'TEAM' | 'CLUB'
+export type AchievementCategory = 'ABSOLUTE' | 'PROGRESS' | 'TEAM' | 'TEAM_PROGRESS' | 'CLUB'
 
 export interface PublicUserProfile {
   id: number

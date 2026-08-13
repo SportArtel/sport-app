@@ -245,8 +245,11 @@ export default function ProfilePage() {
     achievementList.filter((a) => a.type === type && (!category || (a.category ?? 'ABSOLUTE') === category)).length
   const absolute = { gold: count('GOLD', 'ABSOLUTE'), silver: count('SILVER', 'ABSOLUTE'), bronze: count('BRONZE', 'ABSOLUTE') }
   const progress = { gold: count('GOLD', 'PROGRESS'), silver: count('SILVER', 'PROGRESS'), bronze: count('BRONZE', 'PROGRESS') }
-  const teamCup = count('TEAM_CUP')
-  const clubCup = count('CLUB_CUP')
+  // Кубков два: за «Абсолют» и за «Прогресс». Складывать их в одно число значит потерять
+  // разницу между «наша команда подтянулась больше всех» и «наша команда больше всех прибавила».
+  const teamCup = count('TEAM_CUP', 'TEAM')
+  const teamCupProgress = count('TEAM_CUP', 'TEAM_PROGRESS')
+  const clubCup = count('CLUB_CUP', 'CLUB')
   const hasAwards = achievementList.length > 0
 
   return (
@@ -354,16 +357,21 @@ export default function ProfilePage() {
 
             <div>
               <div className="text-sm font-medium text-neutral-900 mb-2">Кубки</div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-3 gap-3">
                 <div className="flex flex-col items-center gap-1 py-3 rounded-xl bg-neutral-50 border border-neutral-100">
                   <span className="text-2xl sm:text-3xl">🏆</span>
                   <span className="text-lg font-bold text-neutral-900 tabular-nums">{teamCup}</span>
-                  <span className="text-xs text-neutral-500">Команда недели</span>
+                  <span className="text-xs text-neutral-500 text-center">Команда · абсолют</span>
+                </div>
+                <div className="flex flex-col items-center gap-1 py-3 rounded-xl bg-neutral-50 border border-neutral-100">
+                  <span className="text-2xl sm:text-3xl">🥇</span>
+                  <span className="text-lg font-bold text-neutral-900 tabular-nums">{teamCupProgress}</span>
+                  <span className="text-xs text-neutral-500 text-center">Команда · прогресс</span>
                 </div>
                 <div className="flex flex-col items-center gap-1 py-3 rounded-xl bg-neutral-50 border border-neutral-100">
                   <span className="text-2xl sm:text-3xl">🎖</span>
                   <span className="text-lg font-bold text-neutral-900 tabular-nums">{clubCup}</span>
-                  <span className="text-xs text-neutral-500">Клуб</span>
+                  <span className="text-xs text-neutral-500 text-center">Клуб</span>
                 </div>
               </div>
             </div>
