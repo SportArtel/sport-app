@@ -24,8 +24,9 @@ type Tx = PrismaClient | Prisma.TransactionClient
  * Считается строго по неделям ДО текущей: возьми текущую, и человек балансировался бы
  * по результату, которого ещё не показал.
  */
-export async function levelBeforeWeek(tx: Tx, userId: number, exerciseId: number, week: string): Promise<number | null> {
-  const { from } = weekRange(new Date())
+export async function levelBeforeWeek(tx: Tx, userId: number, exerciseId: number, when: Date): Promise<number | null> {
+  const week = weekKey(when)
+  const { from } = weekRange(when)
 
   // Турнирные результаты идут в уровень наравне с подходами.
   //
@@ -120,40 +121,54 @@ async function assignScope(
   tx: Tx,
   userId: number,
   exerciseId: number,
-  week: string,
+  when: Date,
   scope: TeamScope,
   level: number | null,
 ): Promise<number> {
-  const rows = await tx.weeklyTeam.findMany({
-    where:  { exerciseId, weekKey: week, scope },
-    select: { team: true, level: true },
-  })
+  const week = weekKey(when)
+  const { from, to } = weekRange(when)
+
+  const [rows, thisWeek] = await Promise.all([
+    tx.weeklyTeam.findMany({
+      where:  { exerciseId, weekKey: week, scope },
+      select: { userId: true, team: true, level: true },
+    }),
+    tx.workoutSet.groupBy({
+      by:    ['userId'],
+      where: { exerciseId, deletedAt: null, performedOn: { gte: from, lte: to } },
+      _max:  { repetitions: true },
+    }),
+  ])
+  const bestThisWeek = new Map(thisWeek.map((r) => [r.userId, r._max.repetitions ?? 0]))
 
   /**
-   * За кого считать человека, о котором мы ещё ничего не знаем.
+   * За кого считать человека, у которого уровня ещё нет.
    *
-   * Раньше он шёл нулём, и это ломало балансировку в очевидную сторону: команда с новичком
-   * выглядела слабой, и следующий сильный участник уходил туда же. Ровно так и вышло в
-   * неделю 2026-W33 — синие собрали 31, 25 и 15 против 17 и 16 у красных, потому что Сергей
-   * числился нулём и «облегчал» свою команду на всю свою силу.
+   * Сначала — по его результату этой недели. Он к этому моменту уже есть: в команду человека
+   * определяют при первом подходе, то есть подход уже записан. И это ровно то число, которым
+   * его посчитает фора, — а раз оценка одна и та же, балансировка и зачёт не спорят.
    *
-   * Берём медиану уровней тех, кто уже назначен на эту неделю: «неизвестный — вероятно,
-   * обычный». Медиана, а не среднее, — выборка крошечная, и один силач её перекашивает.
-   * Если известных нет вообще, ноль безвреден: сравнивать всё равно не с чем.
+   * Так было не всегда, и спор выходил дорогой. 13 августа на брусьях у обоих уже назначенных
+   * уровня не было, медиана пустого множества дала ноль, обе команды «весили» ноль, вышла
+   * ничья — и третьего участника бросило в синие монеткой. Фора после этого посчиталась по
+   * настоящим результатам и составила 34 повторения.
+   *
+   * Медиана уже назначенных остаётся запасным ответом — на случай, когда результата почему-то
+   * нет вовсе. Ноль последним: сравнивать тогда всё равно не с чем.
    */
   const known = rows.map((r) => r.level).filter((l) => l !== null).map(Number)
   const typical = known.length > 0 ? median(known) : 0
-  const levelOf = (l: number | null) => l ?? typical
+  const levelOf = (id: number, l: number | null) => l ?? bestThisWeek.get(id) ?? typical
 
   const side = [0, 1].map((t) => {
     const mine = rows.filter((r) => r.team === t)
     return {
-      sum:   mine.reduce((a, r) => a + levelOf(r.level === null ? null : Number(r.level)), 0),
+      sum:   mine.reduce((a, r) => a + levelOf(r.userId, r.level === null ? null : Number(r.level)), 0),
       count: mine.length,
     }
   })
 
-  const team = pickTeam(scope, side, levelOf(level), exerciseId, userId)
+  const team = pickTeam(scope, side, levelOf(userId, level), exerciseId, userId)
   await tx.weeklyTeam.create({ data: { userId, exerciseId, weekKey: week, scope, team, level } })
   return team
 }
@@ -172,20 +187,21 @@ export async function ensureWeeklyTeams(
   tx: Tx,
   userId: number,
   exerciseId: number,
-  week: string,
+  when: Date,
 ): Promise<{ absolute: number; progress: number | null; level: number | null }> {
+  const week = weekKey(when)
   const existing = await tx.weeklyTeam.findMany({ where: { userId, exerciseId, weekKey: week } })
   const found = (scope: TeamScope) => existing.find((r) => r.scope === scope)
 
   const level = existing.length > 0
     ? (existing[0].level === null ? null : Number(existing[0].level))
-    : await levelBeforeWeek(tx, userId, exerciseId, week)
+    : await levelBeforeWeek(tx, userId, exerciseId, when)
 
   const absolute = found('ABSOLUTE')?.team
-    ?? await assignScope(tx, userId, exerciseId, week, 'ABSOLUTE', level)
+    ?? await assignScope(tx, userId, exerciseId, when, 'ABSOLUTE', level)
 
   const progress = found('PROGRESS')?.team
-    ?? (level === null ? null : await assignScope(tx, userId, exerciseId, week, 'PROGRESS', level))
+    ?? (level === null ? null : await assignScope(tx, userId, exerciseId, when, 'PROGRESS', level))
 
   return { absolute, progress: progress ?? null, level }
 }

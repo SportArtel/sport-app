@@ -164,7 +164,7 @@ export async function createMyWorkoutSet(this: FastifyInstance, request: Fastify
     // и уедут в одну команду.
     const week = weekKey(performedOn)
     const assignment = await this.prisma.$transaction((tx) =>
-      ensureWeeklyTeams(tx, payload.sub, exerciseId, week))
+      ensureWeeklyTeams(tx, payload.sub, exerciseId, performedOn))
 
     // Команда «Абсолюта» — та, что показывается сразу: она есть у всех с первого подхода.
     // В «Прогресс» человек попадает со второй недели, когда появляется с чем сравнивать.

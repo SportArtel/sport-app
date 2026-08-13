@@ -78,7 +78,7 @@ async function main() {
 
     console.log('  стало:')
     for (const p of people) {
-      const r = await prisma.$transaction((tx) => ensureWeeklyTeams(tx, p.userId, exerciseId, week))
+      const r = await prisma.$transaction((tx) => ensureWeeklyTeams(tx, p.userId, exerciseId, from))
       console.log(
         `    ${p.name.padEnd(20)} абсолют ${TEAM_NAMES[r.absolute]}, ` +
         `прогресс ${r.progress === null ? 'не участвует' : TEAM_NAMES[r.progress]} ` +
