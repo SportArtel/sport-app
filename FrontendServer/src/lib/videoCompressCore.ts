@@ -33,6 +33,11 @@ export type CompressStartInfo = {
   /** С каким битрейтом пишем: на длинных роликах он ниже потолка. */
   bitrate: number
   path: 'fast' | 'realtime'
+  /**
+   * Как кадры попадают в запись на запасном пути: подаём сами или браузер опрашивает канву.
+   * В логе нужно, чтобы видеть, на каких телефонах ручная подача не работает.
+   */
+  capture?: 'manual' | 'auto'
 }
 
 export type CompressOptions = {
@@ -167,6 +172,68 @@ export function probeVideoFile(file: File): Promise<VideoProbe | null> {
         : null)
     }
     video.onerror = () => done(null)
+    video.src = url
+  })
+}
+
+/**
+ * Дольше этого картинку не ждём. Файл лежит в памяти, и первый кадр из него телефон достаёт
+ * за доли секунды; запас здесь на медленный аппарат, а не на сомнительный файл.
+ */
+const PICTURE_CHECK_TIMEOUT_MS = 4_000
+
+/**
+ * Показывает ли файл картинку.
+ *
+ * Именно картинку, а не объявленную видеодорожку — это разные вещи, и разница стоила нам
+ * подхода №31. MediaRecorder пишет заголовок дорожки в момент старта записи, ещё до первого
+ * кадра. Если кадры потом так и не пришли, в файле остаётся дорожка, о которой и `videoWidth`,
+ * и ffprobe рапортуют «vp8, 1080×1920», — а смотреть там нечего.
+ *
+ * Поэтому спрашиваем не контейнер, а декодер: requestVideoFrameCallback зовётся, только когда
+ * настоящий кадр отдан на отрисовку. Нет кадров — не позовётся, и мы уйдём по таймауту.
+ * Там, где его нет, остаётся прежняя проверка по заголовку: она слабее, но хуже, чем было,
+ * от неё не станет.
+ */
+export function hasPicture(blob: Blob): Promise<boolean> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(blob)
+    const video = document.createElement('video') as HTMLVideoElement & {
+      requestVideoFrameCallback?: (cb: () => void) => number
+    }
+    let timer: ReturnType<typeof setTimeout> | null = null
+    // Свёрнутую вкладку браузер придерживает вместе с воспроизведением, и кадра можно не
+    // дождаться у совершенно исправного ролика. Это «не знаю», а не «картинки нет»: молча
+    // забраковать хорошее сжатие дороже, чем пропустить — на сервере стоит та же проверка.
+    let undecidable = document.hidden
+    const onHidden = () => { if (document.hidden) undecidable = true }
+    document.addEventListener('visibilitychange', onHidden)
+
+    const done = (result: boolean) => {
+      if (timer) clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onHidden)
+      video.onerror = null
+      video.onloadeddata = null
+      video.pause()
+      URL.revokeObjectURL(url)
+      video.removeAttribute('src')
+      resolve(result)
+    }
+
+    timer = setTimeout(() => done(undecidable), PICTURE_CHECK_TIMEOUT_MS)
+    // Без звука и без показа: проверка идёт в стороне от интерфейса, а беззвучное
+    // воспроизведение разрешено без жеста человека — иначе кадры никуда не поедут.
+    video.muted = true
+    video.playsInline = true
+    video.preload = 'auto'
+    video.onerror = () => done(false)
+
+    if (typeof video.requestVideoFrameCallback === 'function') {
+      video.requestVideoFrameCallback(() => done(true))
+      video.onloadeddata = () => { video.play().catch(() => {}) }
+    } else {
+      video.onloadeddata = () => done(video.videoWidth > 0)
+    }
     video.src = url
   })
 }

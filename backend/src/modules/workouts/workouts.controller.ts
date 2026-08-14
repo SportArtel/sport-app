@@ -3,7 +3,7 @@ import type { WorkoutSet } from '@prisma/client'
 import { Errors } from '../../common/http/errors.js'
 import { sendOk, sendCreated, sendNoContent } from '../../common/http/reply.js'
 import { writeAudit } from '../../common/audit.js'
-import { saveAndConvertVideo, getVideoUrl, deleteVideo } from '../../services/video.service.js'
+import { saveAndConvertVideo, getVideoUrl, deleteVideo, VideoTrackLostError } from '../../services/video.service.js'
 import { weekEndsAt, weekKey, weekRange } from '../../services/week.service.js'
 import { ensureWeeklyTeams } from '../../services/weeklyTeam.service.js'
 import { reconcileAwardsSince } from '../../services/weeklyAwards.service.js'
@@ -179,6 +179,17 @@ export async function createMyWorkoutSet(this: FastifyInstance, request: Fastify
     await this.prisma.workoutSet.delete({ where: { id: created.id } }).catch(() => {})
     if (err instanceof Error && err.message === 'FILE_TOO_LARGE') {
       return reply.status(413).send({ status: 413, code: 'FILE_TOO_LARGE', detail: 'Видео больше 500 МБ' })
+    }
+    // Картинки в ролике нет. Отправлять человека «попробовать ещё раз» тем же путём бессмысленно:
+    // сжатие в его браузере потеряет кадры и во второй раз. Поэтому говорим, что делать иначе.
+    if (err instanceof VideoTrackLostError) {
+      request.log.error({ workoutSetId: created.id, inputFrames: err.inputFrames },
+        'Workout video arrived without picture')
+      return reply.status(422).send({
+        status: 422, code: 'VIDEO_TRACK_LOST',
+        detail: 'В отправленном ролике не оказалось изображения — сжатие в браузере потеряло кадры. ' +
+                'Выберите видео заново: сжатие пропустит шаг, на котором это происходит.',
+      })
     }
     request.log.error(err, 'Workout video upload failed')
     return reply.status(500).send({ status: 500, code: 'UPLOAD_FAILED', detail: 'Не удалось обработать видео' })

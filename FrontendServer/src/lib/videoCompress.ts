@@ -24,6 +24,7 @@ import {
   bitrateFor,
   CANCELLED,
   evenSize,
+  hasPicture,
   QUALITY_LADDER,
   type CompressOptions,
   type CompressResult,
@@ -84,6 +85,44 @@ function canCompressRealtime(): boolean {
 }
 
 /**
+ * Что умеет браузер, из которого прямо сейчас отправляют.
+ *
+ * Пишется в лог до начала сжатия, и это не «на всякий случай». Разбирая подход №31, мы вывели
+ * отсутствие WebCodecs косвенно — по тому, какого события в логе НЕ было. Вывод оказался верным,
+ * но так узнавать про чужой телефон нельзя: следующая догадка будет неверной, а отличить её от
+ * верной будет нечем. Здесь всё то же самое сказано прямо, и марку телефона знать не нужно.
+ */
+export function describeVideoSupport(): Record<string, string | boolean> {
+  let requestFrame = false
+  try {
+    const canvas = document.createElement('canvas')
+    canvas.width = 2
+    canvas.height = 2
+    const probe = canvas.captureStream(0)
+    const track = probe.getVideoTracks()[0] as (MediaStreamTrack & { requestFrame?: () => void }) | undefined
+    requestFrame = typeof track?.requestFrame === 'function'
+    for (const t of probe.getTracks()) t.stop()
+  } catch {
+    // Не поддерживается — так и запишем.
+  }
+
+  return {
+    webCodecsEncoder: typeof VideoEncoder !== 'undefined',
+    webCodecsDecoder: typeof VideoDecoder !== 'undefined',
+    mediaRecorder:    typeof MediaRecorder !== 'undefined',
+    captureStream:    canCompressRealtime(),
+    // Метод есть — ещё не значит, что кадры дойдут: у Firefox на Android он есть и не работает.
+    // Отвечает на это разведка перед сжатием, а здесь видно, с чего она начинала.
+    requestFrame,
+    frameCallback:    typeof HTMLVideoElement !== 'undefined'
+                      && 'requestVideoFrameCallback' in HTMLVideoElement.prototype,
+    wakeLock:         'wakeLock' in navigator,
+    mime:             pickMimeType() ?? 'нет',
+    willTake:         canCompressFast() ? 'fast' : canCompressRealtime() ? 'realtime' : 'без сжатия',
+  }
+}
+
+/**
  * Точка входа: сначала пробуем быстро, при неудаче — медленно, но верно.
  *
  * Провал быстрого пути не должен стоить человеку возможности записать подход, поэтому он не
@@ -139,6 +178,70 @@ function extensionFor(mimeType: string): string {
   return mimeType.startsWith('video/mp4') ? 'mp4' : 'webm'
 }
 
+/** Кадров на разведку и пауза между ними: хватает, чтобы кодировщик выдал первый кадр. */
+const PROBE_FRAMES = 4
+const PROBE_FRAME_GAP_MS = 40
+
+/**
+ * Доходят ли до записи кадры, поданные вручную.
+ *
+ * Наличие `requestFrame` у дорожки ничего не гарантирует. В Firefox на Android метод есть,
+ * вызывается без ошибок и не отдаёт в запись ни одного кадра: подход №31 уехал на сервер
+ * файлом в 246 КБ, где 29 секунд звука и пустая дорожка vp8. Проверка «есть ли метод» это
+ * пропустила, потому что метод был.
+ *
+ * Поэтому не спрашиваем, а пробуем: пишем несколько кадров на выброс и смотрим, появилась ли
+ * в них картинка. Четверть секунды на разведку окупается — иначе цена ошибки равна длине
+ * ролика, и узнаётся она только в конце.
+ */
+async function manualFrameFeedingWorks(mimeType: string): Promise<boolean> {
+  // В свёрнутой вкладке разведке верить нельзя: кадра там можно не дождаться и от браузера,
+  // у которого с ручной подачей всё в порядке. Тогда берём опрос по таймеру — он медленнее
+  // и дёрганее, но не зависит от того, дошёл ли наш requestFrame().
+  if (document.hidden) return false
+
+  try {
+    const canvas = document.createElement('canvas')
+    canvas.width = 64
+    canvas.height = 64
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return false
+
+    const stream = canvas.captureStream(0)
+    const track = stream.getVideoTracks()[0] as MediaStreamTrack & { requestFrame?: () => void }
+    if (typeof track?.requestFrame !== 'function') return false
+
+    // Звука в разведке нет, поэтому и звуковой кодек из типа убираем: иначе браузер вправе
+    // отказать в записи, которой нечем заполнить объявленную дорожку.
+    const probeMime = mimeType.replace(/,\s*opus/, '')
+    if (!MediaRecorder.isTypeSupported?.(probeMime)) return false
+
+    const rec = new MediaRecorder(stream, { mimeType: probeMime })
+    const chunks: BlobPart[] = []
+    rec.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data) }
+    const stopped = new Promise<void>((resolve) => { rec.onstop = () => resolve() })
+    rec.start()
+
+    for (let i = 0; i < PROBE_FRAMES; i++) {
+      // Каждый кадр должен отличаться от предыдущего: на одинаковых кодировщик вправе не
+      // выдать ничего, и разведка соврёт про исправный браузер.
+      ctx.fillStyle = i % 2 ? '#fff' : '#000'
+      ctx.fillRect(0, 0, 64, 64)
+      track.requestFrame()
+      await new Promise((resolve) => setTimeout(resolve, PROBE_FRAME_GAP_MS))
+    }
+
+    rec.stop()
+    await stopped
+    for (const t of stream.getTracks()) t.stop()
+
+    return await hasPicture(new Blob(chunks, { type: probeMime.split(';')[0] }))
+  } catch {
+    // Разведка сама по себе сломалась — значит, ручной подаче доверять нечего.
+    return false
+  }
+}
+
 type WakeLockLike = { release: () => Promise<void> }
 
 /**
@@ -172,6 +275,11 @@ async function compressRealtime(
   const mimeType = pickMimeType()
   if (!mimeType) return fallback('нет подходящего кодека')
 
+  // Разведку запускаем сразу, не дожидаясь метаданных: она независима, и к моменту, когда
+  // ответ понадобится, он уже готов. Так проверка ничего не стоит по времени — а главное,
+  // не растягивает паузу перед play(), где остывающий жест человека стоит нам звука.
+  const manualFeeding = manualFrameFeedingWorks(mimeType)
+
   const url = URL.createObjectURL(file)
   const video = document.createElement('video')
   video.src = url
@@ -199,6 +307,7 @@ async function compressRealtime(
     if (!isFinite(video.duration) || video.duration <= 0) return fallback('не удалось прочитать длительность')
 
     const bitrate = bitrateFor(quality, video.duration)
+    const capture = (await manualFeeding) ? 'manual' : 'auto'
     onStart?.({
       durationSec: Math.round(video.duration),
       width:       video.videoWidth,
@@ -206,6 +315,7 @@ async function compressRealtime(
       codec:       mimeType,
       bitrate,
       path:        'realtime',
+      capture,
     })
 
     const { w, h } = evenSize(video.videoWidth, video.videoHeight, QUALITY_LADDER[quality].height)
@@ -218,14 +328,11 @@ async function compressRealtime(
     // Кадры подаём вручную: captureStream(fps) опрашивает канву сам и склеивает кадры —
     // на замере из 180 кадров источника в запись попадало 92, то есть ролик получался вдвое
     // дёрганее оригинала. С captureStream(0) записывается ровно то, что мы нарисовали.
-    stream = canvas.captureStream(0)
-    let frameTrack = stream.getVideoTracks()[0] as MediaStreamTrack & { requestFrame?: () => void }
-    if (typeof frameTrack?.requestFrame !== 'function') {
-      // Браузер не умеет ручную подачу — возвращаемся к опросу по таймеру.
-      for (const t of stream.getTracks()) t.stop()
-      stream = canvas.captureStream(CAPTURE_FPS)
-      frameTrack = stream.getVideoTracks()[0]
-    }
+    //
+    // Но только там, где ручная подача проверена разведкой. Где не проверена — опрос по
+    // таймеру: дёрганый ролик всё же лучше, чем ролик без изображения.
+    stream = canvas.captureStream(capture === 'manual' ? 0 : CAPTURE_FPS)
+    const frameTrack = stream.getVideoTracks()[0] as MediaStreamTrack & { requestFrame?: () => void }
 
     // Звук проводим через Web Audio: createMediaElementSource уводит его из динамиков в граф,
     // поэтому обработка идёт беззвучно для человека, а дорожка при этом не теряется.
@@ -288,7 +395,8 @@ async function compressRealtime(
       const now = performance.now()
       if (now - lastFrameAt >= minFrameGap) {
         ctx.drawImage(video, 0, 0, w, h)
-        frameTrack?.requestFrame?.()
+        // В режиме опроса кадр браузер заберёт сам; лишний requestFrame() только задвоил бы его.
+        if (capture === 'manual') frameTrack?.requestFrame?.()
         lastFrameAt = now
       }
       onProgress?.(Math.min(99, Math.round((video.currentTime / video.duration) * 100)))
@@ -375,6 +483,10 @@ async function compressRealtime(
 
     const blob = new Blob(chunks, { type: mimeType.split(';')[0] })
     if (blob.size === 0) return fallback('сжатие не дало результата')
+    // Последний заслон: разведка могла ошибиться, а опрос по таймеру — встать. Ролик без
+    // картинки отправлять нельзя ни в каком виде, лучше отдать оригинал целиком.
+    // Проверяем до сравнения размеров: файл из одного звука лёгкий и это сравнение проходит.
+    if (!await hasPicture(blob)) return fallback('сжатие потеряло картинку')
     // Короткие ролики с телефона иногда и так меньше нашего битрейта — тогда оригинал лучше.
     if (blob.size >= file.size) return fallback('оригинал уже компактный')
 

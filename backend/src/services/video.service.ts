@@ -58,6 +58,51 @@ async function probeVideo(path: string): Promise<{ codec: string; height: number
 }
 
 /**
+ * Сколько кадров в видеодорожке файла.
+ *
+ * Наличие дорожки ни о чём не говорит: её заголовок пишется в момент старта записи, а кадры
+ * в неё могут не попасть ни разу. Ровно так приехал подход №31 — webm с объявленной дорожкой
+ * vp8, и `probeVideo` честно отвечал «vp8, 480», потому что читал заголовок. Кадров там не
+ * было ни одного: 246 КБ на 29 секунд — это ровно вес одной звуковой дорожки.
+ *
+ * Поэтому считаем пакеты, а не верим заголовку. Файл читается целиком, но зовём мы это только
+ * для готового результата — он уже не выше 480p и лежит в кеше страниц после записи.
+ */
+async function countVideoFrames(path: string): Promise<number> {
+  try {
+    const { stdout } = await execFileAsync('ffprobe', [
+      '-v', 'error',
+      '-select_streams', 'v:0',
+      '-count_packets',
+      '-show_entries', 'stream=nb_read_packets',
+      '-of', 'csv=p=0',
+      path,
+    ])
+    return parseInt(stdout.trim(), 10) || 0
+  } catch {
+    return 0
+  }
+}
+
+/**
+ * Обработка прошла, но картинки в результате нет.
+ *
+ * Отдельный тип, а не общая ошибка: человеку тут надо сказать не «не удалось обработать», а
+ * что именно случилось с его роликом и что теперь делать. Хранить такой файл нельзя — подход
+ * без изображения не доказательство, а в ленте он открывается чёрным прямоугольником.
+ */
+export class VideoTrackLostError extends Error {
+  /** Сколько кадров было во входном файле: 0 — потерял браузер, больше — потеряли мы. */
+  readonly inputFrames: number
+
+  constructor(inputFrames: number) {
+    super('VIDEO_TRACK_LOST')
+    this.name = 'VideoTrackLostError'
+    this.inputFrames = inputFrames
+  }
+}
+
+/**
  * Есть ли в присланном файле звук.
  *
  * Само по себе на обработку не влияет — снимать молча никто не запрещает. Нужно в логе:
@@ -95,6 +140,12 @@ export type SavedVideo = {
     copied: boolean
     /** Был ли звук в присланном файле. Немой ролик — повод посмотреть на сжатие в браузере. */
     hasAudio: boolean
+    /** Сколько кадров получилось на выходе. Ноль сюда не доходит — такая обработка падает. */
+    outputFrames: number
+    /** Вес готового ролика. Вместе с inputBytes показывает, что дало сжатие на сервере. */
+    outputBytes: number
+    /** Длина готового ролика. Расхождение с исходной — признак, что часть кадров потерялась. */
+    durationSec: number
     receiveMs: number
     ffmpegMs: number
   }
@@ -155,6 +206,16 @@ export async function saveAndConvertVideo(file: MultipartFile, resultId: number)
         ], { timeout: FFMPEG_TIMEOUT_MS }))
     const ffmpegMs = Date.now() - ffmpegStartedAt
 
+    // ffmpeg молчит, когда декодировать нечего: дорожка без кадров проходит через фильтр
+    // впустую, на выходе остаётся один звук, и код возврата при этом нулевой. Так подход №31
+    // и стал звуковой дорожкой в ленте — всё «удалось», а смотреть нечего.
+    //
+    // Вход считаем только здесь, на упавшей ветке: это чтение всего присланного файла, и
+    // платить за него на каждой успешной отправке незачем. Зато в логе сразу видно, потерял
+    // кадры браузер (0) или потеряли мы (больше нуля).
+    const outputFrames = await countVideoFrames(outPath)
+    if (outputFrames === 0) throw new VideoTrackLostError(await countVideoFrames(tmpPath))
+
     // Remove temp file
     await unlink(tmpPath).catch(() => {})
 
@@ -167,6 +228,8 @@ export async function saveAndConvertVideo(file: MultipartFile, resultId: number)
     ])
     const durationSec = Math.round(parseFloat(stdout.trim()) || 0)
 
+    const outputBytes = (await stat(outPath)).size
+
     const fileName = `${resultId}_${uuid}.mp4`
     return {
       fileName,
@@ -177,6 +240,9 @@ export async function saveAndConvertVideo(file: MultipartFile, resultId: number)
         inputHeight: incoming.height,
         copied:      canCopy,
         hasAudio:    withAudio,
+        outputFrames,
+        outputBytes,
+        durationSec,
         receiveMs,
         ffmpegMs,
       },

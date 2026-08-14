@@ -6,7 +6,7 @@ import WeekDeadline, { weekTimeLeft } from '@/components/WeekDeadline'
 import type { WorkoutLog, Measurement } from '@/types'
 import { unitLabel } from '@/types'
 import {
-  compressVideo, canCompressVideo, formatSize, CANCELLED,
+  compressVideo, canCompressVideo, describeVideoSupport, formatSize, CANCELLED,
   probeVideoFile, recommendedQuality, needsQualityChoice, QUALITY_LADDER, bitrateFor,
   type VideoQuality,
 } from '@/lib/videoCompress'
@@ -164,6 +164,14 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
     },
     {
       onSuccess: () => {
+        // Сколько ушло и за сколько. Обрыв отправки мы уже писали, а удачную — нет, и сравнить
+        // «медленно, но дошло» с «оборвалось» было не с чем.
+        const attempt = attemptRef.current
+        const elapsedMs = Date.now() - attempt.startedAt
+        reportClientEvent('workout_upload_done', {
+          sentBytes: attempt.loaded, elapsedMs,
+          kbPerSec: Math.round(attempt.loaded / 1024 / Math.max(1, elapsedMs / 1000)),
+        })
         setReps(''); setNote(''); setVideo(null); setError(null); setVideoInfo(null)
         if (fileRef.current) fileRef.current.value = ''
         // Подтверждение держим на экране до следующего действия: человек только что смотрел
@@ -232,6 +240,9 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
     setError(null); setVideoInfo(null); setDone(false); setVideo(f)
     setPending(null); setSqueeze(null)
     originalSizeRef.current = f.size
+    // До всякой обработки: что этот браузер вообще умеет. Дальше по логу видно не только чем
+    // кончилось, но и с чем начинали — без этого разбор упирается в догадки о чужом телефоне.
+    reportClientEvent('video_browser_support', { size: f.size, type: f.type, ...describeVideoSupport() })
     if (!canCompressVideo()) return
 
     const probe = await probeVideoFile(f)
@@ -252,6 +263,11 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
     compressRef.current = ctrl
     setSqueeze(0)
 
+    const startedAt = Date.now()
+    // Чем шло сжатие, знает только onStart, а нужно это в отчёте о результате.
+    let capture = ''
+    let clipDurationSec = 0
+
     const res = await compressVideo(f, {
       quality:    chosen,
       onProgress: setSqueeze,
@@ -259,6 +275,8 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
       onStart: (info) => {
         setClipSec(info.durationSec)
         setCompressPath(info.path)
+        capture = info.capture ?? ''
+        clipDurationSec = info.durationSec
         reportClientEvent('video_compress_started', {
           size: f.size, type: f.type, quality: chosen, ...info,
         })
@@ -284,9 +302,20 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
     if (!res.compressed) {
       reportClientEvent('video_compress_fallback', {
         reason: res.reason ?? '', size: f.size, type: f.type,
-        pausedMs: res.pausedMs, path: res.path,
+        pausedMs: res.pausedMs, path: res.path, capture,
       })
+      return
     }
+    // Удачное сжатие до сих пор не оставляло в логе ни строчки: были отметки о начале, о
+    // пропуске и о провале, а чем кончилось хорошее — неизвестно. Из-за этого немой подход
+    // №31 пришлось вычислять арифметикой по весу файла вместо того, чтобы прочитать.
+    reportClientEvent('video_compress_done', {
+      path: res.path, capture, durationSec: clipDurationSec,
+      fromBytes: res.originalSize, toBytes: res.file.size,
+      // Во сколько раз полегчало: по этому числу видно вырожденный результат вроде «в 240 раз».
+      shrankTimes: Math.round((res.originalSize / Math.max(1, res.file.size)) * 10) / 10,
+      elapsedMs: Date.now() - startedAt, pausedMs: res.pausedMs,
+    })
   }
 
   // Повтор после сбоя идёт этим же путём: иначе он обходил бы проверки и снова гнал на сервер

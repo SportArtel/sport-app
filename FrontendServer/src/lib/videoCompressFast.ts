@@ -19,6 +19,7 @@ import {
   bitrateFor,
   CANCELLED,
   evenSize,
+  hasPicture,
   QUALITY_LADDER,
   type CompressOptions,
   type CompressResult,
@@ -143,6 +144,11 @@ export async function compressFast(
 
   const base = file.name.replace(/\.[^.]+$/, '')
   const out = new File([buffer], `${base}.mp4`, { type: 'video/mp4' })
+
+  // Тот же заслон, что и на запасном пути. Здесь он ещё не срабатывал, но цена ошибки та же:
+  // ролик без изображения — не доказательство подхода. Ошибка отдаёт клип запасному пути,
+  // а не человеку: у того своё кодирование, и оно может справиться там, где это не смогло.
+  if (!await hasPicture(out)) throw new Error('сжатие потеряло картинку')
 
   onProgress?.(100)
   return {
