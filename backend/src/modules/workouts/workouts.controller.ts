@@ -166,6 +166,11 @@ export async function createMyWorkoutSet(this: FastifyInstance, request: Fastify
     const assignment = await this.prisma.$transaction((tx) =>
       ensureWeeklyTeams(tx, payload.sub, exerciseId, performedOn))
 
+    // Записали задним числом в уже закрытую неделю — её таблица изменилась, значит и медали
+    // за неё могли перейти к другим. Внутри для текущей недели это пустая операция, так что
+    // обычную запись «сегодняшним днём» вызов не задерживает.
+    await settleAwardsAround(this, request, exerciseId, performedOn)
+
     // Команда «Абсолюта» — та, что показывается сразу: она есть у всех с первого подхода.
     // В «Прогресс» человек попадает со второй недели, когда появляется с чем сравнивать.
     return sendCreated(reply, { ...toDto(saved), week, team: assignment.absolute })
@@ -197,21 +202,27 @@ export async function deleteMyWorkoutSet(this: FastifyInstance, request: Fastify
   // Удалили подход закрытой недели — медали за неё (и за следующие, потому что изменился
   // уровень) пересчитываются. Тихо: человек удалял своё, отчёт о чужих медалях ему незачем,
   // а в зачёте расхождение недопустимо.
-  await settleAwardsAfterRemoval(this, request, set.exerciseId, set.performedOn)
+  await settleAwardsAround(this, request, set.exerciseId, set.performedOn)
 
   return sendNoContent(reply)
 }
 
 /**
- * Пересчёт наград после того, как подход убрали.
+ * Пересчёт наград после того, как состав подходов закрытой недели изменился.
  *
  * Только для закрытых недель: за текущую медали ещё не выдавали, и трогать её нельзя.
  *
- * Ошибка пересчёта не отменяет удаление: подхода уже нет, откатывать его из-за наград
- * неправильно. Поэтому сбой уходит в лог, а расхождение чинится повторным прогоном —
- * пересчёт идемпотентен.
+ * Нужен в обе стороны, и это не симметрия ради симметрии. Подход можно не только удалить,
+ * но и записать задним числом — дата подхода ограничена только тем, что она не в будущем.
+ * Пока пересчёт висел на одном удалении, добавленный в закрытую неделю подход менял её
+ * таблицу, а награды оставались от прежней: так за 2026-W32 и появилось второе золото
+ * за прогресс поверх первого.
+ *
+ * Ошибка пересчёта не отменяет саму запись: подход уже есть (или уже удалён), откатывать его
+ * из-за наград неправильно. Поэтому сбой уходит в лог, а расхождение чинится повторным
+ * прогоном — пересчёт идемпотентен, и еженедельная задача всё равно пройдёт по этой неделе.
  */
-async function settleAwardsAfterRemoval(
+async function settleAwardsAround(
   app: FastifyInstance,
   request: FastifyRequest,
   exerciseId: number,
@@ -227,7 +238,7 @@ async function settleAwardsAfterRemoval(
       weeks:   changes.length,
     }
     if (totals.weeks > 0) {
-      request.log.info({ exerciseId, ...totals, changes }, 'Weekly awards reconciled after set removal')
+      request.log.info({ exerciseId, ...totals, changes }, 'Weekly awards reconciled')
     }
     return totals
   } catch (err) {
@@ -286,7 +297,7 @@ export async function adminDeleteWorkoutSet(
   // снятый подход меняет и таблицу той недели, и уровень, с которым человек входит в
   // следующие. Результат возвращается наружу — снятие подхода, которое молча переставило
   // чужие медали, администратор должен видеть, а не узнавать о нём от призёра.
-  const awards = await settleAwardsAfterRemoval(this, request, set.exerciseId, set.performedOn)
+  const awards = await settleAwardsAround(this, request, set.exerciseId, set.performedOn)
 
   await writeAudit(this.prisma, request, {
     action:       'workout_set.remove',

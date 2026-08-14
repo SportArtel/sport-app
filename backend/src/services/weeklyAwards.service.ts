@@ -135,12 +135,24 @@ export async function planWeeklyAwards(
   return plan
 }
 
-/** Начисляет награды за неделю по всем упражнениям, где были подходы. */
-export async function awardWeek(prisma: PrismaClient, when: Date, apply = true) {
+/**
+ * Приводит награды за неделю в соответствие с её таблицей — по всем упражнениям сразу.
+ *
+ * Именно этим закрывается неделя. Раньше здесь было начисление без снятия, и это оказалось
+ * ошибкой: задача крутится ежечасно и всю следующую неделю награждает одну и ту же прошлую,
+ * а подход можно записать задним числом. Стоило составу призёров смениться внутри этого
+ * окна — и новая медаль ложилась поверх старой, не убирая её. За неделю 2026-W32 двое
+ * участников оказались одновременно с золотом и серебром за прогресс, а рейтинг считается
+ * суммой очков за награды, так что он у них завышался.
+ *
+ * Пересчёт идемпотентен, поэтому ежечасный прогон безопасен: он либо ничего не меняет, либо
+ * доводит неделю до того состояния, которое видно в её таблице.
+ */
+export async function settleWeek(prisma: PrismaClient, when: Date) {
   const week = weekKey(when)
   const { from, to } = weekRange(when)
 
-  // Награждаем только те недели, в которые кто-то записывал подходы.
+  // Трогаем только те недели, в которые кто-то записывал подходы.
   //
   // Уровень считается вместе с историей турниров, и без этой проверки недельные медали
   // начислялись бы задним числом за турнирные недели — поверх наград, уже выданных за те же
@@ -151,25 +163,14 @@ export async function awardWeek(prisma: PrismaClient, when: Date, apply = true) 
     where: { deletedAt: null, performedOn: { gte: from, lte: to } },
   })
 
-  const granted: (AwardPlan & { exerciseId: number })[] = []
+  const granted: (AwardKey & { exerciseId: number })[] = []
+  const revoked: (AwardKey & { exerciseId: number })[] = []
   for (const { exerciseId } of exercises) {
-    const plan = await planWeeklyAwards(prisma, exerciseId, when)
-    for (const p of plan) {
-      granted.push({ ...p, exerciseId })
-      if (!apply) continue
-      // Идемпотентно: у награды уникальный ключ «человек + неделя + упражнение + вид + за что».
-      await prisma.achievement.upsert({
-        where: {
-          userId_weekKey_exerciseId_type_category: {
-            userId: p.userId, weekKey: week, exerciseId, type: p.type, category: p.category,
-          },
-        },
-        create: { userId: p.userId, weekKey: week, exerciseId, type: p.type, category: p.category },
-        update: {},
-      })
-    }
+    const result = await reconcileWeekAwards(prisma, exerciseId, when)
+    for (const a of result.granted) granted.push({ ...a, exerciseId })
+    for (const a of result.revoked) revoked.push({ ...a, exerciseId })
   }
-  return { week, granted }
+  return { week, granted, revoked }
 }
 
 // ─── Пересчёт наград задним числом ───────────────────────────────────────────
