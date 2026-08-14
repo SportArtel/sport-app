@@ -1,12 +1,14 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useInfiniteQuery } from 'react-query'
+import { useInfiniteQuery, useQuery } from 'react-query'
 import MainLayout from '@/components/layout/MainLayout'
 import VideoModal from '@/components/VideoModal'
 import SetSocial from '@/components/SetSocial'
+import AwardCeremony from '@/components/AwardCeremony'
+import WeekRecapBlock from '@/components/WeekRecapBlock'
 import { api } from '@/lib/api'
 import { useAuth } from '@/context/AuthContext'
-import type { FeedItem, FeedResponse } from '@/types'
+import type { FeedItem, FeedResponse, LatestRecap } from '@/types'
 import { unitLabel } from '@/types'
 
 /**
@@ -144,6 +146,37 @@ export default function FeedPage() {
 
   const items = (data?.pages.flatMap((p) => p.items) ?? []).filter((i) => !removed.includes(i.id))
 
+  /**
+   * Последняя закрытая неделя — по ней лента понимает, где проходит граница.
+   *
+   * Спрашиваем сервер, а не считаем номер недели в браузере: правило подсчёта живёт в
+   * `week.service`, границы идут по Гринвичу, и вторая реализация того же правила на клиенте
+   * разъехалась бы с первой ровно в новогоднюю неделю.
+   */
+  const { data: latest } = useQuery<LatestRecap>(
+    ['recap', 'latest'],
+    async () => (await api.get('/recap/latest')).data,
+    { staleTime: 5 * 60_000 },
+  )
+  const lastClosed = latest?.week?.key ?? null
+
+  /**
+   * Где в ленте стоят итоги недели.
+   *
+   * Блок ставится перед первым подходом своей недели — то есть ровно на стыке двух недель.
+   * Отдельный случай — самый верх: если свежайший подход относится уже к закрытой неделе,
+   * значит на этой неделе ещё никто не занимался, стык проходит выше всех карточек, и итоги
+   * оказываются там, где им и место в понедельник утром.
+   *
+   * Ключи недель вида `2026-W32` сравниваются как строки: год впереди, номер дополнен нулём.
+   */
+  const recapBefore = new Map<number, string>()
+  items.forEach((item, i) => {
+    const week = item.week.key
+    if (lastClosed === null || week > lastClosed) return
+    if (i === 0 || items[i - 1].week.key !== week) recapBefore.set(i, week)
+  })
+
   return (
     <MainLayout>
       <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-neutral-900 mb-1">Лента</h1>
@@ -166,6 +199,10 @@ export default function FeedPage() {
         </Link>
       </div>
 
+      {/* Вручение — над лентой и только тому, кого наградили. Остальные не видят ничего:
+          пустая полоса на месте чужой награды была бы сообщением «ты проиграл». */}
+      <AwardCeremony />
+
       {isLoading && <p className="text-sm text-neutral-500 py-10 text-center">Загрузка…</p>}
 
       {!isLoading && items.length === 0 && (
@@ -183,21 +220,24 @@ export default function FeedPage() {
       )}
 
       <div className="space-y-3">
-        {items.map((item) => (
-          moderated[item.id] ? (
-            <div key={item.id} className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-              <span className="font-medium">
-                {item.user.displayName} · {item.exercise.name} · {item.repetitions}
-              </span>
-              <span className="block mt-0.5">{moderated[item.id]}</span>
-            </div>
-          ) : (
-            <Card
-              key={item.id} item={item} meId={user?.id} onPlay={setPlaying}
-              onRemoved={(id) => setRemoved((prev) => [...prev, id])}
-              onModerated={(id, notice) => setModerated((prev) => ({ ...prev, [id]: notice }))}
-            />
-          )
+        {items.map((item, i) => (
+          <div key={item.id} className="space-y-3">
+            {recapBefore.has(i) && <WeekRecapBlock weekKey={recapBefore.get(i)!} />}
+            {moderated[item.id] ? (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                <span className="font-medium">
+                  {item.user.displayName} · {item.exercise.name} · {item.repetitions}
+                </span>
+                <span className="block mt-0.5">{moderated[item.id]}</span>
+              </div>
+            ) : (
+              <Card
+                item={item} meId={user?.id} onPlay={setPlaying}
+                onRemoved={(id) => setRemoved((prev) => [...prev, id])}
+                onModerated={(id, notice) => setModerated((prev) => ({ ...prev, [id]: notice }))}
+              />
+            )}
+          </div>
         ))}
       </div>
 

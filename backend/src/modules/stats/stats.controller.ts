@@ -4,7 +4,7 @@ import { sendOk } from '../../common/http/reply.js'
 import { BASELINE_WINDOW, mean, round2 } from '../../services/scoring.service.js'
 import { getWeeklyStandings as weeklyStandings } from '../../services/weeklyStandings.service.js'
 import { orderedWeeks, weeklyBests } from '../../services/weeklyHistory.service.js'
-import { weekLabel } from '../../services/week.service.js'
+import { weekFromKey, weekLabel } from '../../services/week.service.js'
 
 /**
  * Статистика по упражнению для страницы графиков.
@@ -164,14 +164,33 @@ export async function getExerciseStats(this: FastifyInstance, request: FastifyRe
   })
 }
 
-// GET /api/v1/stats/weekly?exerciseId=&week=
-export async function getWeeklyStandings(this: FastifyInstance, request: FastifyRequest<{ Querystring: { exerciseId?: string; offset?: string } }>, reply: FastifyReply) {
+// GET /api/v1/stats/weekly?exerciseId=&offset=&week=
+export async function getWeeklyStandings(this: FastifyInstance, request: FastifyRequest<{ Querystring: { exerciseId?: string; offset?: string; week?: string } }>, reply: FastifyReply) {
   const exerciseId = parseInt(request.query.exerciseId ?? '', 10)
   if (isNaN(exerciseId)) return Errors.VALIDATION_ERROR(reply, 'exerciseId is required')
 
-  // offset=-1 — прошлая неделя, 0 или пусто — текущая.
-  const offset = Math.min(Math.max(parseInt(request.query.offset ?? '0', 10) || 0, -52), 0)
-  const when = new Date(Date.now() + offset * 7 * 24 * 60 * 60 * 1000)
+  /**
+   * Неделя задаётся якорем и смещением от него.
+   *
+   * Якорь по умолчанию — сегодня, и тогда `offset=-1` означает привычное «прошлая неделя».
+   * Но на страницу можно прийти по ссылке из разбора, а такая ссылка обязана указывать на
+   * одну и ту же неделю и через год — поэтому в ней стоит ключ `2026-W32`, а не смещение.
+   * Дальше человек листает «раньше/позже» уже от него: без якоря первое же нажатие уводило
+   * бы к неделе, отсчитанной от сегодняшнего дня, то есть совсем не к соседней.
+   */
+  const now = new Date()
+  let anchor = now
+  if (request.query.week) {
+    const exact = weekFromKey(request.query.week)
+    if (!exact) return Errors.VALIDATION_ERROR(reply, 'Неделя должна быть вида 2026-W32')
+    // Ключ будущей недели прижимаем к сегодняшнему дню, иначе листание назад из будущего
+    // несколько нажатий не давало бы никакого эффекта.
+    anchor = exact > now ? now : exact
+  }
+  const offset = Math.min(Math.max(parseInt(request.query.offset ?? '0', 10) || 0, -520), 520)
+  const shifted = new Date(anchor.getTime() + offset * 7 * 24 * 60 * 60 * 1000)
+  // Вперёд дальше текущей недели ходить некуда: её ещё не отыграли, а будущих не существует.
+  const when = shifted > now ? now : shifted
 
   const standings = await weeklyStandings(this.prisma, exerciseId, when)
   if (!standings) return Errors.EXERCISE_NOT_FOUND(reply)

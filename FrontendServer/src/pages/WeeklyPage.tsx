@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery } from 'react-query'
 import MainLayout from '@/components/layout/MainLayout'
 import { api } from '@/lib/api'
@@ -368,7 +368,21 @@ function ClubsTable({ rows }: { rows: ClubStanding[] }) {
 
 export default function WeeklyPage() {
   const { user } = useAuth()
-  const [exerciseId, setExerciseId] = useState<number | null>(null)
+  /**
+   * Неделю можно открыть по ссылке: `?week=2026-W32&exercise=5`.
+   *
+   * Так на конкретную неделю ссылается разбор: смещением такую ссылку не сделать — через
+   * неделю то же самое смещение указывало бы уже на другую. Ключ работает якорем, а листание
+   * «раньше/позже» идёт смещением от него; без якоря первое же нажатие увело бы к неделе,
+   * отсчитанной от сегодняшнего дня, а не к соседней.
+   */
+  const [params] = useSearchParams()
+  const pinnedWeek = params.get('week')
+
+  const [exerciseId, setExerciseId] = useState<number | null>(() => {
+    const fromUrl = Number(params.get('exercise'))
+    return fromUrl > 0 ? fromUrl : null
+  })
   const [offset, setOffset] = useState(0)
   const [tab, setTab] = useState<'absolute' | 'progress' | 'clubs'>('absolute')
   const [playing, setPlaying] = useState<WeeklyEntry | null>(null)
@@ -387,8 +401,10 @@ export default function WeeklyPage() {
   )
 
   const { data } = useQuery<WeeklyStandings>(
-    ['weekly', exerciseId, offset],
-    async () => (await api.get('/stats/weekly', { params: { exerciseId, offset } })).data,
+    ['weekly', exerciseId, pinnedWeek, offset],
+    async () => (await api.get('/stats/weekly', {
+      params: { exerciseId, offset, ...(pinnedWeek ? { week: pinnedWeek } : {}) },
+    })).data,
     { enabled: exerciseId !== null },
   )
 
@@ -433,11 +449,23 @@ export default function WeeklyPage() {
                 {data.week.isCurrent ? 'идёт сейчас' : 'завершена'}
               </div>
             </div>
-            <button type="button" onClick={() => setOffset((o) => Math.min(o + 1, 0))} disabled={offset >= 0}
+            {/* Дальше текущей недели ходить некуда — на ней сервер и останавливает. */}
+            <button type="button" onClick={() => setOffset((o) => o + 1)} disabled={data.week.isCurrent}
                     className="h-9 px-3 text-sm rounded-lg border border-neutral-200 bg-white hover:bg-neutral-50 transition disabled:opacity-40">
               Позже →
             </button>
           </div>
+
+          {/* Закрытая неделя — это уже разбор: из таблицы должен быть выход к тому, кому что
+              вручили, иначе итог недели приходится собирать глазами. */}
+          {!data.week.isCurrent && (
+            <Link
+              to={`/recap/${data.week.key}`}
+              className="mb-4 flex items-center justify-center h-10 px-4 text-sm font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition"
+            >
+              Разбор недели {data.week.label} →
+            </Link>
+          )}
 
           {data.week.isCurrent && (
             <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 mb-4">

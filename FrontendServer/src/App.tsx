@@ -11,6 +11,7 @@ import LogPage from '@/pages/LogPage'
 import FeedPage from '@/pages/FeedPage'
 import HelpPage from '@/pages/HelpPage'
 import WeeklyPage from '@/pages/WeeklyPage'
+import RecapPage from '@/pages/RecapPage'
 import ClubsPage from '@/pages/ClubsPage'
 import ProofViewPage from '@/pages/ProofViewPage'
 import ProfilePage from '@/pages/ProfilePage'
@@ -116,6 +117,11 @@ export default function App() {
         } />
         <Route path="/weekly" element={
           <RequireOnboarded><WeeklyPage /></RequireOnboarded>
+        } />
+        {/* Разбор недели — документ с постоянным адресом: на него ссылается лента,
+            и к нему возвращаются через месяцы. Поэтому ключ недели в пути, а не смещение. */}
+        <Route path="/recap/:week" element={
+          <RequireOnboarded><RecapPage /></RequireOnboarded>
         } />
         <Route path="/clubs" element={
           <RequireOnboarded><ClubsPage /></RequireOnboarded>

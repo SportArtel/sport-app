@@ -494,6 +494,8 @@ export interface WeeklyEntry {
   volume: number
   /** Среднее лучших результатов прошлых недель, а в первую неделю — свой же результат. */
   level: number
+  /** Уровень с учётом этой недели — тот, с которым человек войдёт в следующую. */
+  levelAfter: number
   /** Прирост к своему уровню. В первую неделю всегда 0: сравнивать не с чем. */
   gain: number
   /** Сколько прошлых недель попало в уровень. 0 — человек выступает впервые. */
@@ -633,6 +635,95 @@ export interface WeeklyStandings {
   /** Как собирались составы: кто пришёл, с каким числом и почему попал именно сюда. */
   assignment: { absolute: AssignmentStep[]; progress: AssignmentStep[] }
   clubs: ClubStanding[]
+}
+
+// ─── Разбор недели ───────────────────────────────────────────────────────────
+
+/** Медалист недели. Значение медали разное в разных зачётах: сила или прирост. */
+export interface RecapMedalist {
+  userId: number
+  displayName: string
+  avatarUrl: string | null
+  type: 'GOLD' | 'SILVER' | 'BRONZE'
+  best: number
+  gain: number
+  level: number
+  firstWeek: boolean
+}
+
+/** Кубок — один на состав, поэтому у него список тех, кто его взял. */
+export interface RecapCup {
+  category: AchievementCategory
+  /** За что болеют: «Синие», «Красные» или название клуба. */
+  name: string
+  /** Счёт победителя, уже посчитанный на сервере. */
+  score: string
+  members: { userId: number; displayName: string }[]
+}
+
+/** Как неделя изменила уровень человека — с чем он войдёт в следующую. */
+export interface RecapLevelChange {
+  userId: number
+  displayName: string
+  before: number
+  after: number
+  delta: number
+  firstWeek: boolean
+}
+
+export interface RecapExercise {
+  exercise: { id: number; name: string; measurement: Measurement }
+  participants: number
+  sets: number
+  volume: number
+  medals: { absolute: RecapMedalist[]; progress: RecapMedalist[] }
+  cups: RecapCup[]
+  levels: RecapLevelChange[]
+}
+
+export interface RecapAward {
+  type: 'GOLD' | 'SILVER' | 'BRONZE' | 'TEAM_CUP' | 'CLUB_CUP'
+  category: AchievementCategory
+  exerciseId: number
+  exerciseName: string
+  /** У кубка — за кого он взят; у медали пусто. */
+  teamName: string | null
+}
+
+export interface WeekRecap {
+  week: { key: string; label: string; from: string; to: string; isCurrent: boolean }
+  /** Соседние недели, в которые кто-то занимался. */
+  prevWeek: string | null
+  nextWeek: string | null
+  exercises: RecapExercise[]
+  totals: { participants: number; sets: number; volume: number }
+  mine: {
+    /** Записывал ли подходы: пустую неделю нельзя показывать таблицей нулей. */
+    participated: boolean
+    awards: RecapAward[]
+    results: {
+      exerciseId: number
+      exerciseName: string
+      measurement: Measurement
+      best: number
+      sets: number
+      level: number
+      levelAfter: number
+      gain: number
+      firstWeek: boolean
+      rankAbsolute: number
+      ofAbsolute: number
+      /** null — первая неделя: в «Прогрессе» его нет. */
+      rankProgress: number | null
+      ofProgress: number
+    }[]
+  }
+}
+
+/** Что вручить входящему: последняя закрытая неделя и его награды в ней. */
+export interface LatestRecap {
+  week: { key: string; label: string } | null
+  awards: RecapAward[]
 }
 
 /** Один шаг автоматического деления на команды. */
