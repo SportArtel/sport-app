@@ -25,6 +25,70 @@ const today = () => new Date().toISOString().slice(0, 10)
 type UploadPhase = 'idle' | 'uploading' | 'processing'
 
 /**
+ * Ход одной попытки отправки — то, что об этих двух шагах можно измерить с этой стороны.
+ *
+ * На экране шаги 2 и 3 разделены, а в логе до сих пор были одним числом, и семиминутная
+ * отправка не раскладывалась на «телефон отдавал байты» и «сервер молчал». Разбирать при этом
+ * нечего: по логам сервера видно, что тело запроса он получает от nginx за триста миллисекунд,
+ * а сколько шло само тело — не видно вообще, потому что nginx копит его целиком и только потом
+ * будит приложение. Всё, что происходит на шаге 2, знает один телефон.
+ *
+ * Поэтому здесь не только граница шагов, но и то, чем отличается медленный канал от вставшего:
+ * четверти отправки, скрытая вкладка и попытки браузера начать тело заново.
+ */
+type UploadAttempt = {
+  startedAt: number
+  /** Когда ушёл последний байт: граница шага 2 и шага 3. Ноль — до конца не дошло. */
+  sentAt: number
+  loaded: number
+  /**
+   * Сколько прошло к четверти, половине и трём четвертям.
+   *
+   * Одна средняя скорость не отличает «канал был плох с самого начала» от «встало на середине»,
+   * а лечится это разным: первое — размером файла, второе — вообще не размером.
+   */
+  quarterMs: number[]
+  /** Сколько раз счётчик отправленного пошёл назад — браузер начал тело заново. */
+  restarts: number
+  /** Сколько отправка шла со скрытой вкладкой и сколько раз вкладка пряталась. */
+  hiddenMs: number
+  hiddenCount: number
+  /** Начало текущего скрытого промежутка. Ноль — вкладка на виду. */
+  hiddenSince: number
+}
+
+const startAttempt = (): UploadAttempt => ({
+  startedAt:   Date.now(),
+  sentAt:      0,
+  loaded:      0,
+  quarterMs:   [],
+  restarts:    0,
+  hiddenMs:    0,
+  hiddenCount: 0,
+  // Отправку могли начать из уже свёрнутой вкладки — тогда скрытый промежуток идёт со старта.
+  hiddenSince: document.visibilityState === 'hidden' ? Date.now() : 0,
+})
+
+/** Закрывает незавершённый скрытый промежуток: отчёт может лечь ровно посреди него. */
+function settleHidden(a: UploadAttempt): void {
+  if (!a.hiddenSince) return
+  a.hiddenMs += Date.now() - a.hiddenSince
+  a.hiddenSince = 0
+}
+
+/**
+ * Сколько шли байты и сколько после этого молчал сервер.
+ *
+ * Пока отправка не дошла до конца, всё прошедшее — это шаг 2: сервер о ней ещё не знает.
+ */
+function attemptTiming(a: UploadAttempt): { uploadMs: number; serverMs: number } {
+  const now = Date.now()
+  return a.sentAt
+    ? { uploadMs: a.sentAt - a.startedAt, serverMs: now - a.sentAt }
+    : { uploadMs: now - a.startedAt, serverMs: 0 }
+}
+
+/**
  * Столько же, сколько принимают nginx и сервер.
  *
  * Проверять надо здесь: сервер отвергает такой файл сразу по заголовкам и обрывает соединение,
@@ -104,8 +168,8 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
   // Размер того, что человек снял, до всякого сжатия — по нему видно, справилось ли сжатие
   // вообще. В состоянии его держать незачем: на экран он не выводится.
   const originalSizeRef = useRef(0)
-  // Ход текущей попытки отправки, для диагностики обрыва.
-  const attemptRef = useRef<{ startedAt: number; loaded: number }>({ startedAt: 0, loaded: 0 })
+  // Ход текущей попытки отправки, для диагностики обрыва и медленной сети.
+  const attemptRef = useRef<UploadAttempt>(startAttempt())
 
   // Что происходило в момент, когда страница закрылась. Читаем из обработчика pagehide,
   // поэтому держим в ссылке, а не в замыкании эффекта.
@@ -123,8 +187,15 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
         return
       }
       if (s.phase === 'idle') return
+      const attempt = attemptRef.current
+      settleHidden(attempt)
       reportClientEvent('workout_upload_interrupted', {
         phase: s.phase, percent: s.progress ?? -1, size: s.size,
+        // Сколько человек продержался и был ли он всё это время на другой вкладке: страницу
+        // закрывают как раз тогда, когда отправка встала, и различить эти два случая надо.
+        ...attemptTiming(attempt),
+        restarts: attempt.restarts,
+        hiddenMs: attempt.hiddenMs, hiddenCount: attempt.hiddenCount,
       })
     }
     window.addEventListener('pagehide', onHide)
@@ -148,36 +219,79 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
       form.append('performedOn', date)
       if (note.trim()) form.append('note', note.trim())
       form.append('video', video!, video!.name)
-      // Токен обновляем до отправки, а не после неудачи: иначе телефон отдаёт всё видео
-      // впустую и получает 401 на последнем байте.
-      await ensureFreshAccessToken()
-      setProgress(0)
-      setPhase('uploading')
       // Сколько байт реально ушло до обрыва и сколько это заняло. Без этих двух чисел
       // «связь прервалась» неотличимо от «сервер отверг запрос, не начав его читать»:
       // первое лечится размером файла, второе — лимитами, и лечить наугад нечего.
-      attemptRef.current = { startedAt: Date.now(), loaded: 0 }
-      await api.post('/me/workouts', form, {
-        skipAuthRedirect: true,
-        onUploadProgress: (e) => {
-          attemptRef.current.loaded = e.loaded
-          if (!e.total) return
-          const percent = Math.round((e.loaded / e.total) * 100)
-          setProgress(percent)
-          // Байты кончились — дальше сервер молча перекодирует, и это самая долгая часть.
-          if (percent >= 100) setPhase('processing')
-        },
-      })
+      //
+      // Отсчёт начинаем до обновления токена, а не после: для человека шаг 2 идёт уже с этой
+      // секунды — он смотрит на «0%», пока мы ходим за токеном, и если поход подвиснет, ждать
+      // будет он, а не отчёт.
+      const attempt = startAttempt()
+      attemptRef.current = attempt
+      // Свёрнутая вкладка — первый подозреваемый в семиминутной отправке: телефон придерживает
+      // фоновую страницу, а в логе «плохой канал» и «ушли из вкладки» до сих пор выглядели
+      // одинаково — те же байты за то же время без всякой пометки, чем человек был занят.
+      const onVisibility = () => {
+        if (document.visibilityState === 'hidden') {
+          attempt.hiddenSince = Date.now()
+          attempt.hiddenCount += 1
+        } else {
+          settleHidden(attempt)
+        }
+      }
+      document.addEventListener('visibilitychange', onVisibility)
+      try {
+        // Токен обновляем до отправки, а не после неудачи: иначе телефон отдаёт всё видео
+        // впустую и получает 401 на последнем байте.
+        await ensureFreshAccessToken()
+        setProgress(0)
+        setPhase('uploading')
+        await api.post('/me/workouts', form, {
+          skipAuthRedirect: true,
+          onUploadProgress: (e) => {
+            // Счётчик пошёл назад — браузер начал тело заново, обычно после обрыва соединения,
+            // которое он переиспользовал. Для человека это удвоенное ожидание на ровном месте,
+            // и в логе такое видно только отсюда: снаружи это одна успешная отправка.
+            if (e.loaded < attempt.loaded) attempt.restarts += 1
+            attempt.loaded = e.loaded
+            if (!e.total) return
+            const percent = Math.round((e.loaded / e.total) * 100)
+            while (attempt.quarterMs.length < 3 && percent >= 25 * (attempt.quarterMs.length + 1)) {
+              attempt.quarterMs.push(Date.now() - attempt.startedAt)
+            }
+            setProgress(percent)
+            // Байты кончились — дальше сервер молча перекодирует, и это самая долгая часть.
+            if (percent >= 100) {
+              if (!attempt.sentAt) attempt.sentAt = Date.now()
+              setPhase('processing')
+            }
+          },
+        })
+      } finally {
+        document.removeEventListener('visibilitychange', onVisibility)
+        settleHidden(attempt)
+      }
     },
     {
       onSuccess: () => {
         // Сколько ушло и за сколько. Обрыв отправки мы уже писали, а удачную — нет, и сравнить
         // «медленно, но дошло» с «оборвалось» было не с чем.
         const attempt = attemptRef.current
-        const elapsedMs = Date.now() - attempt.startedAt
+        const { uploadMs, serverMs } = attemptTiming(attempt)
         reportClientEvent('workout_upload_done', {
-          sentBytes: attempt.loaded, elapsedMs,
-          kbPerSec: Math.round(attempt.loaded / 1024 / Math.max(1, elapsedMs / 1000)),
+          sentBytes: attempt.loaded,
+          // Шаг 2 и шаг 3 по отдельности. Раньше здесь стояло одно число на оба, и отправка,
+          // которая семь минут ползла по сети, ничем не отличалась от семи минут обработки.
+          uploadMs, serverMs,
+          elapsedMs: uploadMs + serverMs,
+          // Скорость считаем только по сетевой части: работа сервера занижала её тем сильнее,
+          // чем короче ролик, и «медленный канал» приходилось прикидывать на глаз.
+          kbPerSec: Math.round(attempt.loaded / 1024 / Math.max(1, uploadMs / 1000)),
+          ms25: attempt.quarterMs[0] ?? 0,
+          ms50: attempt.quarterMs[1] ?? 0,
+          ms75: attempt.quarterMs[2] ?? 0,
+          restarts: attempt.restarts,
+          hiddenMs: attempt.hiddenMs, hiddenCount: attempt.hiddenCount,
         })
         setReps(''); setNote(''); setVideo(null); setError(null); setVideoInfo(null)
         if (fileRef.current) fileRef.current.value = ''
@@ -202,9 +316,12 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
           compressPath: compressPath ?? 'none',
           compressSkipReason: videoInfo?.reason ?? '',
           type: video?.type ?? '',
-          // Дошло ли до сервера хоть что-то и за сколько.
+          // Дошло ли до сервера хоть что-то и за сколько. Четверти сюда не кладём: где именно
+          // оборвалось, уже сказано в percent, а в строку лога влезает двадцать полей.
           uploadedBytes: attempt.loaded,
-          elapsedMs: attempt.startedAt ? Date.now() - attempt.startedAt : 0,
+          ...attemptTiming(attempt),
+          restarts: attempt.restarts,
+          hiddenMs: attempt.hiddenMs, hiddenCount: attempt.hiddenCount,
           status: e?.response?.status ?? 0,
           code: e?.response?.data?.code ?? e?.code ?? 'NO_RESPONSE',
           // Ответ без нашего JSON — значит отвечали не мы, а nginx или промежуточный прокси.
