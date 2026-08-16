@@ -213,6 +213,82 @@ export async function deleteMyWorkoutSet(this: FastifyInstance, request: Fastify
 }
 
 /**
+ * PATCH /api/v1/me/workouts/:workoutId  { exerciseId }
+ *
+ * Перенос своего подхода в другое упражнение.
+ *
+ * Ошибиться разделом просто: упражнение выбирается один раз и запоминается до следующего
+ * захода, так что ролик с подтягиваниями уходит в отжимания. До сих пор выход был один —
+ * удалить подход и залить видео заново, то есть отдать с телефона те же сотни мегабайт
+ * второй раз из-за одного неверного поля. Ради этого люди теряли и подход, и видео: с
+ * мобильной сети вторая отправка доезжает не всегда.
+ *
+ * Доказательство при переносе не меняется: файл привязан к номеру подхода, а не к
+ * упражнению, и после переноса это тот же ролик с тем же числом. Меняется только то, в
+ * каком зачёте он считается, — поэтому пересчитать надо оба упражнения: из одного подход
+ * ушёл, в другое пришёл.
+ *
+ * Число не трогаем намеренно. Оно относится к тому, что человек делал на видео, а не к
+ * тому, какую кнопку он нажал: пятнадцать подтягиваний остаются пятнадцатью и после
+ * переезда в свой раздел. А правка результата без нового видео — это уже не исправление
+ * опечатки, и здесь ей не место.
+ */
+export async function moveMyWorkoutSet(
+  this: FastifyInstance,
+  request: FastifyRequest<{ Params: { workoutId: string }; Body: { exerciseId?: number } }>,
+  reply: FastifyReply,
+) {
+  const payload = request.user as { sub: number }
+  const id = parseInt(request.params.workoutId, 10)
+  if (isNaN(id)) return Errors.WORKOUT_NOT_FOUND(reply)
+
+  const exerciseId = Number(request.body?.exerciseId)
+  if (!Number.isInteger(exerciseId)) return Errors.VALIDATION_ERROR(reply, 'exerciseId is required')
+
+  // Снятый администратором подход не переносим: его видео уже стёрто с диска, и переезд
+  // в другое упражнение вернул бы в ленту запись без доказательства.
+  const set = await this.prisma.workoutSet.findFirst({
+    where: { id, userId: payload.sub, deletedAt: null },
+  })
+  if (!set) return Errors.WORKOUT_NOT_FOUND(reply)
+
+  // Повторное нажатие на то же упражнение — не ошибка: отвечаем тем же, что уже есть,
+  // и не гоняем пересчёт наград впустую.
+  if (set.exerciseId === exerciseId) {
+    return sendOk(reply, { ...toDto(set), week: weekKey(set.performedOn), awards: null })
+  }
+
+  const exercise = await this.prisma.exercise.findFirst({ where: { id: exerciseId, deletedAt: null } })
+  if (!exercise) return Errors.EXERCISE_NOT_FOUND(reply)
+
+  const moved = await this.prisma.workoutSet.update({ where: { id }, data: { exerciseId } })
+  request.log.info(
+    { workoutSetId: id, fromExerciseId: set.exerciseId, toExerciseId: exerciseId },
+    'Workout set moved to another exercise',
+  )
+
+  // По очереди, а не разом: оба пересчёта пишут в награды, и параллельный прогон по двум
+  // упражнениям одной недели незачем сводить в гонку ради доли секунды.
+  const from = await settleAwardsAround(this, request, set.exerciseId, set.performedOn)
+  const to   = await settleAwardsAround(this, request, exerciseId,     set.performedOn)
+  const awards = from || to
+    ? {
+        granted: (from?.granted ?? 0) + (to?.granted ?? 0),
+        revoked: (from?.revoked ?? 0) + (to?.revoked ?? 0),
+        weeks:   (from?.weeks   ?? 0) + (to?.weeks   ?? 0),
+      }
+    : null
+
+  return sendOk(reply, {
+    ...toDto(moved),
+    week: weekKey(moved.performedOn),
+    exercise: { id: exercise.id, name: exercise.name, measurement: exercise.measurement },
+    /** Что стало с медалями обоих упражнений. null — неделя ещё идёт, медалей за неё не было. */
+    awards,
+  })
+}
+
+/**
  * Пересчёт наград после того, как состав подходов закрытой недели изменился.
  *
  * Только для закрытых недель: за текущую медали ещё не выдавали, и трогать её нельзя.

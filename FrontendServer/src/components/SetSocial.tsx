@@ -2,10 +2,11 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from 'react-query'
 import { api } from '@/lib/api'
 import { useAuth } from '@/context/AuthContext'
+import MoveSetForm, { moveNotice } from '@/components/MoveSetForm'
 import type { FeedItem, ReactionType, SetComment } from '@/types'
 
 /**
- * Реакции, комментарии, удаление своего подхода и жалоба на чужой.
+ * Реакции, комментарии, перенос и удаление своего подхода, жалоба на чужой.
  *
  * Реакция и жалоба разведены намеренно. «Слабовато» — оценка усилия внутри своей компании,
  * жалоба — обращение к администратору о том, что подход нельзя засчитать. Одна кнопка на два
@@ -16,6 +17,11 @@ import type { FeedItem, ReactionType, SetComment } from '@/types'
  * подхода ровно одно действие «что-то здесь не так», и оно на месте. Раньше удаление жило
  * только внутри табличного вида графика в дневнике — человек, выложивший дубль, искал его
  * там, где видел лишнее видео, то есть в ленте, и не находил.
+ *
+ * Рядом с ним — перенос в другое упражнение, и стоит он левее удаления намеренно. Ошибка
+ * разделом видна как раз в ленте («подтягивания в отжиманиях»), и до сих пор она чинилась
+ * единственной кнопкой, которая здесь была: удалить и залить видео заново. Кто увидел одну,
+ * должен увидеть и вторую — иначе исправление опечатки стоит целого подхода.
  */
 
 const REASONS: { code: string; label: string }[] = [
@@ -84,6 +90,11 @@ export default function SetSocial({ item, meId, onRemoved, onModerated }: {
   const [reason, setReason] = useState(REASONS[0].code)
   const [reportNote, setReportNote] = useState('')
   const [removing, setRemoving] = useState(false)
+  const [moving, setMoving] = useState(false)
+  // Перенос не убирает карточку: она остаётся на месте и после обновления ленты показывает
+  // уже новое упражнение. Строчка под ней говорит, что именно произошло, — без неё
+  // изменившееся название читается как сбой.
+  const [moved, setMoved] = useState<string | null>(null)
   const [moderating, setModerating] = useState(false)
   const [moderationReason, setModerationReason] = useState('')
 
@@ -175,7 +186,13 @@ export default function SetSocial({ item, meId, onRemoved, onModerated }: {
 
         <div className="ml-auto flex items-center gap-3">
           {item.isMine && (
-            <button type="button" onClick={() => setRemoving((v) => !v)}
+            <button type="button" onClick={() => { setMoving((v) => !v); setRemoving(false) }}
+                    className="text-xs text-neutral-400 hover:text-primary-600 transition">
+              Не то упражнение
+            </button>
+          )}
+          {item.isMine && (
+            <button type="button" onClick={() => { setRemoving((v) => !v); setMoving(false) }}
                     className="text-xs text-neutral-400 hover:text-red-600 transition">
               Удалить
             </button>
@@ -225,6 +242,26 @@ export default function SetSocial({ item, meId, onRemoved, onModerated }: {
             </button>
           </div>
         </div>
+      )}
+
+      {moving && (
+        <div className="mt-3">
+          <MoveSetForm
+            setId={item.id}
+            exerciseId={item.exercise.id}
+            repetitions={item.repetitions}
+            measurement={item.exercise.measurement}
+            weekBest={item.weekBest}
+            onCancel={() => setMoving(false)}
+            onMoved={(target, result) => { setMoving(false); setMoved(moveNotice(target, result)) }}
+          />
+        </div>
+      )}
+
+      {moved && (
+        <p className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+          {moved}
+        </p>
       )}
 
       {/* Видео стирается с сервера безвозвратно, поэтому спрашиваем прямо в карточке и

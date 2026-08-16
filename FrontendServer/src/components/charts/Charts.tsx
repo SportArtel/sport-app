@@ -168,8 +168,11 @@ export type DiaryDaySets = {
  * Ось календарная, а не порядковая: между тренировками бывают пропуски, и равномерная
  * расстановка врала бы о том, что занимались каждый день.
  */
-export function DiaryChart({ days, title, hint, onDeleteSet }: {
-  days: DiaryDaySets[]; title: string; hint?: string; onDeleteSet?: (setId: number) => void
+export function DiaryChart({ days, title, hint, onDeleteSet, onMoveSet }: {
+  days: DiaryDaySets[]; title: string; hint?: string
+  onDeleteSet?: (setId: number) => void
+  /** Подход записан не в то упражнение — перенос стоит рядом с удалением, а не вместо него. */
+  onMoveSet?: (setId: number) => void
 }) {
   const [hover, setHover] = useState<number | null>(null)
   const W = 720, H = 220, PAD_L = 30, PAD_R = 8, PAD_T = 10, PAD_B = 26
@@ -221,6 +224,12 @@ export function DiaryChart({ days, title, hint, onDeleteSet }: {
                         )}
                         {/* Словом, а не крестиком: «×» рядом с числом читается как «закрыть
                             подсказку», и удаление в дневнике так и оставалось ненайденным. */}
+                        {/* Перенос стоит перед удалением: подход, записанный не в то
+                            упражнение, чинится им целиком, а удаление стоит видео. */}
+                        {onMoveSet && !s.removed && (
+                          <button type="button" onClick={() => onMoveSet(s.id)}
+                                  className="text-primary-600 hover:underline">перенести</button>
+                        )}
                         {onDeleteSet && !s.removed && (
                           <button type="button" onClick={() => onDeleteSet(s.id)}
                                   className="text-red-600 hover:underline">удалить</button>

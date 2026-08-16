@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from 'react-query'
 import { api, ensureFreshAccessToken } from '@/lib/api'
 import { DiaryChart, StatTile } from '@/components/charts/Charts'
 import WeekDeadline, { weekTimeLeft } from '@/components/WeekDeadline'
+import MoveSetForm, { moveNotice } from '@/components/MoveSetForm'
 import type { WorkoutLog, Measurement } from '@/types'
 import { unitLabel } from '@/types'
 import {
@@ -158,6 +159,11 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
   const [clipSec, setClipSec] = useState<number | null>(null)
   // Длинный ролик ждёт решения о качестве: файл выбран, но кодировать ещё не начали.
   const [pending, setPending] = useState<{ file: File; durationSec: number } | null>(null)
+  // Подход, записанный не в то упражнение. Выбор нового раздела показываем поверх страницы:
+  // жмут «перенести» в таблице, а она бывает на полтора экрана, и панель под ней осталась бы
+  // за краем видимого.
+  const [moving, setMoving] = useState<{ id: number; repetitions: number; weekBest: boolean } | null>(null)
+  const [moved, setMoved] = useState<string | null>(null)
   const [quality, setQuality] = useState<VideoQuality>('480p')
   // Быстрый путь кодирует со скоростью процессора, запасной — со скоростью воспроизведения.
   // Разница в ожидании десятикратная, и обещать одно вместо другого нельзя.
@@ -350,6 +356,18 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
   const days = data?.days ?? []
   const totals = data?.totals
   const week = data?.currentWeek
+
+  /**
+   * Идёт ли подход в зачёт ТЕКУЩЕЙ недели.
+   *
+   * В дневнике полгода истории, и старый подход с тем же числом повторений к зачёту
+   * отношения не имеет — предупреждать о нём значит пугать зря.
+   */
+  const isWeekBestNow = (id: number) => {
+    const day = days.find((d) => d.sets.some((s) => s.id === id))
+    const set = day?.sets.find((s) => s.id === id)
+    return !!(week && day && set && day.date >= week.from && day.date <= week.to && set.repetitions === week.best)
+  }
 
   /**
    * Выбран файл.
@@ -755,23 +773,49 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
 
           <DiaryChart
             title="Мои тренировки"
-            hint="Столбец — лучший подход дня. В подсказке все подходы за день и объём. Кнопка «Таблицей» — список подходов, там же можно удалить лишний."
+            hint="Столбец — лучший подход дня. В подсказке все подходы за день и объём. Кнопка «Таблицей» — список подходов, там же можно перенести подход в другое упражнение или удалить лишний."
             days={days}
             onDeleteSet={(id) => {
-              // Предупреждаем только про зачётный подход ТЕКУЩЕЙ недели: в дневнике полгода
-              // истории, и старый подход с тем же числом повторений к зачёту отношения не имеет.
-              const day = days.find((d) => d.sets.some((s) => s.id === id))
-              const set = day?.sets.find((s) => s.id === id)
-              const inThisWeek = !!(week && day && day.date >= week.from && day.date <= week.to)
-              const warning = inThisWeek && set && set.repetitions === week!.best
+              const warning = isWeekBestNow(id)
                 ? '\n\nЭто лучший подход недели — сейчас в зачёт идёт именно он. После удаления зачётным станет следующий по величине.'
                 : ''
               if (confirm(`Удалить подход вместе с видео? Файл сотрётся с сервера безвозвратно.${warning}`)) {
                 remove.mutate(id)
               }
             }}
+            onMoveSet={(id) => {
+              const set = days.flatMap((d) => d.sets).find((s) => s.id === id)
+              if (!set) return
+              setMoved(null)
+              setMoving({ id, repetitions: set.repetitions, weekBest: isWeekBestNow(id) })
+            }}
           />
         </>
+      )}
+
+      {/* Перенесённый подход исчезает из этого дневника — он теперь в другом упражнении.
+          Без строчки об этом пропажа читается как удаление, которого человек не просил. */}
+      {moved && (
+        <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm text-emerald-900">
+          {moved} В этом дневнике его больше нет — он в новом упражнении, вместе с видео.
+        </p>
+      )}
+
+      {moving && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-4"
+             onClick={() => setMoving(null)}>
+          <div className="w-full max-w-md" onClick={(e) => e.stopPropagation()}>
+            <MoveSetForm
+              setId={moving.id}
+              exerciseId={exerciseId}
+              repetitions={moving.repetitions}
+              measurement={measurement}
+              weekBest={moving.weekBest}
+              onCancel={() => setMoving(null)}
+              onMoved={(target, result) => { setMoving(null); setMoved(moveNotice(target, result)) }}
+            />
+          </div>
+        </div>
       )}
     </div>
   )

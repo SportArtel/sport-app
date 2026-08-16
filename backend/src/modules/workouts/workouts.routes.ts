@@ -1,7 +1,7 @@
 import type { FastifyInstance, RouteHandlerMethod } from 'fastify'
 import { requireAuth, requireRole } from '../../common/auth/guards.js'
 import {
-  listMyWorkouts, createMyWorkoutSet, deleteMyWorkoutSet, adminDeleteWorkoutSet,
+  listMyWorkouts, createMyWorkoutSet, moveMyWorkoutSet, deleteMyWorkoutSet, adminDeleteWorkoutSet,
 } from './workouts.controller.js'
 
 export default async function workoutsRoutes(app: FastifyInstance) {
@@ -19,6 +19,14 @@ export default async function workoutsRoutes(app: FastifyInstance) {
     schema: { tags: ['workouts'], security: [{ bearerAuth: [] }] },
     preHandler: requireAuth,
     handler: createMyWorkoutSet.bind(app) as RouteHandlerMethod,
+  })
+
+  // Перенос подхода в другое упражнение. Отдельно от записи: видео уже на сервере, и
+  // повторять его отправку ради исправленного поля незачем.
+  app.patch(`${pre}/:workoutId`, {
+    schema: { tags: ['workouts'], security: [{ bearerAuth: [] }] },
+    preHandler: requireAuth,
+    handler: moveMyWorkoutSet.bind(app) as RouteHandlerMethod,
   })
 
   app.delete(`${pre}/:workoutId`, {
