@@ -3,7 +3,7 @@ import { BASELINE_WINDOW, mean, round2 } from './scoring.service.js'
 import { weekEndsAt, weekKey, weekLabel, weekRange } from './week.service.js'
 import { clubsForWeek } from './club.service.js'
 import { weeklyBests as history } from './weeklyHistory.service.js'
-import { TEAM_NAMES, teamsForWeek, explainAssignment } from './weeklyTeam.service.js'
+import { MIN_TEAM_PARTICIPANTS, TEAM_NAMES, splitTeams, teamByUser } from './weeklyTeam.service.js'
 import type { AssignmentStep } from './weeklyTeam.service.js'
 
 /**
@@ -15,9 +15,11 @@ import type { AssignmentStep } from './weeklyTeam.service.js'
  * Таблиц две, потому что одна не может быть честной сразу для всех:
  *
  * - «Абсолют» — по сырым повторениям. Здесь выигрывает самый сильный, и это правильно:
- *   иначе рекорд обесценивается.
+ *   иначе рекорд обесценивается. Личная таблица и ничего кроме: команд в «Абсолюте» нет,
+ *   потому что честного командного счёта по силе не бывает — см. `weeklyTeam.service`.
  * - «Прогресс» — по превышению своего обычного уровня. Здесь у новичка с 8 повторениями
  *   те же шансы, что у ветерана с 30. Без этой таблицы слабые участники не имеют цели вовсе.
+ *   Командная игра живёт здесь, и только здесь.
  */
 
 /** Сколько недель истории смотрим для уровня. */
@@ -47,7 +49,12 @@ export type WeeklyEntry = {
   gain: number
   /** Сколько прошлых недель попало в уровень. 0 — человек выступает впервые. */
   weeksCounted: number
-  /** Команда недели: 0 — синие, 1 — красные. null, если назначения нет. */
+  /**
+   * Команда недели: 0 — синие, 1 — красные. null — команд нет.
+   *
+   * Заполняется только в «Прогрессе»: в «Абсолюте» команд не существует, а в бедную неделю
+   * их нет и в «Прогрессе» — см. `MIN_TEAM_PARTICIPANTS`.
+   */
   team: number | null
   /** Видео зачётного подхода: результат в таблице должен быть проверяемым на месте. */
   videoUrl: string | null
@@ -56,16 +63,12 @@ export type WeeklyEntry = {
 export type TeamStanding = {
   team: number
   name: string
+  /** Все участники команды идут в счёт: без прошлых недель в «Прогресс» не попадают вовсе. */
   members: number
-  /** Сумма лучших результатов — привычная цифра. */
+  /** Сумма лучших результатов — справочно, счёт по ней не считается. */
   total: number
-  /** Ожидание по составу: сумма уровней. По разнице начисляется фора. */
-  expected: number
-  /** Фора, начисленная более слабой по составу команде. */
-  handicap: number
-  /** Средний прирост зачётных участников — счёт в таблице «Прогресс». */
+  /** Средний прирост участников — счёт команды. */
   avgGain: number
-  counted: number
 }
 
 export type ClubStanding = {
@@ -86,18 +89,16 @@ export type WeeklyStandings = {
   absolute: WeeklyEntry[]
   /** Только те, кому есть с чем сравнивать: в первую неделю прироста не существует. */
   progress: WeeklyEntry[]
-  /** Команды «Абсолюта». */
+  /** Команды «Прогресса». Пусто, если участников слишком мало для командного счёта. */
   teams: TeamStanding[]
-  /** Команды «Прогресса» — состав другой, и это намеренно. */
-  progressTeams: TeamStanding[]
   /**
-   * Как собирались составы: кто пришёл, с каким числом и почему попал именно сюда.
+   * Как собрался состав: кого куда отправило и почему.
    *
    * Автоматическое деление — единственное на странице, чего человек не выбирал сам. Показать
    * его расчёт дешевле, чем каждый раз объяснять, почему восемнадцать повторений оказались
    * рядом с двадцатью пятью, а не с тринадцатью.
    */
-  assignment: { absolute: AssignmentStep[]; progress: AssignmentStep[] }
+  assignment: AssignmentStep[]
   clubs: ClubStanding[]
 }
 
@@ -168,45 +169,6 @@ export async function getWeeklyStandings(
   }
 
   // ─── Командный зачёт ───────────────────────────────────────────────────────
-  // Составы собраны автоматически при первых подходах недели, поэтому здесь остаётся
-  // только посчитать.
-  //
-  // «Абсолют» — сумма результатов плюс фора по разнице ожидаемых сил: балансировка на входе
-  // не бывает идеальной, и остаток компенсируется арифметикой.
-  // «Прогресс» — СРЕДНИЙ прирост, а не сумма: иначе команда с большим числом зачётных
-  // участников выигрывала бы численностью.
-  const [absTeamByUser, progTeamByUser, absSteps, progSteps] = await Promise.all([
-    teamsForWeek(prisma, exerciseId, key, 'ABSOLUTE'),
-    teamsForWeek(prisma, exerciseId, key, 'PROGRESS'),
-    explainAssignment(prisma, exerciseId, when, 'ABSOLUTE'),
-    explainAssignment(prisma, exerciseId, when, 'PROGRESS'),
-  ])
-  for (const e of entries) e.team = absTeamByUser.get(e.userId)?.team ?? null
-
-  /**
-   * Чего ждём от человека в этой неделе.
-   *
-   * Обычно это его уровень. У новичка уровня ещё нет, и раньше он входил в ожидание нулём —
-   * а результат его при этом считался полностью. Команда с новичком выглядела слабой ровно
-   * настолько, насколько он силён, и получала фору за силу: в неделю 2026-W33 синие получили
-   * +8 за то, что Сергей, подтянувшийся 25 раз, был засчитан как ноль.
-   *
-   * Поэтому пока уровень неизвестен, ожидание равно показанному результату. Тогда новичок
-   * не даёт команде ни форы, ни штрафа, и это не приблизительно, а точно: перевес в зачёте
-   * равен (свой результат − своё ожидание) одной команды минус то же самое у другой, так что
-   * человек, у которого эти два числа совпали, добавляет к перевесу ровно ноль.
-   *
-   * Балансировка составов решает ту же задачу своим способом: там человек ещё ничего не
-   * показал, поэтому неизвестному приписывается медиана уже назначенных — см. `ensureWeeklyTeam`.
-   *
-   * Уровень берём тот же, что показан человеку в таблице, а не снимок из `weekly_teams`.
-   * Снимок хранит, по чему делили составы в понедельник, — это запись о прошлом, и она
-   * может расходиться с сегодняшним знанием. Фора, посчитанная по одному числу рядом с
-   * показанным другим, необъяснима: именно на этом расхождении и вскрылось, что турнирная
-   * история в снимок не попадала вовсе.
-   */
-  const expectedOf = (e: WeeklyEntry) => e.level
-
   /**
    * В счёт прогресса идут только те, кому есть с чем сравнивать.
    *
@@ -219,38 +181,47 @@ export async function getWeeklyStandings(
    * полностью: там его результат — такой же результат, как у всех.
    */
   const comparable = (e: WeeklyEntry) => e.weeksCounted > 0
-
-  const aggregate = (members: WeeklyEntry[], t: number): TeamStanding => {
-    const gains = members.map((e) => e.gain)
-    return {
-      team:     t,
-      name:     TEAM_NAMES[t],
-      members:  members.length,
-      total:    members.reduce((a, e) => a + e.best, 0),
-      expected: round2(members.reduce((a, e) => a + expectedOf(e), 0)),
-      handicap: 0,
-      avgGain:  gains.length ? round2(mean(gains)) : 0,
-      counted:  gains.length,
-    }
-  }
-
-  // «Абсолют»: сумма результатов плюс фора по разнице ожиданий.
-  const teams = [0, 1].map((t) => aggregate(entries.filter((e) => e.team === t), t))
-  const gap = round2(Math.abs(teams[0].expected - teams[1].expected))
-  teams[teams[0].expected <= teams[1].expected ? 0 : 1].handicap = gap
+  const contenders = entries.filter(comparable)
 
   /**
-   * «Прогресс»: свой состав и свои участники.
+   * Составы считаются здесь и нигде не хранятся.
    *
-   * Форы здесь нет и быть не может — счёт это средний прирост, а ожидаемый прирост у всех
-   * нулевой, компенсировать нечего. Участвуют только те, у кого есть прошлые недели: в свою
-   * первую неделю человек не показывает ни роста, ни спада, и место в этой таблице ему
-   * нечем занять.
+   * Уровень каждого уже посчитан выше по прошлым неделям, то есть по данным, закрытым до
+   * начала этой недели. Значит деление — чистая функция от того, кто в неделе участвует, и
+   * повторный расчёт всегда даёт тот же ответ. Порядок прихода в него не входит вовсе, и
+   * влиять на свой состав человеку нечем.
+   *
+   * Раньше состав лежал в `weekly_teams` и собирался по мере появления людей. Снимок жил
+   * своей жизнью: он хранил уровень, посчитанный в понедельник другим кодом, и расходился
+   * с уровнем, показанным в этой же таблице.
    */
-  const progressEntries = entries
-    .filter(comparable)
-    .map((e) => ({ ...e, team: progTeamByUser.get(e.userId)?.team ?? null }))
-  const progressTeams = [0, 1].map((t) => aggregate(progressEntries.filter((e) => e.team === t), t))
+  const enoughForTeams = contenders.length >= MIN_TEAM_PARTICIPANTS
+  const assignment = enoughForTeams
+    ? splitTeams(contenders.map((e) => ({ userId: e.userId, displayName: e.displayName, level: e.level })), exerciseId)
+    : []
+  const teamOf = teamByUser(assignment)
+
+  /**
+   * «Прогресс»: счёт команды — СРЕДНИЙ прирост, а не сумма.
+   *
+   * Сумма выигрывалась бы численностью: четверо, прибавившие по одному повторению, обошли бы
+   * одного, прибавившего три. Форы здесь нет и быть не может — ожидаемый прирост у всех
+   * одинаково нулевой, компенсировать нечего.
+   */
+  const progressEntries = contenders.map((e) => ({ ...e, team: teamOf.get(e.userId) ?? null }))
+
+  const teams: TeamStanding[] = enoughForTeams
+    ? [0, 1].map((t) => {
+      const members = progressEntries.filter((e) => e.team === t)
+      return {
+        team:    t,
+        name:    TEAM_NAMES[t],
+        members: members.length,
+        total:   members.reduce((a, e) => a + e.best, 0),
+        avgGain: members.length ? round2(mean(members.map((e) => e.gain))) : 0,
+      }
+    })
+    : []
 
   // ─── Межклубный зачёт ──────────────────────────────────────────────────────
   // Счёт клуба — СРЕДНИЙ прирост его участников, а не сумма: иначе большой клуб выигрывал бы
@@ -291,12 +262,11 @@ export async function getWeeklyStandings(
       isCurrent: weekKey(new Date()) === key,
     },
     absolute: [...entries].sort((a, b) => b.best - a.best || a.displayName.localeCompare(b.displayName)),
-    // В «Прогрессе» участвуют только те, у кого есть прошлые недели, и команда у них своя.
+    // В «Прогрессе» участвуют только те, у кого есть прошлые недели.
     progress: [...progressEntries]
       .sort((a, b) => b.gain - a.gain || a.displayName.localeCompare(b.displayName)),
     teams,
-    progressTeams,
-    assignment: { absolute: absSteps, progress: progSteps },
+    assignment,
     clubs,
   }
 }

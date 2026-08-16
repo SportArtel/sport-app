@@ -78,9 +78,12 @@ function Podium({ medals, mode, unit, meId, isCurrent }: {
 
 /** Кубок берёт состав целиком, поэтому и показывается он составом, а не строчкой на человека. */
 function Cup({ cup, meId }: { cup: RecapCup; meId?: number }) {
+  // Командный «Абсолют» отменён: кубки за него остались у людей, но выдаются только за те
+  // недели, когда это соревнование ещё существовало. Счёта у них сегодня нет — он считался
+  // по форе, которой в нынешнем зачёте не бывает.
   const where = cup.category === 'CLUB'
     ? 'Клубный зачёт'
-    : cup.category === 'TEAM_PROGRESS' ? 'Команды · прогресс' : 'Команды · абсолют'
+    : cup.category === 'TEAM_PROGRESS' ? 'Команды · прогресс' : 'Команды · абсолют (соревнование отменено)'
 
   return (
     <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
@@ -88,7 +91,7 @@ function Cup({ cup, meId }: { cup: RecapCup; meId?: number }) {
         <span className="text-2xl">{awardIcon({ type: 'TEAM_CUP', category: cup.category })}</span>
         <div className="min-w-0">
           <div className="text-sm font-semibold text-amber-900">«{cup.name}»</div>
-          <div className="text-xs text-amber-800">{where} · счёт {cup.score}</div>
+          <div className="text-xs text-amber-800">{where}{cup.score && ` · счёт ${cup.score}`}</div>
         </div>
       </div>
       <p className="mt-2 text-xs text-amber-900">
@@ -107,8 +110,8 @@ function Cup({ cup, meId }: { cup: RecapCup; meId?: number }) {
  * Что неделя изменила.
  *
  * Уровень — единственное число, которое переходит в следующую неделю: от него будет считаться
- * прирост, по нему делятся команды и начисляется фора. Поэтому разбор заканчивается им, а не
- * итоговой таблицей: таблица осталась в прошлом, уровень идёт дальше.
+ * прирост, и по нему же разделятся команды. Поэтому разбор заканчивается им, а не итоговой
+ * таблицей: таблица осталась в прошлом, уровень идёт дальше.
  */
 function LevelChanges({ ex }: { ex: RecapExercise }) {
   const moved = ex.levels.filter((l) => !l.firstWeek && Math.abs(l.delta) >= 0.01)

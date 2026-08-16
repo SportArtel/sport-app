@@ -2,7 +2,7 @@ import type { PrismaClient, AchievementCategory, AchievementType } from '@prisma
 import { weekFromKey, weekKey, weekLabel, weekRange } from './week.service.js'
 import { getWeeklyStandings } from './weeklyStandings.service.js'
 import type { ClubStanding, TeamStanding, WeeklyEntry } from './weeklyStandings.service.js'
-import { TEAM_NAMES, teamsForWeek } from './weeklyTeam.service.js'
+import { TEAM_NAMES, archivedAbsoluteTeams } from './weeklyTeam.service.js'
 import { clubsForWeek } from './club.service.js'
 
 /**
@@ -128,12 +128,9 @@ type AwardRow = {
 const isMedal = (a: { type: AchievementType }) => MEDALS.includes(a.type)
 
 /** Счёт, которым выигран командный кубок, — тот же, по которому он и начислялся. */
-function teamScore(t: TeamStanding | undefined, category: AchievementCategory): string {
+function teamScore(t: TeamStanding | undefined): string {
   if (!t) return ''
   const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2))
-  if (category === 'TEAM') {
-    return t.handicap > 0 ? `${t.total} + ${fmt(t.handicap)} форы = ${fmt(t.total + t.handicap)}` : `${t.total}`
-  }
   return t.avgGain > 0 ? `+${fmt(t.avgGain)}` : fmt(t.avgGain)
 }
 
@@ -190,15 +187,25 @@ export async function myAwardsForWeek(
   })
   if (rows.length === 0) return []
 
-  // Названия команд нужны только кубкам, поэтому и поднимаем их только под кубки.
+  // Названия команд нужны только кубкам, поэтому и поднимаем их только под кубки. Состав
+  // нигде не лежит, и за нынешним приходится идти в таблицу недели — но идём туда, лишь
+  // когда кубок действительно есть, а это редкость.
+  const when = weekFromKey(week)
   const teamNames = new Map<string, string>()
-  for (const scope of ['ABSOLUTE', 'PROGRESS'] as const) {
-    const category = scope === 'ABSOLUTE' ? 'TEAM' : 'TEAM_PROGRESS'
-    for (const exId of new Set(rows.filter((r) => r.category === category && r.exerciseId).map((r) => r.exerciseId!))) {
-      const teams = await teamsForWeek(prisma, exId, week, scope)
-      const mine = teams.get(userId)
-      if (mine) teamNames.set(`${category}:${exId}`, TEAM_NAMES[mine.team] ?? '')
+  const exercisesWith = (category: AchievementCategory) =>
+    new Set(rows.filter((r) => r.category === category && r.exerciseId).map((r) => r.exerciseId!))
+
+  if (when) {
+    for (const exId of exercisesWith('TEAM_PROGRESS')) {
+      const standings = await getWeeklyStandings(prisma, exId, when)
+      const team = standings?.progress.find((e) => e.userId === userId)?.team
+      if (team !== null && team !== undefined) teamNames.set(`TEAM_PROGRESS:${exId}`, TEAM_NAMES[team] ?? '')
     }
+  }
+  // Кубки за командный «Абсолют» больше не выдаются, но у старых недель они есть.
+  for (const exId of exercisesWith('TEAM')) {
+    const mine = (await archivedAbsoluteTeams(prisma, exId, week)).get(userId)
+    if (mine !== undefined) teamNames.set(`TEAM:${exId}`, TEAM_NAMES[mine] ?? '')
   }
   const club = rows.some((r) => r.category === 'CLUB')
     ? (await clubsForWeek(prisma, [userId], week)).get(userId) ?? null
@@ -288,19 +295,31 @@ export async function getWeekRecap(
     const cupHolders = (category: AchievementCategory) =>
       exAwards.filter((a) => !isMedal(a) && a.category === category)
 
-    for (const [category, scope, teams] of [
-      ['TEAM', 'ABSOLUTE', standings.teams],
-      ['TEAM_PROGRESS', 'PROGRESS', standings.progressTeams],
-    ] as const) {
-      const holders = cupHolders(category)
-      if (holders.length === 0) continue
-      const assignment = await teamsForWeek(prisma, exerciseId, week, scope)
-      const team = assignment.get(holders[0].userId)?.team ?? null
+    const progressHolders = cupHolders('TEAM_PROGRESS')
+    if (progressHolders.length > 0) {
+      const team = standings.progress.find((e) => e.userId === progressHolders[0].userId)?.team ?? null
       cups.push({
-        category,
-        name:    team === null ? 'Команда' : TEAM_NAMES[team],
-        score:   teamScore(teams.find((t) => t.team === team), category),
-        members: holders.map((a) => ({ userId: a.userId, displayName: byUser.get(a.userId)?.displayName ?? a.user.fullName })),
+        category: 'TEAM_PROGRESS',
+        name:     team === null ? 'Команда' : TEAM_NAMES[team],
+        score:    teamScore(standings.teams.find((t) => t.team === team)),
+        members:  progressHolders.map((a) => ({ userId: a.userId, displayName: byUser.get(a.userId)?.displayName ?? a.user.fullName })),
+      })
+    }
+
+    /**
+     * Кубок за командный «Абсолют» — только у старых недель: соревнование отменено, новых
+     * не выдают. Счёта у него здесь нет и быть не может — считался он по форе, которой в
+     * нынешнем зачёте не существует, и показать сегодня можно только за кого он взят.
+     */
+    const legacyHolders = cupHolders('TEAM')
+    if (legacyHolders.length > 0) {
+      const archived = await archivedAbsoluteTeams(prisma, exerciseId, week)
+      const team = archived.get(legacyHolders[0].userId) ?? null
+      cups.push({
+        category: 'TEAM',
+        name:     team === null ? 'Команда' : TEAM_NAMES[team],
+        score:    '',
+        members:  legacyHolders.map((a) => ({ userId: a.userId, displayName: byUser.get(a.userId)?.displayName ?? a.user.fullName })),
       })
     }
 

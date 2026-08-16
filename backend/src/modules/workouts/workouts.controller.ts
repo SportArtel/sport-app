@@ -5,7 +5,6 @@ import { sendOk, sendCreated, sendNoContent } from '../../common/http/reply.js'
 import { writeAudit } from '../../common/audit.js'
 import { saveAndConvertVideo, getVideoUrl, deleteVideo, VideoTrackLostError } from '../../services/video.service.js'
 import { weekEndsAt, weekKey, weekRange } from '../../services/week.service.js'
-import { ensureWeeklyTeams } from '../../services/weeklyTeam.service.js'
 import { reconcileAwardsSince } from '../../services/weeklyAwards.service.js'
 
 /**
@@ -159,21 +158,16 @@ export async function createMyWorkoutSet(this: FastifyInstance, request: Fastify
       data:  { videoUrl: getVideoUrl(meta.fileName), videoDurationSec: meta.durationSec },
     })
 
-    // Команда назначается при первом подходе недели и дальше не меняется. Транзакция
-    // сериализует одновременные первые отправки, иначе обе увидят одинаковые суммы
-    // и уедут в одну команду.
+    // Команду записывать некуда и незачем: состав недели — чистая функция от уровней,
+    // он считается при показе таблицы и нигде не хранится (см. weeklyTeam.service).
     const week = weekKey(performedOn)
-    const assignment = await this.prisma.$transaction((tx) =>
-      ensureWeeklyTeams(tx, payload.sub, exerciseId, performedOn))
 
     // Записали задним числом в уже закрытую неделю — её таблица изменилась, значит и медали
     // за неё могли перейти к другим. Внутри для текущей недели это пустая операция, так что
     // обычную запись «сегодняшним днём» вызов не задерживает.
     await settleAwardsAround(this, request, exerciseId, performedOn)
 
-    // Команда «Абсолюта» — та, что показывается сразу: она есть у всех с первого подхода.
-    // В «Прогресс» человек попадает со второй недели, когда появляется с чем сравнивать.
-    return sendCreated(reply, { ...toDto(saved), week, team: assignment.absolute })
+    return sendCreated(reply, { ...toDto(saved), week })
   } catch (err) {
     // Подход без видео существовать не должен — откатываем запись.
     await this.prisma.workoutSet.delete({ where: { id: created.id } }).catch(() => {})

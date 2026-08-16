@@ -15,17 +15,16 @@ import { unitLabel } from '@/types'
  *
  * Таблиц две, потому что одна не может быть честной для всех сразу: в «Абсолюте» выигрывает
  * самый сильный, в «Прогрессе» — тот, кто сильнее превзошёл свой обычный уровень.
+ *
+ * Команды живут только в «Прогрессе». В «Абсолюте» их нет и быть не может: вклад человека
+ * там равен его силе, а она отличается в разы, и никакое деление составов этого не уравняет.
  */
-function Row({ e, mode, meId, side, onPlay }: {
-  e: WeeklyEntry; mode: 'absolute' | 'progress'; meId?: number; side: 'left' | 'right'
+/** Строка командной таблицы. Команды бывают только в «Прогрессе», поэтому и счёт тут один. */
+function Row({ e, meId, side, onPlay }: {
+  e: WeeklyEntry; meId?: number; side: 'left' | 'right'
   onPlay: (e: WeeklyEntry) => void
 }) {
-  const firstWeek = e.weeksCounted === 0
-  const value = mode === 'absolute'
-    ? String(e.best)
-    // В первую неделю прирост нулевой по построению, и в счёт команды он не идёт: показываем
-    // прочерк, иначе ноль читается как «стоял на месте».
-    : firstWeek ? '—' : e.gain > 0 ? `+${e.gain.toFixed(2)}` : e.gain.toFixed(2)
+  const value = e.gain > 0 ? `+${e.gain.toFixed(2)}` : e.gain.toFixed(2)
   const tone = side === 'left' ? 'text-blue-700' : 'text-red-700'
   // Результат кликабелен, когда есть видео: цифра в таблице должна проверяться на месте,
   // иначе за ней приходится идти в ленту и искать нужный подход глазами.
@@ -42,13 +41,7 @@ function Row({ e, mode, meId, side, onPlay }: {
       <div className={`text-sm font-medium truncate ${side === 'left' ? 'text-blue-700' : 'text-red-700'}`}>
         {e.displayName}{e.userId === meId && <span className="text-neutral-400"> — вы</span>}
       </div>
-      <div className="text-xs text-neutral-500">
-        {mode === 'absolute'
-          ? `подходов ${e.sets}`
-          : firstWeek
-            ? `первая неделя · ${e.best} — с чем сравнивать, появится на следующей`
-            : `уровень ${e.level.toFixed(2)}`}
-      </div>
+      <div className="text-xs text-neutral-500">уровень {e.level.toFixed(2)}</div>
     </div>
   )
   const avatar = (
@@ -78,17 +71,12 @@ function Row({ e, mode, meId, side, onPlay }: {
  * Участники разнесены по колонкам: слева синие, справа красные. Одним списком с колонкой
  * «команда» противостояние не читается — а именно оно тут главное.
  */
-function Table({ rows, mode, meId, teams, empty, onPlay }: {
-  rows: WeeklyEntry[]; mode: 'absolute' | 'progress'; meId?: number; teams: TeamStanding[]
-  empty: string; onPlay: (e: WeeklyEntry) => void
+function Table({ rows, meId, teams, onPlay }: {
+  rows: WeeklyEntry[]; meId?: number; teams: TeamStanding[]
+  onPlay: (e: WeeklyEntry) => void
 }) {
-  if (rows.length === 0) {
-    return <p className="text-sm text-neutral-500 py-6 text-center">{empty}</p>
-  }
-
   const blue = rows.filter((r) => r.team === 0)
   const red  = rows.filter((r) => r.team === 1)
-  const noTeam = rows.filter((r) => r.team === null)
   const lines = Math.max(blue.length, red.length)
 
   return (
@@ -105,40 +93,90 @@ function Table({ rows, mode, meId, teams, empty, onPlay }: {
       <div className="divide-y divide-neutral-100">
         {Array.from({ length: lines }).map((_, i) => (
           <div key={i} className="grid grid-cols-2">
-            {blue[i] ? <Row e={blue[i]} mode={mode} meId={meId} side="left" onPlay={onPlay} />
+            {blue[i] ? <Row e={blue[i]} meId={meId} side="left" onPlay={onPlay} />
                      : <div className="border-r border-neutral-100" />}
-            {red[i] ? <Row e={red[i]} mode={mode} meId={meId} side="right" onPlay={onPlay} /> : <div />}
+            {red[i] ? <Row e={red[i]} meId={meId} side="right" onPlay={onPlay} /> : <div />}
           </div>
         ))}
       </div>
-
-      {noTeam.length > 0 && (
-        <div className="border-t border-neutral-200 px-3 py-2 text-xs text-neutral-500">
-          Без команды: {noTeam.map((r) => r.displayName).join(', ')}
-        </div>
-      )}
     </div>
   )
 }
 
 /**
- * Табло двух команд. В «Абсолюте» показываем сумму и фору раздельно — складывать их в одну
- * цифру можно, но тогда пропадает видно, откуда взялся перевес. В «Прогрессе» команды
- * сравниваются средним приростом, потому что состав может отличаться на человека.
+ * Таблица без команд — просто места сверху вниз.
+ *
+ * Так всегда выглядит «Абсолют»: там соревнуются люди, а не составы. И так же выглядит
+ * «Прогресс» в неделю, когда зачётных участников слишком мало для команд.
  */
-function TeamsScoreboard({ teams, mode, entries, unit }: {
-  teams: TeamStanding[]; mode: 'absolute' | 'progress'
-  /** Нужны, чтобы разложить фору по людям: из чего сложилось ожидание каждой команды. */
-  entries: WeeklyEntry[]
-  unit: string
+function RankedTable({ rows, mode, meId, empty, onPlay }: {
+  rows: WeeklyEntry[]; mode: 'absolute' | 'progress'; meId?: number
+  empty: string; onPlay: (e: WeeklyEntry) => void
 }) {
-  const [showMath, setShowMath] = useState(false)
-  if (teams.length !== 2 || teams.every((t) => t.members === 0)) return null
+  if (rows.length === 0) {
+    return <p className="text-sm text-neutral-500 py-6 text-center">{empty}</p>
+  }
+
+  const fmtGain = (n: number) => (n > 0 ? `+${n.toFixed(2)}` : n.toFixed(2))
+
+  return (
+    <div className="divide-y divide-neutral-100">
+      {rows.map((e, i) => {
+        const firstWeek = e.weeksCounted === 0
+        const value = mode === 'absolute' ? String(e.best) : firstWeek ? '—' : fmtGain(e.gain)
+        return (
+          <div key={e.userId} className="flex items-center gap-3 px-3 py-2.5">
+            {/* Место — первое, что ищут глазами, поэтому и стоит первым. */}
+            <div className={`w-6 text-sm tabular-nums text-center flex-shrink-0 ${
+              i === 0 ? 'font-bold text-amber-600' : 'text-neutral-400'
+            }`}>
+              {i + 1}
+            </div>
+            <img
+              src={e.avatarUrl ?? `https://ui-avatars.com/api/?name=${encodeURIComponent(e.displayName)}&background=525252&color=fff&size=36`}
+              alt="" className="h-9 w-9 rounded-full object-cover flex-shrink-0 ring-2 ring-neutral-200"
+            />
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-neutral-900 truncate">
+                {e.displayName}{e.userId === meId && <span className="text-neutral-400"> — вы</span>}
+              </div>
+              <div className="text-xs text-neutral-500">
+                {mode === 'absolute'
+                  ? `подходов ${e.sets}`
+                  : firstWeek
+                    ? `первая неделя · ${e.best} — с чем сравнивать, появится на следующей`
+                    : `уровень ${e.level.toFixed(2)}`}
+              </div>
+            </div>
+            <div className="ml-auto">
+              {e.videoUrl
+                ? (
+                  <button type="button" onClick={() => onPlay(e)} title="Посмотреть видео"
+                          className="text-sm font-semibold tabular-nums text-neutral-900 underline decoration-dotted underline-offset-4 hover:opacity-70 transition">
+                    {value}
+                  </button>
+                )
+                : <span className="text-sm font-semibold tabular-nums text-neutral-900">{value}</span>}
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/**
+ * Табло двух команд «Прогресса».
+ *
+ * Счёт — средний прирост, а не сумма: иначе побеждала бы численность, и четверо, прибавившие
+ * по одному повторению, обходили бы одного, прибавившего три. Форы здесь нет и не нужно —
+ * ожидаемый прирост у всех одинаково нулевой, компенсировать нечего.
+ */
+function TeamsScoreboard({ teams }: { teams: TeamStanding[] }) {
+  if (teams.length !== 2) return null
   const [a, b] = teams
-  const scoreOf = (t: TeamStanding) => (mode === 'absolute' ? t.total + t.handicap : t.avgGain)
-  const leader = scoreOf(a) === scoreOf(b) ? null : scoreOf(a) > scoreOf(b) ? 0 : 1
+  const leader = a.avgGain === b.avgGain ? null : a.avgGain > b.avgGain ? 0 : 1
   const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2))
-  const weaker = teams.find((t) => t.handicap > 0) ?? null
 
   return (
     <div className="mb-4">
@@ -147,95 +185,19 @@ function TeamsScoreboard({ teams, mode, entries, unit }: {
           <div key={t.team} className={`flex-1 px-4 py-4 text-center text-white ${i === 0 ? 'bg-blue-600' : 'bg-red-600'}`}>
             <div className="text-xs font-medium opacity-80">{t.name}</div>
             <div className="mt-0.5 text-3xl font-bold tabular-nums">
-              {mode === 'absolute' ? fmt(t.total + t.handicap) : (t.avgGain > 0 ? `+${fmt(t.avgGain)}` : fmt(t.avgGain))}
+              {t.avgGain > 0 ? `+${fmt(t.avgGain)}` : fmt(t.avgGain)}
             </div>
-            <div className="text-xs opacity-75 mt-1">
-              {mode === 'absolute'
-                ? (t.handicap > 0 ? `${t.total} + ${fmt(t.handicap)} форы` : `${t.total} повторений`)
-                : `в счёте ${t.counted} из ${t.members}`}
-            </div>
+            <div className="text-xs opacity-75 mt-1">средний прирост · {t.members} чел.</div>
             {leader === i && <div className="mt-1.5 text-xs font-semibold">ведёт</div>}
           </div>
         ))}
       </div>
       <p className="mt-2 text-xs text-neutral-500">
-        {mode === 'absolute'
-          ? 'Составы собираются автоматически при первом подходе недели и по ходу не меняются. Разница в силе составов компенсируется форой.'
-          : 'Свой состав, не такой как в «Абсолюте». Сравниваются средним приростом, а не суммой, поэтому форы здесь нет: ожидаемый прирост у всех одинаково нулевой, компенсировать нечего.'}
+        Команды делятся автоматически по уровням, посчитанным до начала недели, — поэтому
+        повлиять на свой состав нельзя ничем, и порядок, в котором люди записали подходы,
+        на него не влияет. Счёт — средний прирост: ни сила состава, ни его численность
+        преимущества не дают.
       </p>
-
-      {/* Фора — единственное число на экране, которое человек не может проверить сам:
-          остальные он видит своими глазами в таблице. Поэтому её расчёт показываем целиком,
-          по людям, а не просим верить на слово. */}
-      {mode === 'absolute' && (
-        <div className="mt-1.5">
-          <button
-            type="button"
-            onClick={() => setShowMath((v) => !v)}
-            className="text-xs text-primary-600 hover:underline"
-          >
-            {showMath ? 'Скрыть расчёт форы' : 'Как посчитана фора'}
-          </button>
-
-          {showMath && (
-            <div className="mt-2 rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-xs text-neutral-700 space-y-2.5">
-              <p>
-                Ожидание команды — сумма уровней её участников. Уровень это среднее лучших
-                результатов за прошлые недели, а у того, кто выступает впервые, — его же
-                сегодняшний результат.
-              </p>
-
-              {teams.map((t) => {
-                const mine = entries.filter((e) => e.team === t.team)
-                return (
-                  <div key={t.team}>
-                    <div className="font-medium text-neutral-900">
-                      {t.name}: ожидание {fmt(t.expected)}
-                    </div>
-                    <ul className="mt-0.5 space-y-0.5">
-                      {mine.map((e) => (
-                        <li key={e.userId} className="flex justify-between gap-3">
-                          <span className="truncate">
-                            {e.displayName}
-                            {e.weeksCounted === 0 && (
-                              <span className="text-neutral-400"> · первая неделя</span>
-                            )}
-                          </span>
-                          <span className="tabular-nums whitespace-nowrap">
-                            уровень {fmt(e.level)} · показал {e.best} {unit}
-                          </span>
-                        </li>
-                      ))}
-                      {mine.length === 0 && <li className="text-neutral-400">пока никого</li>}
-                    </ul>
-                  </div>
-                )
-              })}
-
-              <p>
-                {weaker
-                  ? <>
-                      Разница ожиданий {fmt(Math.abs(a.expected - b.expected))} отдаётся более
-                      слабому составу — это {weaker.name}. Итог: {teams.map((t, i) => (
-                        <span key={t.team}>
-                          {i > 0 && ', '}
-                          {t.name} {t.handicap > 0 ? `${t.total} + ${fmt(t.handicap)} = ` : ''}
-                          <b>{fmt(t.total + t.handicap)}</b>
-                        </span>
-                      ))}.
-                    </>
-                  : 'Составы равны по ожиданию, поэтому форы нет.'}
-              </p>
-
-              <p className="text-neutral-500">
-                Смысл форы: соревнование должно быть про то, кто превзошёл свой уровень, а не
-                про то, кому достался состав посильнее. Кто выступает впервые, на фору не
-                влияет — его ожидание равно его же результату.
-              </p>
-            </div>
-          )}
-        </div>
-      )}
     </div>
   )
 }
@@ -244,11 +206,11 @@ function TeamsScoreboard({ teams, mode, entries, unit }: {
  * Как собрались команды.
  *
  * Автоматическое деление — единственное на странице, чего человек не выбирал сам, и потому
- * единственное, что вызывает вопрос «почему я здесь». Показываем расчёт по шагам: кто пришёл,
- * каким числом его посчитали, что было на весах в тот момент и какое правило решило.
+ * единственное, что вызывает вопрос «почему я здесь». Показываем расчёт по шагам: кого куда
+ * отправило, что было на весах в тот момент и какое правило решило.
  *
- * Числа тут — оценки силы, а не результаты. Их легко перепутать, поэтому результат недели
- * в этой таблице не показывается вовсе: он рядом, в основной.
+ * Числа тут — уровни, а не результаты недели. Их легко перепутать, поэтому результат в этой
+ * таблице не показывается вовсе: он рядом, в основной.
  */
 function AssignmentLog({ steps, teams, unit }: {
   steps: AssignmentStep[]; teams: TeamStanding[]; unit: string
@@ -258,17 +220,11 @@ function AssignmentLog({ steps, teams, unit }: {
 
   const name = (t: number) => teams[t]?.name ?? (t === 0 ? 'Синие' : 'Красные')
   const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2))
-  const source: Record<AssignmentStep['estimateFrom'], string> = {
-    history: 'уровень по прошлым неделям',
-    result:  'выступает впервые — считаем по его результату этой недели',
-    median:  'выступает впервые и результата ещё нет — считаем как среднего из уже назначенных',
-  }
   const why: Record<AssignmentStep['reason'], string> = {
-    gap:   'перекос сил меньше',
-    count: 'силы поровну — выровняли по числу людей',
+    count: 'там меньше людей',
+    gap:   'людей поровну — ушёл туда, где сумма уровней меньше',
     hash:  'разницы нет — решил жребий',
   }
-  const mismatch = steps.some((s) => !s.matchesStored)
 
   return (
     <div className="mt-1.5">
@@ -280,9 +236,10 @@ function AssignmentLog({ steps, teams, unit }: {
       {open && (
         <div className="mt-2 rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-xs text-neutral-700 space-y-2.5">
           <p>
-            Команду назначают в момент первого подхода недели, и дальше она не меняется —
-            иначе можно было бы перебежать к тем, кто выигрывает. Каждый следующий участник
-            уходит туда, где после его прихода разница сил окажется меньше.
+            Делим по уровням, посчитанным <b>до</b> начала недели, — от сильного к слабому,
+            каждого в ту команду, где меньше людей. Результаты этой недели в деление не входят
+            вовсе, поэтому повлиять на свой состав нельзя, а расчёт можно повторить в любой
+            момент и получить тот же ответ.
           </p>
 
           <ol className="space-y-2">
@@ -296,11 +253,11 @@ function AssignmentLog({ steps, teams, unit }: {
                   </span>
                 </div>
                 <div className="mt-0.5 text-neutral-600">
-                  Считаем за <b>{fmt(s.estimate)}</b> {unit} — {source[s.estimateFrom]}.
+                  Уровень <b>{fmt(s.level)}</b> {unit}.
                 </div>
                 <div className="text-neutral-600">
                   {i === 0
-                    ? 'Пришёл первым — сравнивать не с кем.'
+                    ? 'Самый сильный — раскладку начинают с него.'
                     : <>
                         На весах было: {name(0)} {fmt(s.sumBefore[0])} ({s.countBefore[0]} чел.),{' '}
                         {name(1)} {fmt(s.sumBefore[1])} ({s.countBefore[1]} чел.). {why[s.reason]}.
@@ -309,14 +266,6 @@ function AssignmentLog({ steps, teams, unit }: {
               </li>
             ))}
           </ol>
-
-          {mismatch && (
-            <p className="text-amber-700">
-              Часть шагов не сходится с записанным составом: правила менялись уже после
-              деления, и пересчёт сегодня дал бы другой ответ. Команды при этом остаются
-              теми, что были назначены.
-            </p>
-          )}
         </div>
       )}
     </div>
@@ -409,6 +358,9 @@ export default function WeeklyPage() {
   )
 
   const items = (exercises?.items ?? []).filter((e) => e.isActive)
+  // Сервер отдаёт команды, только если участников хватает на соревнование; пустой список —
+  // это и есть ответ «команд на этой неделе нет».
+  const hasTeams = data?.teams.length === 2
 
   return (
     <MainLayout>
@@ -486,38 +438,36 @@ export default function WeeklyPage() {
 
           <p className="text-xs text-neutral-500 mb-3">
             {tab === 'absolute'
-              ? `По результату лучшего подхода (${unitLabel(data.exercise.measurement, 'long')}). Здесь выигрывает самый сильный.`
+              ? `По результату лучшего подхода (${unitLabel(data.exercise.measurement, 'long')}). Здесь выигрывает самый сильный, и команд тут нет: вклад человека равен его силе, а она отличается в разы — делить составы поровну всё равно не получится.`
               : tab === 'progress'
-              ? 'По превышению своего обычного уровня — среднего из лучших результатов прошлых недель. Здесь у новичка те же шансы, что у ветерана. Команды тут СВОИ, не такие как в «Абсолюте»: соревнования разные, и делить людей в них надо по-разному. Первая неделя человека сюда не попадает — прироста без прошлых недель не бывает.'
+              ? 'По превышению своего обычного уровня — среднего из лучших результатов прошлых недель. Здесь у новичка те же шансы, что у ветерана, и только здесь есть команды: ожидаемый прирост у всех одинаково нулевой, поэтому состав преимущества не даёт. Первая неделя человека сюда не попадает — прироста без прошлых недель не бывает.'
               : 'Место клуба — по среднему приросту его участников, а не по сумме: иначе большой клуб выигрывал бы численностью, а не тем, как занимались люди.'}
           </p>
 
-          {tab !== 'clubs' && (
-            <TeamsScoreboard
-              teams={tab === 'absolute' ? data.teams : data.progressTeams}
-              mode={tab}
-              entries={tab === 'absolute' ? data.absolute : data.progress}
-              unit={unitLabel(data.exercise.measurement)}
-            />
-          )}
-
-          {tab !== 'clubs' && (
-            <AssignmentLog
-              steps={tab === 'absolute' ? data.assignment.absolute : data.assignment.progress}
-              teams={tab === 'absolute' ? data.teams : data.progressTeams}
-              unit={unitLabel(data.exercise.measurement)}
-            />
+          {/* Команды — только в «Прогрессе», и только когда их хватает на соревнование:
+              двое — это дуэль, и «средний прирост» по одному человеку равен ему самому. */}
+          {tab === 'progress' && hasTeams && (
+            <>
+              <TeamsScoreboard teams={data.teams} />
+              <AssignmentLog
+                steps={data.assignment}
+                teams={data.teams}
+                unit={unitLabel(data.exercise.measurement)}
+              />
+            </>
           )}
 
           <div className="rounded-xl border border-neutral-200 bg-white shadow-sm overflow-hidden">
             {tab === 'clubs'
               ? <ClubsTable rows={data.clubs} />
-              : <Table
+              : tab === 'progress' && hasTeams
+              ? <Table rows={data.progress} meId={user?.id} teams={data.teams} onPlay={setPlaying} />
+              : <RankedTable
                   rows={tab === 'absolute' ? data.absolute : data.progress}
-                  mode={tab} meId={user?.id}
-                  teams={tab === 'absolute' ? data.teams : data.progressTeams}
-                  onPlay={setPlaying}
-                  empty="На этой неделе ещё никто не записал подход."
+                  mode={tab} meId={user?.id} onPlay={setPlaying}
+                  empty={tab === 'absolute'
+                    ? 'На этой неделе ещё никто не записал подход.'
+                    : 'Пока никого: в «Прогресс» попадают со второй недели, когда появляется с чем сравнивать.'}
                 />}
           </div>
 

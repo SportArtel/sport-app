@@ -500,7 +500,7 @@ export interface WeeklyEntry {
   gain: number
   /** Сколько прошлых недель попало в уровень. 0 — человек выступает впервые. */
   weeksCounted: number
-  /** Команда недели: 0 — синие, 1 — красные. */
+  /** Команда недели: 0 — синие, 1 — красные. Только в «Прогрессе»; null — команд нет. */
   team: number | null
   /** Видео зачётного подхода. null, если его уже нет. */
   videoUrl: string | null
@@ -509,16 +509,12 @@ export interface WeeklyEntry {
 export interface TeamStanding {
   team: number
   name: string
+  /** Все участники команды идут в счёт: без прошлых недель в «Прогресс» не попадают. */
   members: number
-  /** Сумма лучших результатов команды. */
+  /** Сумма лучших результатов — справочно, счёт считается не по ней. */
   total: number
-  /** Ожидание по составу — сумма уровней. */
-  expected: number
-  /** Фора, начисленная более слабой по составу команде. */
-  handicap: number
-  /** Средний прирост зачётных участников. */
+  /** Средний прирост участников — счёт команды. */
   avgGain: number
-  counted: number
 }
 
 export interface ClubStanding {
@@ -628,12 +624,10 @@ export interface WeeklyStandings {
   absolute: WeeklyEntry[]
   /** Только те, у кого есть прошлые недели: в первую неделю прироста не существует. */
   progress: WeeklyEntry[]
-  /** Команды «Абсолюта». */
+  /** Команды «Прогресса». Пусто, если участников слишком мало для командного счёта. */
   teams: TeamStanding[]
-  /** Команды «Прогресса» — состав другой, и это намеренно. */
-  progressTeams: TeamStanding[]
-  /** Как собирались составы: кто пришёл, с каким числом и почему попал именно сюда. */
-  assignment: { absolute: AssignmentStep[]; progress: AssignmentStep[] }
+  /** Как собрался состав: кого куда отправило и почему. */
+  assignment: AssignmentStep[]
   clubs: ClubStanding[]
 }
 
@@ -730,16 +724,12 @@ export interface LatestRecap {
 export interface AssignmentStep {
   userId: number
   displayName: string
-  /** Уровень по прошлым неделям. null — выступает впервые. */
-  level: number | null
-  /** Каким числом его посчитали при делении. */
-  estimate: number
-  estimateFrom: 'history' | 'result' | 'median'
+  /** Уровень по прошлым неделям — по нему и делят. */
+  level: number
   /** Суммы и численность команд ДО его прихода. */
   sumBefore: [number, number]
   countBefore: [number, number]
   team: number
-  /** gap — где перекос меньше, count — по числу людей, hash — жребий. */
-  reason: 'gap' | 'count' | 'hash'
-  matchesStored: boolean
+  /** count — выровняли численность, gap — где сумма уровней меньше, hash — жребий. */
+  reason: 'count' | 'gap' | 'hash'
 }

@@ -11,9 +11,11 @@ import { weekEndsAt, weekKey, weekRange } from './week.service.js'
  *
  * - ABSOLUTE — топ-3 по лучшему результату. Про силу.
  * - PROGRESS — топ-3 по приросту к своему уровню. Про усилие; здесь может выиграть новичок.
- * - TEAM     — кубок всем участникам победившей команды в «Абсолюте».
- * - TEAM_PROGRESS — то же в «Прогрессе». Соревнования два, составы у них разные, и один
- *   человек может взять оба кубка за неделю — или ни одного.
+ * - TEAM_PROGRESS — кубок всем участникам победившей команды. Команды есть только
+ *   в «Прогрессе», потому что честного командного счёта по сырой силе не бывает — почему
+ *   именно, разобрано в `weeklyTeam.service`.
+ * - TEAM     — кубок за командный «Абсолют». Больше не выдаётся: соревнования, за которое
+ *   он вручался, не существует. Выданные раньше остаются у людей, см. `reconcileWeekAwards`.
  * - CLUB     — кубок участникам победившего клуба.
  *
  * Золото за силу и золото за прогресс — разные достижения, и складывать их в одну медаль
@@ -92,33 +94,23 @@ export async function planWeeklyAwards(
   }
 
   /**
-   * Командные кубки — по одному на каждое соревнование.
+   * Командный кубок — участникам победившей команды «Прогресса».
    *
    * При ничьей не награждаем никого: кубок за ничью обесценивает кубок за победу. Пустую
-   * сторону тоже не считаем победой соперника — выигрывать не у кого.
-   *
-   * Кубков два, потому что и соревнований два, с разными составами. Взять оба за неделю
-   * можно, и это не двойная награда за одно и то же: в «Абсолюте» команда выиграла суммой
-   * повторений, в «Прогрессе» — тем, как люди прибавили к себе прежним.
+   * сторону тоже не считаем победой соперника — выигрывать не у кого. В бедную неделю команд
+   * нет вовсе (`standings.teams` пуст), и кубка тоже нет: двое — это дуэль, а не команды.
    */
-  const teamCup = (
-    teams: TeamStanding[],
-    members: WeeklyEntry[],
-    scoreOf: (t: TeamStanding) => number,
-    category: AchievementCategory,
-  ) => {
+  const teamCup = (teams: TeamStanding[], members: WeeklyEntry[]) => {
     const [a, b] = teams
     if (!a || !b || a.members === 0 || b.members === 0) return
-    if (scoreOf(a) === scoreOf(b)) return
-    const winner = scoreOf(a) > scoreOf(b) ? a.team : b.team
+    if (a.avgGain === b.avgGain) return
+    const winner = a.avgGain > b.avgGain ? a.team : b.team
     for (const e of members.filter((x) => x.team === winner)) {
-      plan.push({ userId: e.userId, type: 'TEAM_CUP', category, who: e.displayName })
+      plan.push({ userId: e.userId, type: 'TEAM_CUP', category: 'TEAM_PROGRESS', who: e.displayName })
     }
   }
 
-  teamCup(standings.teams, standings.absolute, (t) => t.total + t.handicap, 'TEAM')
-  // В «Прогрессе» счёт — средний прирост, форы там нет: ожидание у всех нулевое.
-  teamCup(standings.progressTeams, standings.progress, (t) => t.avgGain, 'TEAM_PROGRESS')
+  teamCup(standings.teams, standings.progress)
 
   // Клубный кубок: участникам победившего клуба. Нужны хотя бы два клуба, иначе
   // «победа» единственного клуба ничего не значит.
@@ -226,7 +218,17 @@ export async function reconcileWeekAwards(
   const planned = new Set(plan.map(awardKey))
   const held    = new Set(existing.map(awardKey))
 
-  const revoked = existing.filter((a) => !planned.has(awardKey(a)))
+  /**
+   * Кубки за командный «Абсолют» не снимаем никогда.
+   *
+   * Их больше не планируют — соревнования, за которое они вручались, не существует, — так что
+   * пересчёт снял бы их у всех при первом же прогоне. Но выданы они были честно, по правилам,
+   * которые тогда действовали, и отбирать награду задним числом из-за смены правил нельзя:
+   * человек не сделал ничего, чтобы её потерять.
+   *
+   * Поэтому категория `TEAM` доживает свой век как архивная: не начисляется и не снимается.
+   */
+  const revoked = existing.filter((a) => a.category !== 'TEAM' && !planned.has(awardKey(a)))
   const granted = plan.filter((p) => !held.has(awardKey(p)))
 
   if (revoked.length > 0) {
