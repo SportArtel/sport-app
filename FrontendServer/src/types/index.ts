@@ -626,6 +626,8 @@ export interface WeeklyStandings {
   progress: WeeklyEntry[]
   /** Команды «Прогресса». Пусто, если участников слишком мало для командного счёта. */
   teams: TeamStanding[]
+  /** Сколько зачётных участников нужно, чтобы команды собрались. */
+  minTeamParticipants: number
   /** Как собрался состав: кого куда отправило и почему. */
   assignment: AssignmentStep[]
   clubs: ClubStanding[]

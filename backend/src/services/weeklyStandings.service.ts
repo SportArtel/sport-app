@@ -92,6 +92,13 @@ export type WeeklyStandings = {
   /** Команды «Прогресса». Пусто, если участников слишком мало для командного счёта. */
   teams: TeamStanding[]
   /**
+   * Сколько зачётных участников нужно, чтобы команды вообще собрались.
+   *
+   * Отдаём числом, а не зашиваем в текст на странице: объяснение «почему команд нет» должно
+   * называть тот же порог, по которому их не собрали, иначе однажды разойдётся с правилом.
+   */
+  minTeamParticipants: number
+  /**
    * Как собрался состав: кого куда отправило и почему.
    *
    * Автоматическое деление — единственное на странице, чего человек не выбирал сам. Показать
@@ -266,6 +273,7 @@ export async function getWeeklyStandings(
     progress: [...progressEntries]
       .sort((a, b) => b.gain - a.gain || a.displayName.localeCompare(b.displayName)),
     teams,
+    minTeamParticipants: MIN_TEAM_PARTICIPANTS,
     assignment,
     clubs,
   }

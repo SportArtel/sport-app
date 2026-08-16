@@ -203,6 +203,43 @@ function TeamsScoreboard({ teams }: { teams: TeamStanding[] }) {
 }
 
 /**
+ * Почему команд нет.
+ *
+ * Пустое место себя не объясняет: человек видел табло на прошлой неделе и вправе спросить,
+ * куда оно делось, — а «команд нет» без причины читается как поломка. Причин ровно две,
+ * и обе про то, кого пускают в зачёт прироста.
+ */
+function NoTeamsNotice({ eligible, total, minimum }: {
+  eligible: number; total: number; minimum: number
+}) {
+  return (
+    <div className="mb-4 rounded-xl border border-neutral-200 bg-neutral-50 p-3">
+      <div className="text-sm font-medium text-neutral-900">
+        Команды на этой неделе не сформированы
+      </div>
+      <p className="mt-1 text-xs text-neutral-600">
+        {eligible === 0
+          ? <>
+              В «Прогресс» пока никто не попадает: прирост считается от уровня — среднего
+              за прошлые недели, — а прошлых недель по этому упражнению ещё ни у кого нет.
+              Команды собираются от {minimum} участников с историей.
+            </>
+          : <>
+              В зачёте {eligible} из {total}, а команды собираются от {minimum} участников.
+              В «Прогресс» попадают со второй недели по упражнению: в первую прирост считать
+              не от чего.
+            </>}
+      </p>
+      <p className="mt-1.5 text-xs text-neutral-500">
+        Порог нужен потому, что счёт команды — средний прирост её участников: по двоим он
+        скачет вдвое сильнее, чем по четверым, и вдвоём это уже не команды, а дуэль —
+        та же личная таблица, только другими словами.
+      </p>
+    </div>
+  )
+}
+
+/**
  * Как собрались команды.
  *
  * Автоматическое деление — единственное на странице, чего человек не выбирал сам, и потому
@@ -445,8 +482,9 @@ export default function WeeklyPage() {
           </p>
 
           {/* Команды — только в «Прогрессе», и только когда их хватает на соревнование:
-              двое — это дуэль, и «средний прирост» по одному человеку равен ему самому. */}
-          {tab === 'progress' && hasTeams && (
+              двое — это дуэль, и «средний прирост» по одному человеку равен ему самому.
+              Когда не хватило — говорим об этом прямо, а не оставляем пустое место. */}
+          {tab === 'progress' && (hasTeams ? (
             <>
               <TeamsScoreboard teams={data.teams} />
               <AssignmentLog
@@ -455,7 +493,15 @@ export default function WeeklyPage() {
                 unit={unitLabel(data.exercise.measurement)}
               />
             </>
-          )}
+          ) : data.absolute.length > 0 && (
+            /* В пустую неделю объяснять нечего: там не то что команд — подходов ещё нет,
+               и об этом говорит сама таблица. */
+            <NoTeamsNotice
+              eligible={data.progress.length}
+              total={data.absolute.length}
+              minimum={data.minTeamParticipants}
+            />
+          ))}
 
           <div className="rounded-xl border border-neutral-200 bg-white shadow-sm overflow-hidden">
             {tab === 'clubs'
