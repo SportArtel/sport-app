@@ -18,6 +18,9 @@ const today = () => new Date().toISOString().slice(0, 10)
  * Отправка идёт в две стадии, и вторая не видна человеку: после того как байты ушли, сервер
  * ещё перекодирует ролик, не отвечая. Без разделения индикатор замирает на 99% с подписью
  * «загрузка» — выглядит как повисшая страница, и её закрывают, теряя подход.
+ *
+ * Поэтому на экране это разные шаги — 2 и 3, — а не один затянувшийся: молчаливое ожидание
+ * должно быть названо, иначе оно читается как поломка.
  */
 type UploadPhase = 'idle' | 'uploading' | 'processing'
 
@@ -50,7 +53,11 @@ function humanDuration(sec: number): string {
 function uploadErrorText(e: any): string {
   if (e?.response?.data?.detail) return e.response.data.detail
   if (e?.response?.status === 401) {
-    return 'Сессия истекла. Обновите страницу и войдите заново — видео останется выбранным.'
+    // Обновление страницы здесь — худший совет: выбранный файл живёт только в этой вкладке и
+    // перезагрузку не переживает. А вот вход в соседней вкладке возвращает сессию, не трогая
+    // форму, — и повтор отправки уходит уже с новым токеном.
+    return 'Сессия истекла. Войдите заново в соседней вкладке и нажмите «Повторить отправку» — ' +
+           'выбранное видео останется. Если обновить эту страницу, файл придётся выбирать заново.'
   }
   // Ответа нет вообще: оборвалась связь или браузер отменил запрос.
   if (!e?.response) {
@@ -361,7 +368,7 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
   /**
    * Выход из сжатия, если оно встало.
    *
-   * Пока идёт обработка, кнопка «Записать подход» заблокирована — а сжатие идёт в реальном
+   * Пока идёт обработка, кнопка отправки заблокирована — а сжатие идёт в реальном
    * времени и зависит от того, отдаёт ли телефон кадры. Стоит ему их не отдать (свернули
    * браузер, погас экран), и форма превращается в тупик: индикатор стоит, отправить нельзя,
    * остаётся только уйти со страницы и снять подход заново. Такой тупик недопустим —
@@ -517,8 +524,8 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
                 {videoInfo?.reason && `, отправим как есть: ${videoInfo.reason}`}.
               </p>
               <p className="mt-0.5 text-xs text-neutral-500">
-                Шаг 2 сам не начнётся. Проверьте количество повторений и нажмите «Записать подход» —
-                тогда видео пойдёт на сервер.
+                Шаг 2 сам не начнётся. Проверьте количество повторений и нажмите
+                «Отправить видео на сервер» — дальше отправка и обработка идут сами.
               </p>
             </div>
           )
@@ -529,7 +536,7 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
         {squeeze !== null && (
           <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 space-y-1.5">
             <div className="flex justify-between text-xs font-medium text-emerald-900">
-              <span>Шаг 1 из 2: сжимаю видео на телефоне</span><span>{squeeze}%</span>
+              <span>Шаг 1 из 3: сжимаю видео на телефоне</span><span>{squeeze}%</span>
             </div>
             <div className="h-2 rounded-full bg-emerald-200 overflow-hidden">
               <div className="h-full rounded-full bg-emerald-600 transition-all" style={{ width: `${squeeze}%` }} />
@@ -540,7 +547,8 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
               {compressPath === 'realtime' && clipSec
                 ? ` и займёт около ${humanDuration(clipSec)}: столько же, сколько длится ролик`
                 : ' и обычно заметно быстрее, чем длится сам ролик'}.
-              Сама она видео не отправит: когда закончится, нажмите «Записать подход» — и пойдёт шаг 2.
+              Сама она видео не отправит: когда закончится, нажмите «Отправить видео на сервер» —
+              и пойдёт шаг 2.
             </p>
             <button type="button" onClick={skipCompression}
                     className="text-xs font-medium text-emerald-900 underline underline-offset-2">
@@ -549,12 +557,19 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
           </div>
         )}
 
-        {/* Шаг 2. У отправки две половины, и вторая молчит: пока сервер перекодирует ролик,
-            индикатор стоит на 100% — без подписи это выглядит как зависшая страница. */}
+        {/* Шаги 2 и 3. Запрос один, но для человека это разные стадии: пока идут байты, есть
+            проценты, а после последнего байта сервер молча перекодирует ролик. Раньше обе жили
+            под номером «2 из 2», и вторая выглядела как зависшая страница на 100% — самое
+            долгое ожидание было единственным, которое ничего о себе не сообщало.
+
+            Проценты у шага 3 не показываем намеренно: сервер о ходе обработки не отчитывается,
+            и рисовать движение, которого мы не знаем, значит врать. */}
         {progress !== null && (
           <div className="mt-3 rounded-lg border border-primary-200 bg-primary-50 px-3 py-2.5 space-y-1.5">
             <div className="flex justify-between text-xs font-medium text-primary-900">
-              <span>Шаг 2 из 2: отправляю видео на сервер</span><span>{progress}%</span>
+              {phase === 'processing'
+                ? <span>Шаг 3 из 3: сервер готовит видео</span>
+                : <><span>Шаг 2 из 3: отправляю видео на сервер</span><span>{progress}%</span></>}
             </div>
             <div className="h-2 rounded-full bg-primary-200 overflow-hidden">
               <div className={`h-full rounded-full bg-primary-600 transition-all ${phase === 'processing' ? 'animate-pulse' : ''}`}
@@ -562,7 +577,10 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
             </div>
             <p className="text-xs text-primary-900">
               {phase === 'processing'
-                ? 'Видео ушло, сервер его обрабатывает — обычно до минуты. Пожалуйста, не закрывайте страницу.'
+                ? 'Видео дошло целиком. Сервер переводит его в единый формат, чтобы ролик открывался ' +
+                  'на любом телефоне, и проверяет, что картинка на месте. Обычно это до минуты, но если ' +
+                  'в ту же минуту отправляет кто-то ещё — ваш ролик подождёт очереди. Пожалуйста, ' +
+                  'не закрывайте страницу и дождитесь подтверждения.'
                 : 'Пожалуйста, не закрывайте браузер до конца отправки.'}
             </p>
           </div>
@@ -582,10 +600,18 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <button type="submit" disabled={busy}
                   className="h-10 px-4 text-sm font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 transition disabled:opacity-50">
-            {/* Пока идёт сжатие, кнопка заблокирована — и должна сама объяснять, чего ждёт. */}
+            {/* Кнопка называет ровно то действие, которое сейчас произойдёт, а пока
+                заблокирована — объясняет, чего ждёт. Одна и та же надпись на всех стадиях
+                стирала между ними разницу: человек, дождавшийся зелёного «видео успешно
+                отправлено», видел под ним прежнее «Записать подход» и не понимал, закончилось
+                ли предыдущее или он смотрит на ту же незавершённую отправку. */}
             {pending !== null ? 'Выберите качество выше'
               : squeeze !== null ? 'Сжимаю видео…'
-              : busy ? 'Отправляю…' : 'Записать подход'}
+              : phase === 'processing' ? 'Сервер обрабатывает…'
+              : busy ? 'Отправляю…'
+              : done ? 'Записать следующий подход'
+              : video ? 'Отправить видео на сервер'
+              : 'Записать новый подход'}
           </button>
           {/* Повтор без пересъёмки: файл после неудачной отправки остаётся выбранным. */}
           {error && video && !busy && (
