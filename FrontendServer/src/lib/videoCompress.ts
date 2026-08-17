@@ -265,8 +265,15 @@ async function compressRealtime(
   quality: VideoQuality,
   options: CompressOptions = {},
 ): Promise<CompressResult> {
-  const { onProgress, onStart, signal } = options
+  const { onProgress, onStart, onStage, signal } = options
   let pausedMs = 0
+
+  // Отметки хвоста меряем от конца воспроизведения, а не от начала сжатия: сжатие идёт
+  // столько же, сколько длится ролик, и на его фоне доли секунды между шагами не видны.
+  let tailStartedAt = 0
+  const stage = (name: string, info: Record<string, unknown> = {}) => {
+    onStage?.(name, { sinceTailMs: tailStartedAt ? Date.now() - tailStartedAt : 0, ...info })
+  }
 
   const fallback = (reason: string): CompressResult =>
     ({ file, compressed: false, originalSize: file.size, reason, pausedMs, path: 'realtime' })
@@ -295,6 +302,29 @@ async function compressRealtime(
   // когда обработку отменили: иначе он продолжит крутиться на файле, у которого уже нет src,
   // и будет дёргать onProgress поверх следующего выбранного ролика.
   let stopped = false
+  let released = false
+
+  /**
+   * Отпустить всё, что держит исходный ролик.
+   *
+   * Зовётся дважды — сразу после записи и на выходе из функции, — поэтому обязана быть
+   * безвредной при повторе. Порядок внутри не случайный: сначала останавливаем то, что
+   * тянет кадры, и только потом отбираем сам файл.
+   *
+   * `load()` после снятия src — не перестраховка: без него Firefox оставляет декодер и его
+   * буферы при живом элементе, а именно они здесь и весят.
+   */
+  const releaseSource = () => {
+    if (released) return
+    released = true
+    stopped = true
+    try { video.pause() } catch { /* уже не играет */ }
+    if (stream) for (const t of stream.getTracks()) t.stop()
+    audioCtx?.close().catch(() => {})
+    URL.revokeObjectURL(url)
+    video.removeAttribute('src')
+    try { video.load() } catch { /* элемент уже мёртв — и хорошо */ }
+  }
 
   try {
     await new Promise<void>((resolve, reject) => {
@@ -356,7 +386,10 @@ async function compressRealtime(
     })
     recorder = rec
     const chunks: BlobPart[] = []
-    rec.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data) }
+    // Считаем на лету: после смерти вкладки спросить будет не у кого, а вопрос «сколько
+    // весили накопленные куски» — один из шести подозреваемых по памяти.
+    let chunkBytes = 0
+    rec.ondataavailable = (e) => { if (e.data.size > 0) { chunks.push(e.data); chunkBytes += e.data.size } }
     const recorded = new Promise<void>((resolve) => { rec.onstop = () => resolve() })
 
     rec.start(1000)
@@ -476,17 +509,49 @@ async function compressRealtime(
     })
 
     stopped = true
+
+    // Отсюда и до возврата — тот самый хвост, на котором у Алексея умирала вкладка. На экране
+    // всё это время висит 99%: проценты считаются по currentTime, а он уже упёрся в конец.
+    tailStartedAt = Date.now()
+    stage('playback_ended', {
+      // Что к этому моменту накоплено и что ещё живо — по одному подозреваемому на поле.
+      chunks: chunks.length, chunkBytes,
+      sourceWidth: video.videoWidth, sourceHeight: video.videoHeight,
+      audioGraph: !!audioCtx, capture, codec: mimeType,
+    })
+
     // Из паузы stop() отдаёт последний кусок не во всех браузерах — снимаем её сами.
     resumeRecording()
     rec.stop()
     await recorded
+    stage('recorder_stopped', { chunks: chunks.length, chunkBytes })
+
+    // Исходник дальше не нужен ни одной строчке — и держит он больше всего в этой функции:
+    // декодер на полном разрешении съёмки (1080×1920 — это восемь мегабайт на кадр, и кадров
+    // у него в очереди не один), канву с её потоком, звуковой граф. Раньше всё это жило до
+    // самого конца, в finally, и умирало вместе со вкладкой ровно здесь: на 99%, когда поверх
+    // ещё живого декодера hasPicture заводил второй, для проверки результата.
+    //
+    // Так и выглядела запись экрана: 99%, следом пустая страница, следом стартовый экран
+    // браузера. Пик потребления приходился на точку, где исходник уже отработал, а мы всё
+    // ещё держали его целиком.
+    releaseSource()
+    stage('source_released')
 
     const blob = new Blob(chunks, { type: mimeType.split(';')[0] })
+    stage('blob_ready', { bytes: blob.size })
     if (blob.size === 0) return fallback('сжатие не дало результата')
     // Последний заслон: разведка могла ошибиться, а опрос по таймеру — встать. Ролик без
     // картинки отправлять нельзя ни в каком виде, лучше отдать оригинал целиком.
     // Проверяем до сравнения размеров: файл из одного звука лёгкий и это сравнение проходит.
-    if (!await hasPicture(blob)) return fallback('сжатие потеряло картинку')
+    //
+    // Это единственный шаг, который заводит второй декодер. Если после освобождения исходника
+    // вкладка всё равно умирает — умирать она будет между этими двумя отметками, и тогда
+    // проверку надо не чинить, а убирать: точно такая же стоит на сервере.
+    stage('picture_check_started')
+    const pictured = await hasPicture(blob)
+    stage('picture_check_done', { pictured })
+    if (!pictured) return fallback('сжатие потеряло картинку')
     // Короткие ролики с телефона иногда и так меньше нашего битрейта — тогда оригинал лучше.
     if (blob.size >= file.size) return fallback('оригинал уже компактный')
 
@@ -500,10 +565,9 @@ async function compressRealtime(
     stopped = true
     if (onVisibility) document.removeEventListener('visibilitychange', onVisibility)
     if (recorder && recorder.state !== 'inactive') { try { recorder.stop() } catch { /* уже мёртв */ } }
-    if (stream) for (const t of stream.getTracks()) t.stop()
+    // Обычно уже освобождён — сразу после записи. Здесь он на случай выхода по ошибке или
+    // отмене, до того места.
+    releaseSource()
     wakeLock?.release().catch(() => {})
-    URL.revokeObjectURL(url)
-    video.removeAttribute('src')
-    audioCtx?.close().catch(() => {})
   }
 }

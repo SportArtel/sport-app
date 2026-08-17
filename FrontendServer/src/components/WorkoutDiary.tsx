@@ -100,14 +100,53 @@ function attemptTiming(a: UploadAttempt): { uploadMs: number; serverMs: number }
 const MAX_UPLOAD_BYTES = 500 * 1024 * 1024
 
 /**
- * Потолок для НЕсжатого файла — вдвое с лишним ниже серверного.
+ * Потолок для НЕсжатого файла — ниже серверного.
  *
  * Серверный предел отвечает на вопрос «что мы согласны принять», а этот — на вопрос «что
- * реально доедет с телефона». Мобильная отдача — это единицы мегабит в секунду, то есть
- * 150 МБ уходят минуты четыре при идеальной связи, а nginx ждёт ответа 300 секунд. Всё, что
- * выше, обрывается — и обрывается тем обиднее, что человек уже снял подход.
+ * реально доедет с телефона». Мобильная отдача — это единицы мегабит в секунду, и предел
+ * здесь про терпение сети, а не про сервер: nginx тело запроса буферизует, так что время
+ * отдачи с телефона его 300-секундного ожидания вообще не тратит — 112 МБ доехали за
+ * 151 секунду, и бэкенд получил их за 716 мс.
+ *
+ * Пока остаётся 150 МБ, хотя логи позволяют и больше: 112 МБ по мобильной сети на 725 КБ/с
+ * уходят целиком, а обрывы начинались только на 383–400 МБ. Поднять порог — значит признать,
+ * что несжатый ролик это нормальный путь, и заодно закрыть себе главный вопрос: помогло ли
+ * освобождение памяти в запасном пути. Сначала пусть сжатие честно доработает до конца хоть
+ * на одном телефоне, где раньше умирало, — а расширение порога подождёт до этого ответа.
  */
 const MAX_UNCOMPRESSED_BYTES = 150 * 1024 * 1024
+
+/**
+ * Обходной путь для телефонов, которые не умеют сжимать сами.
+ *
+ * Сжатие в браузере держится на WebCodecs, а где их нет — на записи с канвы в реальном
+ * времени, и вот этот запасной путь на Firefox под Android до конца не доходит: на длинном
+ * ролике вкладку убивает раньше, чем сжатие успевает отдать результат. Сказать такому
+ * человеку «дайте сжатию доработать» — значит послать его по кругу, который не замыкается.
+ *
+ * Телеграм делает ровно то же самое, только на своей стороне и надёжно: 480p на выходе —
+ * это h264, который наш сервер даже не перекодирует, а только перекладывает в другой
+ * контейнер (секунды вместо полуминуты), и весит он раз в двадцать меньше оригинала.
+ */
+const TELEGRAM_CHANNEL_URL = 'https://t.me/fizkultura_vmeste'
+
+/** Подсказка про телеграм. Живёт в двух местах, и расходиться этим текстам нельзя. */
+function TelegramTip({ tone }: { tone: 'calm' | 'alarm' }) {
+  const base = tone === 'alarm' ? 'text-red-800' : 'text-neutral-500'
+  const link = tone === 'alarm' ? 'text-red-900' : 'text-neutral-700'
+  return (
+    <p className={`text-xs ${base}`}>
+      Телефон снимает щедро — минута тянет на 150–200 МБ. Если отправка не идёт или сжатие
+      подводит, есть обходной путь: выложите ролик в наш{' '}
+      <a href={TELEGRAM_CHANNEL_URL} target="_blank" rel="noreferrer"
+         className={`font-medium underline underline-offset-2 ${link}`}>
+        телеграм-канал
+      </a>{' '}
+      с качеством 480p, скачайте сжатое обратно на телефон и приложите сюда уже его. Файл
+      станет легче примерно в двадцать раз и уйдёт за секунды.
+    </p>
+  )
+}
 
 /** «2 мин», «15 мин», «40 сек» — чтобы ожидание было названо словами, а не процентами. */
 function humanDuration(sec: number): string {
@@ -428,6 +467,12 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
       onFallback: (reason) => reportClientEvent('video_compress_slow_path', {
         reason, size: f.size, type: f.type,
       }),
+      // Чёрный ящик хвоста. Событий много и идут они подряд, но только в последние секунды
+      // обработки и только по одному короткому beacon на шаг — это дешевле, чем ещё раз
+      // выяснять судьбу вкладки по записи экрана с телефона.
+      onStage: (name, info) => reportClientEvent('video_compress_stage', {
+        stage: name, size: f.size, ...info,
+      }),
     })
 
     // Пока шло сжатие, человек мог выбрать другой файл — его результат уже в состоянии,
@@ -522,6 +567,19 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
   // Пока ждём выбора качества, отправлять нечего: под рукой только несжатый оригинал.
   const busy = save.isLoading || progress !== null || squeeze !== null || pending !== null
 
+  /**
+   * Файл, который отправлять бесполезно: сервер его не примет или сеть не довезёт.
+   *
+   * Раньше это знала только проверка внутри startUpload, а кнопка оставалась синей и живой.
+   * На записи экрана видно, чем это кончается: человек читает красный отказ, тут же видит под
+   * ним обычную кнопку отправки и жмёт её — в логах двенадцать нажатий подряд за минуту, все
+   * с одинаковым отказом. Кнопка обещала действие, которого не было.
+   */
+  const cannotSend = !!video && (
+    video.size > MAX_UPLOAD_BYTES ||
+    (video.size > MAX_UNCOMPRESSED_BYTES && !(videoInfo && videoInfo.saved > 0))
+  )
+
   return (
     <div className="space-y-3">
       <form onSubmit={submit} className="rounded-xl border border-neutral-200 bg-white shadow-sm p-4 sm:p-5">
@@ -594,6 +652,9 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
             <input ref={fileRef} type="file" accept="video/*" className="hidden"
                    onChange={(e) => { const f = e.target.files?.[0]; if (f) void pickFile(f) }} />
           </div>
+          {/* Пока ничего не выбрано — самое время рассказать про лёгкий путь: после выбора
+              человек уже ждёт сжатия, и менять файл ему поздно. */}
+          {!video && <TelegramTip tone="calm" />}
         </div>
 
         {/* Длинный ролик: спрашиваем качество до кодирования. Для зарядки на четверть часа
@@ -637,7 +698,7 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
             что до неё человек ещё вводит повторения. Без этой подсказки после сжатия непонятно,
             закончилось ли что-то вообще и не потерялось ли видео. */}
         {video && squeeze === null && progress === null && !done && !pending && (
-          video.size > MAX_UPLOAD_BYTES || (video.size > MAX_UNCOMPRESSED_BYTES && !(videoInfo && videoInfo.saved > 0)) ? (
+          cannotSend ? (
             <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5">
               <p className="text-sm font-medium text-red-900">
                 {/* Про сжатие говорим прямо: «слишком большое» на файле, который в предел
@@ -650,6 +711,10 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
                 Отправить его не получится. Снимите ролик покороче — на один подход обычно хватает
                 минуты — или выберите видео заново и дайте сжатию доработать до конца.
               </p>
+              {/* Здесь человек уже в тупике, и совет «дайте сжатию доработать» ему мог не
+                  помочь ни разу: на его телефоне оно до конца и не доходит. Обходной путь
+                  нужен ровно в этой точке, а не только на входе. */}
+              <div className="mt-1.5"><TelegramTip tone="alarm" /></div>
             </div>
           ) : (
             <div className="mt-3 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2.5">
@@ -733,14 +798,15 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
         {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
 
         <div className="mt-4 flex flex-wrap items-center gap-3">
-          <button type="submit" disabled={busy}
+          <button type="submit" disabled={busy || cannotSend}
                   className="h-10 px-4 text-sm font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 transition disabled:opacity-50">
             {/* Кнопка называет ровно то действие, которое сейчас произойдёт, а пока
                 заблокирована — объясняет, чего ждёт. Одна и та же надпись на всех стадиях
                 стирала между ними разницу: человек, дождавшийся зелёного «видео успешно
                 отправлено», видел под ним прежнее «Записать подход» и не понимал, закончилось
                 ли предыдущее или он смотрит на ту же незавершённую отправку. */}
-            {pending !== null ? 'Выберите качество выше'
+            {cannotSend ? 'Это видео отправить нельзя'
+              : pending !== null ? 'Выберите качество выше'
               : squeeze !== null ? 'Сжимаю видео…'
               : phase === 'processing' ? 'Сервер обрабатывает…'
               : busy ? 'Отправляю…'
