@@ -5,6 +5,11 @@ dist
 # DB backups (см. docs — автобэкап раз в месяц запланирован на потом)
 backups/
 
+# Записи экрана от участников: чужие телефоны, и в кадре не только наша ошибка.
+# README внутри — можно, само видео — нет.
+video-reports/*
+!video-reports/README.md
+
 # Environment variables
 .env
 .env.*
