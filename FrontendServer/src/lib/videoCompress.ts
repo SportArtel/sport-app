@@ -26,6 +26,7 @@ import {
   evenSize,
   hasPicture,
   QUALITY_LADDER,
+  type CaptureMode,
   type CompressOptions,
   type CompressResult,
   type VideoQuality,
@@ -42,6 +43,7 @@ export {
   recommendedQuality,
 } from './videoCompressCore'
 export type {
+  CaptureMode,
   CompressOptions,
   CompressResult,
   CompressStartInfo,
@@ -65,6 +67,23 @@ const CAPTURE_FPS = 30
 const FRAME_GAP_TOLERANCE = 0.8
 /** Как часто проверяем, что обработка вообще движется. */
 const STALL_TICK_MS = 500
+
+/**
+ * Через сколько тиков сторожа просим кодировщик отдать накопленное.
+ *
+ * Раз в две секунды: чаще — лишние мелкие куски, реже — заметный запас внутри кодировщика,
+ * а именно от него мы тут и уходим.
+ */
+const DRAIN_EVERY_TICKS = 4
+
+/**
+ * Сколько ждём первых байтов записи, прежде чем признать её бесполезной.
+ *
+ * Шесть секунд — это три просьбы отдать данные плюс запас на неспешный телефон. Если и после
+ * них не пришло ничего, не придёт и через минуту: 17 августа ровно так и было — ноль байтов
+ * за 59 секунд. Ждать полный ролик, чтобы вернуть человеку пустоту, мы больше не будем.
+ */
+const EMPTY_RECORDING_LIMIT_MS = 6_000
 /**
  * Сколько ждём при ОТКРЫТОЙ вкладке, прежде чем признать обработку застрявшей.
  * Свёрнутую вкладку ждём сколько угодно: там простой ожидаем и умеем его пережить.
@@ -183,23 +202,25 @@ const PROBE_FRAMES = 4
 const PROBE_FRAME_GAP_MS = 40
 
 /**
- * Доходят ли до записи кадры, поданные вручную.
+ * Сколько рисуем в разведке автозахвата.
  *
- * Наличие `requestFrame` у дорожки ничего не гарантирует. В Firefox на Android метод есть,
- * вызывается без ошибок и не отдаёт в запись ни одного кадра: подход №31 уехал на сервер
- * файлом в 246 КБ, где 29 секунд звука и пустая дорожка vp8. Проверка «есть ли метод» это
- * пропустила, потому что метод был.
- *
- * Поэтому не спрашиваем, а пробуем: пишем несколько кадров на выброс и смотрим, появилась ли
- * в них картинка. Четверть секунды на разведку окупается — иначе цена ошибки равна длине
- * ролика, и узнаётся она только в конце.
+ * Тут кадры забирает браузер по своему таймеру, а не мы, поэтому четырёх подач с паузой в
+ * 40 мс мало: надо просто продержаться дольше его интервала опроса с запасом.
  */
-async function manualFrameFeedingWorks(mimeType: string): Promise<boolean> {
-  // В свёрнутой вкладке разведке верить нельзя: кадра там можно не дождаться и от браузера,
-  // у которого с ручной подачей всё в порядке. Тогда берём опрос по таймеру — он медленнее
-  // и дёрганее, но не зависит от того, дошёл ли наш requestFrame().
-  if (document.hidden) return false
+const PROBE_AUTO_MS = 600
 
+/**
+ * Записать несколько кадров на выброс и посмотреть, появилась ли в них картинка.
+ *
+ * Наличие метода или поддержка типа ничего не гарантируют. В Firefox на Android
+ * `requestFrame` есть, вызывается без ошибок и не отдаёт в запись ни одного кадра: подход №31
+ * уехал на сервер файлом в 246 КБ, где 29 секунд звука и пустая дорожка vp8. Проверка «есть ли
+ * метод» это пропустила, потому что метод был.
+ *
+ * Поэтому не спрашиваем, а пробуем. Доли секунды на разведку окупаются: иначе цена ошибки
+ * равна длине ролика, и узнаётся она только в конце — минута ожидания ради пустого файла.
+ */
+async function canvasRecordingWorks(mimeType: string, mode: 'manual' | 'auto'): Promise<boolean> {
   try {
     const canvas = document.createElement('canvas')
     canvas.width = 64
@@ -207,9 +228,9 @@ async function manualFrameFeedingWorks(mimeType: string): Promise<boolean> {
     const ctx = canvas.getContext('2d')
     if (!ctx) return false
 
-    const stream = canvas.captureStream(0)
+    const stream = canvas.captureStream(mode === 'manual' ? 0 : CAPTURE_FPS)
     const track = stream.getVideoTracks()[0] as MediaStreamTrack & { requestFrame?: () => void }
-    if (typeof track?.requestFrame !== 'function') return false
+    if (mode === 'manual' && typeof track?.requestFrame !== 'function') return false
 
     // Звука в разведке нет, поэтому и звуковой кодек из типа убираем: иначе браузер вправе
     // отказать в записи, которой нечем заполнить объявленную дорожку.
@@ -222,12 +243,14 @@ async function manualFrameFeedingWorks(mimeType: string): Promise<boolean> {
     const stopped = new Promise<void>((resolve) => { rec.onstop = () => resolve() })
     rec.start()
 
-    for (let i = 0; i < PROBE_FRAMES; i++) {
+    const frames = mode === 'manual' ? PROBE_FRAMES : Math.ceil(PROBE_AUTO_MS / PROBE_FRAME_GAP_MS)
+    for (let i = 0; i < frames; i++) {
       // Каждый кадр должен отличаться от предыдущего: на одинаковых кодировщик вправе не
       // выдать ничего, и разведка соврёт про исправный браузер.
       ctx.fillStyle = i % 2 ? '#fff' : '#000'
       ctx.fillRect(0, 0, 64, 64)
-      track.requestFrame()
+      // В режиме опроса кадр браузер заберёт сам; лишний requestFrame() только задвоил бы его.
+      if (mode === 'manual') track.requestFrame!()
       await new Promise((resolve) => setTimeout(resolve, PROBE_FRAME_GAP_MS))
     }
 
@@ -237,9 +260,33 @@ async function manualFrameFeedingWorks(mimeType: string): Promise<boolean> {
 
     return await hasPicture(new Blob(chunks, { type: probeMime.split(';')[0] }))
   } catch {
-    // Разведка сама по себе сломалась — значит, ручной подаче доверять нечего.
+    // Разведка сама по себе сломалась — значит, этому способу доверять нечего.
     return false
   }
+}
+
+/**
+ * Что из захвата работает — и работает ли вообще хоть что-то.
+ *
+ * Второй вопрос новый и он важнее первого. Раньше при неудаче ручной подачи мы молча брали
+ * опрос по таймеру, считая его худшим, но рабочим. У Алексея он не рабочий: 17 августа ролик
+ * отыграл все 59 секунд, а `MediaRecorder` не отдал ни одного байта — телефон честно
+ * потратил минуту его жизни, чтобы вернуть пустоту. Такой ответ надо получать за полсекунды
+ * до начала, а не за минуту после.
+ *
+ * Порядок проб не случаен: автозахват проверяем только там, где отказала ручная подача.
+ * Разведка отнимает время у ещё «горячего» жеста человека, а без свежего жеста браузер вправе
+ * не дать воспроизведение со звуком — значит, платить этим временем можно только по делу.
+ */
+async function probeCaptureMode(mimeType: string): Promise<CaptureMode> {
+  // В свёрнутой вкладке разведке верить нельзя: кадра там можно не дождаться и от совершенно
+  // исправного браузера. Это «не знаю», а не «не умеет», и записывать телефон в безнадёжные
+  // по такому ответу нельзя — берём опрос по таймеру и проверяем результат в конце, как раньше.
+  if (document.hidden) return 'auto'
+
+  if (await canvasRecordingWorks(mimeType, 'manual')) return 'manual'
+  if (await canvasRecordingWorks(mimeType, 'auto')) return 'auto'
+  return 'none'
 }
 
 type WakeLockLike = { release: () => Promise<void> }
@@ -285,7 +332,7 @@ async function compressRealtime(
   // Разведку запускаем сразу, не дожидаясь метаданных: она независима, и к моменту, когда
   // ответ понадобится, он уже готов. Так проверка ничего не стоит по времени — а главное,
   // не растягивает паузу перед play(), где остывающий жест человека стоит нам звука.
-  const manualFeeding = manualFrameFeedingWorks(mimeType)
+  const captureProbe = probeCaptureMode(mimeType)
 
   const url = URL.createObjectURL(file)
   const video = document.createElement('video')
@@ -337,7 +384,10 @@ async function compressRealtime(
     if (!isFinite(video.duration) || video.duration <= 0) return fallback('не удалось прочитать длительность')
 
     const bitrate = bitrateFor(quality, video.duration)
-    const capture = (await manualFeeding) ? 'manual' : 'auto'
+    const capture = await captureProbe
+    // Сообщаем о начале даже когда начинать нечего: иначе про телефон, который не умеет
+    // писать картинку, в логах не останется ни строчки — а знать, сколько таких людей и на
+    // чём именно они сидят, нужно не меньше, чем починить одного.
     onStart?.({
       durationSec: Math.round(video.duration),
       width:       video.videoWidth,
@@ -347,6 +397,13 @@ async function compressRealtime(
       path:        'realtime',
       capture,
     })
+
+    // Ни один способ захвата не отдал картинку. Дальше идти незачем: минута обработки
+    // вернула бы либо пустой файл, либо один звук, и это уже случалось дважды.
+    //
+    // Причина пишется словами для человека, а точный диагноз уходит в лог полем capture:
+    // 'none' в событии о начале — и по нему видно, сколько таких телефонов вообще есть.
+    if (capture === 'none') return fallback('этот браузер не умеет сжимать видео')
 
     const { w, h } = evenSize(video.videoWidth, video.videoHeight, QUALITY_LADDER[quality].height)
     const canvas = document.createElement('canvas')
@@ -359,8 +416,9 @@ async function compressRealtime(
     // на замере из 180 кадров источника в запись попадало 92, то есть ролик получался вдвое
     // дёрганее оригинала. С captureStream(0) записывается ровно то, что мы нарисовали.
     //
-    // Но только там, где ручная подача проверена разведкой. Где не проверена — опрос по
-    // таймеру: дёрганый ролик всё же лучше, чем ролик без изображения.
+    // Но только там, где ручную подачу подтвердила разведка. Где она отказала, а опрос по
+    // таймеру прошёл, — берём опрос: дёрганый ролик лучше, чем никакого. Случай «не прошло
+    // ни то, ни другое» сюда уже не доходит, он отсечён выше.
     stream = canvas.captureStream(capture === 'manual' ? 0 : CAPTURE_FPS)
     const frameTrack = stream.getVideoTracks()[0] as MediaStreamTrack & { requestFrame?: () => void }
 
@@ -387,9 +445,25 @@ async function compressRealtime(
     recorder = rec
     const chunks: BlobPart[] = []
     // Считаем на лету: после смерти вкладки спросить будет не у кого, а вопрос «сколько
-    // весили накопленные куски» — один из шести подозреваемых по памяти.
+    // весили накопленные куски» — один из подозреваемых по памяти.
     let chunkBytes = 0
-    rec.ondataavailable = (e) => { if (e.data.size > 0) { chunks.push(e.data); chunkBytes += e.data.size } }
+    // Отдельно от кусков считаем сами вызовы, включая пустые. Это разные диагнозы: ноль
+    // вызовов означает, что кодировщик копит внутри себя и отдаст всё разом на stop() —
+    // тогда там и будет выброс по памяти. Вызовы с нулевым размером означают обратное:
+    // кодировщик исправно отчитывается, но кодировать ему нечего. По одному лишь весу
+    // кусков эти два случая неразличимы, а лечатся они противоположно.
+    let chunkEvents = 0
+    rec.ondataavailable = (e) => {
+      chunkEvents += 1
+      if (e.data.size > 0) { chunks.push(e.data); chunkBytes += e.data.size }
+    }
+    // Своей ошибки у записи раньше никто не слушал: она падала молча, а мы продолжали
+    // рисовать кадры в мёртвый поток до самого конца ролика.
+    let recorderError = ''
+    rec.onerror = (e: Event) => {
+      const err = (e as Event & { error?: { name?: string; message?: string } }).error
+      recorderError = err?.name || err?.message || 'unknown'
+    }
     const recorded = new Promise<void>((resolve) => { rec.onstop = () => resolve() })
 
     rec.start(1000)
@@ -482,7 +556,35 @@ async function compressRealtime(
       signal?.addEventListener('abort', onAbort, { once: true })
       video.onended = finish
 
+      const startedAt = Date.now()
+      let ticks = 0
+
       guard = setInterval(() => {
+        ticks += 1
+
+        // Просим кодировщик отдать накопленное, вместо того чтобы верить нарезке по времени.
+        // `start(1000)` обещает кусок раз в секунду, и 17 августа Firefox под Android это
+        // обещание не выполнил ни разу за 59 секунд: ноль кусков, а потом смерть вкладки на
+        // stop(), где всё накопленное выталкивается разом. Слив по таймеру держит расход
+        // ровным и заодно превращает молчание кодировщика в измеримый факт.
+        if (ticks % DRAIN_EVERY_TICKS === 0 && rec.state === 'recording') {
+          try { rec.requestData() } catch { /* не умеет — узнаем по нулевым счётчикам */ }
+        }
+
+        // Ничего не пришло даже после нескольких просьб — записывать нечего и не будет.
+        // Раньше это выяснялось на последней секунде ролика, то есть ценой минуты ожидания;
+        // теперь ценой шести секунд. Оригинал уедет как есть, а человек узнает об этом сразу.
+        //
+        // Простой из срока вычитаем, а свёрнутую вкладку не судим вовсе: там запись стоит на
+        // паузе и молчит совершенно законно. Без этого мы записали бы в безнадёжные телефон,
+        // у которого человек просто свернул браузер на седьмой секунде.
+        if (!document.hidden && !chunkBytes
+            && Date.now() - startedAt - pausedMs >= EMPTY_RECORDING_LIMIT_MS) {
+          return fail(new Error(recorderError
+            ? `запись сорвалась: ${recorderError}`
+            : 'запись не отдала ни одного кадра'))
+        }
+
         if (video.ended || video.currentTime >= video.duration - 0.05) return finish()
 
         if (video.currentTime > seenTime + 0.001) {
@@ -515,16 +617,19 @@ async function compressRealtime(
     tailStartedAt = Date.now()
     stage('playback_ended', {
       // Что к этому моменту накоплено и что ещё живо — по одному подозреваемому на поле.
-      chunks: chunks.length, chunkBytes,
+      chunks: chunks.length, chunkBytes, chunkEvents,
       sourceWidth: video.videoWidth, sourceHeight: video.videoHeight,
       audioGraph: !!audioCtx, capture, codec: mimeType,
+      recorderState: rec.state, recorderError,
     })
 
     // Из паузы stop() отдаёт последний кусок не во всех браузерах — снимаем её сами.
     resumeRecording()
     rec.stop()
     await recorded
-    stage('recorder_stopped', { chunks: chunks.length, chunkBytes })
+    // Насколько вырос вес на самом stop() — это и есть мера того, сколько кодировщик держал
+    // в себе, не отдавая. Если слив по таймеру работает, разница будет невелика.
+    stage('recorder_stopped', { chunks: chunks.length, chunkBytes, chunkEvents, recorderError })
 
     // Исходник дальше не нужен ни одной строчке — и держит он больше всего в этой функции:
     // декодер на полном разрешении съёмки (1080×1920 — это восемь мегабайт на кадр, и кадров
