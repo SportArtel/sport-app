@@ -482,7 +482,9 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
     setSqueeze(null)
     setVideo(res.file)
     setVideoInfo(res.compressed
-      ? { saved: res.originalSize - res.file.size }
+      // Причину несёт и удачное сжатие: вторая попытка проходит без звука, и человеку надо
+      // сказать, почему его ролик стал немым. Иначе он решит, что звук пропал сам.
+      ? { saved: res.originalSize - res.file.size, reason: res.reason }
       : { saved: 0, reason: res.reason })
     // Запасной путь означает, что на сервер уедет оригинал — а это как раз те десятки
     // мегабайт, на которых отправка с телефона и обрывается.
@@ -645,7 +647,9 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
                   </span>
                 )}
                 {videoInfo?.reason && (
-                  <span className="text-neutral-400"> · отправим как есть: {videoInfo.reason}</span>
+                  <span className="text-neutral-400">
+                    {' · '}{videoInfo.saved > 0 ? videoInfo.reason : `отправим как есть: ${videoInfo.reason}`}
+                  </span>
                 )}
               </span>
             )}
@@ -725,7 +729,9 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
               <p className="text-sm text-neutral-800">
                 Видео готово к отправке — {formatSize(video.size)}
                 {videoInfo && videoInfo.saved > 0 && `, сжали и сэкономили ${formatSize(videoInfo.saved)}`}
-                {videoInfo?.reason && `, отправим как есть: ${videoInfo.reason}`}.
+                {videoInfo?.reason && (videoInfo.saved > 0
+                  ? `, ${videoInfo.reason}`
+                  : `, отправим как есть: ${videoInfo.reason}`)}.
               </p>
               <p className="mt-0.5 text-xs text-neutral-500">
                 Шаг 2 сам не начнётся. Проверьте количество повторений и нажмите

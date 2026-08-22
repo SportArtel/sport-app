@@ -84,6 +84,13 @@ const DRAIN_EVERY_TICKS = 4
  * за 59 секунд. Ждать полный ролик, чтобы вернуть человеку пустоту, мы больше не будем.
  */
 const EMPTY_RECORDING_LIMIT_MS = 6_000
+
+/**
+ * Причина, по которой имеет смысл переспросить телефон без звука.
+ *
+ * Сверяется сравнением строки, поэтому живёт константой, а не литералом в двух местах.
+ */
+const EMPTY_RECORDING = 'запись не отдала ни одного кадра'
 /**
  * Сколько ждём при ОТКРЫТОЙ вкладке, прежде чем признать обработку застрявшей.
  * Свёрнутую вкладку ждём сколько угодно: там простой ожидаем и умеем его пережить.
@@ -171,7 +178,26 @@ export async function compressVideo(
       reason: 'браузер не поддерживает сжатие', pausedMs: 0, path: 'realtime',
     }
   }
-  return compressRealtime(file, quality, options)
+
+  const first = await compressRealtime(file, quality, options)
+  // Запись молчала — переспрашиваем тот же телефон без звуковой дорожки.
+  //
+  // Это не догадка из трекера Mozilla, а опыт на живом аппарате. Известные баги про связку
+  // «канва + звук» в MediaRecorder закрыты много лет назад, и опереться на них нельзя. Зато
+  // у нас есть свой факт: наша же разведка канвы проходит, а настоящая запись не отдаёт
+  // ничего, — и отличаются они ровно звуковой дорожкой. Одна попытка ценой шести секунд
+  // отвечает на это точнее любого чужого отчёта, и в случае удачи не только отвечает.
+  //
+  // Переспрашиваем только на молчании. Все прочие отказы означают, что запись шла, и звук
+  // тут ни при чём.
+  if (first.reason !== EMPTY_RECORDING) return first
+
+  options.onFallback?.(`${EMPTY_RECORDING}, пробуем без звука`)
+  const second = await compressRealtime(file, quality, options, false)
+  // Немой ролик отдаём как есть: доказательство подхода — картинка. Но в причине это
+  // называем, иначе человек решит, что звук потерялся сам собой.
+  if (second.compressed) return { ...second, reason: 'звук пришлось выключить' }
+  return second
 }
 
 /**
@@ -311,6 +337,13 @@ async function compressRealtime(
   file: File,
   quality: VideoQuality,
   options: CompressOptions = {},
+  /**
+   * Писать ли звук. Вторая попытка идёт без него — см. compressVideo.
+   *
+   * Немой ролик хуже озвученного, но неизмеримо лучше отсутствующего: доказательство подхода
+   * — это картинка, а не звук.
+   */
+  withAudio = true,
 ): Promise<CompressResult> {
   const { onProgress, onStart, onStage, signal } = options
   let pausedMs = 0
@@ -419,23 +452,42 @@ async function compressRealtime(
     // Но только там, где ручную подачу подтвердила разведка. Где она отказала, а опрос по
     // таймеру прошёл, — берём опрос: дёрганый ролик лучше, чем никакого. Случай «не прошло
     // ни то, ни другое» сюда уже не доходит, он отсечён выше.
-    stream = canvas.captureStream(capture === 'manual' ? 0 : CAPTURE_FPS)
-    const frameTrack = stream.getVideoTracks()[0] as MediaStreamTrack & { requestFrame?: () => void }
+    const canvasStream = canvas.captureStream(capture === 'manual' ? 0 : CAPTURE_FPS)
+    const frameTrack = canvasStream.getVideoTracks()[0] as MediaStreamTrack & { requestFrame?: () => void }
 
     // Звук проводим через Web Audio: createMediaElementSource уводит его из динамиков в граф,
     // поэтому обработка идёт беззвучно для человека, а дорожка при этом не теряется.
-    try {
-      const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-      if (Ctor) {
-        audioCtx = new Ctor()
-        const source = audioCtx.createMediaElementSource(video)
-        const dest = audioCtx.createMediaStreamDestination()
-        source.connect(dest)
-        for (const track of dest.stream.getAudioTracks()) stream.addTrack(track)
+    //
+    // На второй попытке звука нет вовсе — и это не экономия, а проверка: если запись оживёт
+    // без звуковой дорожки, значит дело было в ней, и телефон сказал нам это сам.
+    const audioTracks: MediaStreamTrack[] = []
+    if (withAudio) {
+      try {
+        const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+        if (Ctor) {
+          audioCtx = new Ctor()
+          const source = audioCtx.createMediaElementSource(video)
+          const dest = audioCtx.createMediaStreamDestination()
+          source.connect(dest)
+          audioTracks.push(...dest.stream.getAudioTracks())
+        }
+      } catch {
+        // Без звука сжатие всё равно полезнее, чем отправка оригинала.
       }
-    } catch {
-      // Без звука сжатие всё равно полезнее, чем отправка оригинала.
     }
+
+    // Дорожки сводим конструктором, а НЕ через canvasStream.addTrack(). Разница не
+    // косметическая: в Firefox добавленная таким образом звуковая дорожка заставляет
+    // MediaRecorder считать соединение прямым и игнорировать приходящий звук. Звуковой
+    // кодировщик тогда не инициализируется, а вместе с ним встаёт весь конвейер — сырые
+    // кадры копятся в памяти, наружу не выходит ни одного байта, и кончается это тем, что
+    // систему просят освободить память, а она забирает вкладку целиком. Mozilla описала это
+    // в bug 1376134 и там же назвала обход: собрать MediaStream из дорожек.
+    //
+    // Всё, что мы видели у Алексея, складывается именно так: ноль кусков за 59 секунд при
+    // исправно растущих процентах, смерть вкладки на stop() и — главное — разведка, которая
+    // проходит. Она проходит потому, что звуковой дорожки в ней нет, а значит нет и addTrack.
+    stream = new MediaStream([...canvasStream.getVideoTracks(), ...audioTracks])
 
     const rec = new MediaRecorder(stream, {
       mimeType,
@@ -582,7 +634,7 @@ async function compressRealtime(
             && Date.now() - startedAt - pausedMs >= EMPTY_RECORDING_LIMIT_MS) {
           return fail(new Error(recorderError
             ? `запись сорвалась: ${recorderError}`
-            : 'запись не отдала ни одного кадра'))
+            : EMPTY_RECORDING))
         }
 
         if (video.ended || video.currentTime >= video.duration - 0.05) return finish()
