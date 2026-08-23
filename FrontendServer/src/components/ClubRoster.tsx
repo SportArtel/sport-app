@@ -18,6 +18,10 @@ import { unitLabel } from '@/types'
  * Счёт между частями считается по одному упражнению, а не «вообще»: подтягивания и минуты
  * зарядки несравнимы, и сумма из них — число, которое ничего не значит. У следующей недели
  * счёта нет вовсе — она ещё не началась.
+ *
+ * Вёрстка рассчитана на телефон: строка — это имя слева и результат справа, а всё
+ * второстепенное уходит на следующую строку целиком. Раньше метки и результат делили
+ * ширину с именем, и на узком экране каждая строка рассыпалась на три.
  */
 
 function Avatar({ name, url, dim }: { name: string; url: string | null; dim?: boolean }) {
@@ -43,6 +47,16 @@ function Tag({ tone, children }: { tone: 'neutral' | 'amber' | 'green'; children
   )
 }
 
+/** Имя участника с пометкой «вы». Обрезается, чтобы не сдвигать результат справа. */
+function MemberName({ name, isMe }: { name: string; isMe: boolean }) {
+  return (
+    <span className="min-w-0 truncate text-sm text-neutral-900">
+      {name}
+      {isMe && <span className="text-neutral-400"> — вы</span>}
+    </span>
+  )
+}
+
 export default function ClubRoster({ clubId, exercise, meId }: {
   clubId: number
   /** Упражнение, по которому считается счёт частей. Без него показывается только состав. */
@@ -64,7 +78,7 @@ export default function ClubRoster({ clubId, exercise, meId }: {
     if (data?.preferNextWeek) setWeek('next')
   }, [data?.preferNextWeek])
 
-  if (isLoading) return <p className="mt-3 text-xs text-neutral-500">Загрузка состава…</p>
+  if (isLoading) return <p className="mt-4 text-xs text-neutral-500">Загрузка состава…</p>
   if (!data) return null
 
   const unit = exercise ? unitLabel(exercise.measurement) : ''
@@ -72,22 +86,28 @@ export default function ClubRoster({ clubId, exercise, meId }: {
   const showingNext = week === 'next'
 
   return (
-    <div className="mt-4 border-t border-neutral-100 pt-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <div className="inline-flex rounded-lg border border-neutral-200 p-0.5">
-          {([
-            ['current', `Эта неделя · ${data.week.label}`],
-            ['next', `Со следующей · ${data.nextWeek.label}`],
-          ] as const).map(([value, label]) => (
+    <div className="pt-4">
+      {/* Даты стоят под названием недели, а не через точку за ним: одной строкой
+          переключатель не помещался на телефоне и ломался переносом. */}
+      <div className="grid grid-cols-2 gap-1 sm:inline-flex sm:gap-0 rounded-lg border border-neutral-200 p-0.5 mb-3">
+        {([
+          ['current', 'Эта неделя', data.week.label],
+          ['next', 'Со следующей', data.nextWeek.label],
+        ] as const).map(([value, title, label]) => {
+          const isActive = week === value
+          return (
             <button
               key={value} type="button" onClick={() => setWeek(value)}
-              className={`h-7 px-2.5 text-xs font-medium rounded-md transition ${
-                week === value ? 'bg-neutral-900 text-white' : 'text-neutral-600 hover:text-neutral-900'}`}
+              className={`px-3 py-1.5 rounded-md text-center transition ${
+                isActive ? 'bg-neutral-900 text-white' : 'text-neutral-600 hover:text-neutral-900'}`}
             >
-              {label}
+              <span className="block text-xs font-medium">{title}</span>
+              <span className={`block text-[11px] ${isActive ? 'text-neutral-300' : 'text-neutral-400'}`}>
+                {label}
+              </span>
             </button>
-          ))}
-        </div>
+          )
+        })}
       </div>
 
       {showingNext ? (
@@ -98,28 +118,32 @@ export default function ClubRoster({ clubId, exercise, meId }: {
           </p>
 
           {divided && (
-            <div className="grid grid-cols-2 gap-2 mb-3">
+            <div className="grid gap-2 sm:grid-cols-2 mb-3">
               {data.nextSubclubs.map((s) => (
-                <div key={s.id} className="rounded-lg border border-neutral-200 bg-white px-3 py-2">
+                <div key={s.id}
+                     className="rounded-lg border border-neutral-200 bg-white px-3 py-2 flex items-center justify-between gap-3">
                   <span className="text-sm font-medium text-neutral-900">{s.name}</span>
-                  <p className="text-xs text-neutral-500">участников: {s.members}</p>
+                  <span className="text-xs text-neutral-500 flex-shrink-0">участников: {s.members}</span>
                 </div>
               ))}
             </div>
           )}
 
-          <ul className="space-y-1.5">
+          <ul className="divide-y divide-neutral-100">
             {data.nextMembers.map((m) => (
-              <li key={m.userId} className="flex items-center gap-2.5">
+              <li key={m.userId} className="flex items-start gap-2.5 py-2">
                 <Avatar name={m.displayName} url={m.avatarUrl} />
-                <div className="min-w-0 flex-1 flex flex-wrap items-baseline gap-x-2">
-                  <span className="text-sm text-neutral-900">
-                    {m.displayName}
-                    {m.userId === meId && <span className="text-neutral-400"> — вы</span>}
-                  </span>
-                  {m.subclub && <Tag tone="neutral">{m.subclub.name}</Tag>}
-                  {!m.subclub && divided && <Tag tone="neutral">вне частей</Tag>}
-                  {m.joining && <Tag tone="green">вступает</Tag>}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline gap-2">
+                    <MemberName name={m.displayName} isMe={m.userId === meId} />
+                  </div>
+                  {(m.subclub || divided || m.joining) && (
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {m.subclub && <Tag tone="neutral">{m.subclub.name}</Tag>}
+                      {!m.subclub && divided && <Tag tone="neutral">вне частей</Tag>}
+                      {m.joining && <Tag tone="green">вступает</Tag>}
+                    </div>
+                  )}
                 </div>
               </li>
             ))}
@@ -132,12 +156,10 @@ export default function ClubRoster({ clubId, exercise, meId }: {
       ) : (
         <>
           {divided && (
-            <div className="mb-3">
-              <div className="flex items-center justify-between gap-2 mb-1.5">
-                <h3 className="text-sm font-medium text-neutral-900">
-                  Счёт частей{exercise ? ` — ${exercise.name}` : ''}
-                </h3>
-              </div>
+            <div className="mb-4">
+              <h3 className="text-sm font-medium text-neutral-900 mb-1.5">
+                Счёт частей{exercise ? ` — ${exercise.name}` : ''}
+              </h3>
 
               {!exercise && (
                 <p className="text-xs text-neutral-500 mb-1.5">
@@ -146,30 +168,30 @@ export default function ClubRoster({ clubId, exercise, meId }: {
                 </p>
               )}
 
-              <div className="grid grid-cols-2 gap-2">
+              {/* Название части и её счёт стоят по краям одной строки: в две колонки на
+                  телефоне названия обрезались до «Атлан…», а число уезжало под них. */}
+              <div className="grid gap-2 sm:grid-cols-2">
                 {data.subclubs.map((s) => {
                   const leads = data.leaderSubclubId === s.id
                   return (
                     <div key={s.id}
-                         className={`rounded-lg border px-3 py-2 ${
+                         className={`rounded-lg border px-3 py-2.5 flex items-center justify-between gap-3 ${
                            leads ? 'border-emerald-300 bg-emerald-50' : 'border-neutral-200 bg-white'}`}>
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-sm font-medium text-neutral-900 truncate">{s.name}</span>
-                        {leads && <span className="text-xs font-medium text-emerald-700">ведёт</span>}
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-baseline gap-x-2">
+                          <span className="text-sm font-medium text-neutral-900">{s.name}</span>
+                          {leads && <span className="text-xs font-medium text-emerald-700">ведёт</span>}
+                        </div>
+                        <p className="mt-0.5 text-xs text-neutral-500">
+                          {/* Сколько человек вышло — важнее суммы: часть из троих, где
+                              занимался один, выигрывать не должна незаметно. */}
+                          {exercise ? `занимались ${s.trained} из ${s.members}` : `участников: ${s.members}`}
+                        </p>
                       </div>
-                      {exercise ? (
-                        <>
-                          <p className="text-lg font-semibold tabular-nums text-neutral-900">
-                            {s.total} <span className="text-xs font-normal text-neutral-500">{unit}</span>
-                          </p>
-                          <p className="text-xs text-neutral-500">
-                            {/* Сколько человек вышло — важнее суммы: часть из троих, где
-                                занимался один, выигрывать не должна незаметно. */}
-                            занимались {s.trained} из {s.members}
-                          </p>
-                        </>
-                      ) : (
-                        <p className="text-xs text-neutral-500">участников: {s.members}</p>
+                      {exercise && (
+                        <p className="text-lg font-semibold tabular-nums text-neutral-900 flex-shrink-0">
+                          {s.total} <span className="text-xs font-normal text-neutral-500">{unit}</span>
+                        </p>
                       )}
                     </div>
                   )
@@ -191,7 +213,7 @@ export default function ClubRoster({ clubId, exercise, meId }: {
             </div>
           )}
 
-          <h3 className="text-sm font-medium text-neutral-900 mb-1.5">
+          <h3 className="text-sm font-medium text-neutral-900 mb-1">
             Состав <span className="text-neutral-400 font-normal">· {data.members.length}</span>
           </h3>
 
@@ -199,43 +221,49 @@ export default function ClubRoster({ clubId, exercise, meId }: {
             <p className="text-xs text-neutral-500">В клубе пока никого нет.</p>
           )}
 
-          <ul className="space-y-1.5">
-            {data.members.map((m) => (
-              <li key={m.userId} className="flex items-center gap-2.5">
-                <Avatar name={m.displayName} url={m.avatarUrl} dim={m.weekBest === null} />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                    <span className="text-sm text-neutral-900">
-                      {m.displayName}
-                      {m.userId === meId && <span className="text-neutral-400"> — вы</span>}
-                    </span>
-                    {m.subclub && <Tag tone="neutral">{m.subclub.name}</Tag>}
-                    {/* Решённое, но ещё не действующее — на виду: иначе человек, сменивший
-                        часть, не понимает, записался ли его выбор вообще. */}
-                    {m.leavingNextWeek && <Tag tone="amber">уходит со следующей недели</Tag>}
-                    {m.movingToSubclub !== undefined && !m.leavingNextWeek && (
-                      <Tag tone="amber">
-                        {m.movingToSubclub
-                          ? `со следующей недели — ${m.movingToSubclub.name}`
-                          : 'со следующей недели вне частей'}
-                      </Tag>
+          <ul className="divide-y divide-neutral-100">
+            {data.members.map((m) => {
+              const moving = m.movingToSubclub !== undefined && !m.leavingNextWeek
+              return (
+                <li key={m.userId} className="flex items-start gap-2.5 py-2">
+                  <Avatar name={m.displayName} url={m.avatarUrl} dim={!!exercise && m.weekBest === null} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline gap-2">
+                      <MemberName name={m.displayName} isMe={m.userId === meId} />
+                      <span className="ml-auto flex-shrink-0">
+                        {exercise && m.weekBest !== null && (
+                          <span className="text-sm font-medium tabular-nums text-neutral-900">
+                            {m.weekBest} <span className="text-xs font-normal text-neutral-500">{unit}</span>
+                          </span>
+                        )}
+                        {/* Пустая неделя названа словами, а не нулём: ноль читается как результат.
+                            На телефоне хватает короткого «не выходил» — неделя названа во вкладке. */}
+                        {exercise && m.weekBest === null && (
+                          <span className="text-xs text-neutral-400">
+                            не выходил<span className="hidden sm:inline"> на этой неделе</span>
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                    {(m.subclub || m.leavingNextWeek || moving) && (
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {m.subclub && <Tag tone="neutral">{m.subclub.name}</Tag>}
+                        {/* Решённое, но ещё не действующее — на виду: иначе человек, сменивший
+                            часть, не понимает, записался ли его выбор вообще. */}
+                        {m.leavingNextWeek && <Tag tone="amber">уходит со следующей недели</Tag>}
+                        {moving && (
+                          <Tag tone="amber">
+                            {m.movingToSubclub
+                              ? `со следующей недели — ${m.movingToSubclub.name}`
+                              : 'со следующей недели вне частей'}
+                          </Tag>
+                        )}
+                      </div>
                     )}
                   </div>
-                </div>
-                <div className="text-right flex-shrink-0">
-                  {exercise && m.weekBest !== null ? (
-                    <span className="text-sm font-medium tabular-nums text-neutral-900">
-                      {m.weekBest} <span className="text-xs font-normal text-neutral-500">{unit}</span>
-                    </span>
-                  ) : (
-                    // Пустая неделя названа словами, а не нулём: ноль читается как результат.
-                    <span className="text-xs text-neutral-400">
-                      {exercise ? 'на этой неделе не выходил' : ''}
-                    </span>
-                  )}
-                </div>
-              </li>
-            ))}
+                </li>
+              )
+            })}
           </ul>
 
           {divided && data.unassigned > 0 && (
