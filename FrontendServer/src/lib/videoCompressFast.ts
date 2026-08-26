@@ -18,7 +18,7 @@
 import {
   bitrateFor,
   CANCELLED,
-  evenSize,
+  encoderSize,
   hasPicture,
   QUALITY_LADDER,
   type CompressOptions,
@@ -59,7 +59,7 @@ export async function compressFast(
 
   const durationSec = await input.computeDuration()
   // Размеры берём у самой библиотеки: она уже учла поворот, записанный телефоном.
-  const { w, h } = evenSize(
+  const { w, h } = encoderSize(
     await track.getDisplayWidth(),
     await track.getDisplayHeight(),
     QUALITY_LADDER[quality].height,

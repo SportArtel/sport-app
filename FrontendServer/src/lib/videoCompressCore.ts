@@ -39,6 +39,12 @@ export type CompressStartInfo = {
   height: number
   /** Во что кодируем. */
   codec: string
+  /**
+   * Размер кадра, который уходит в кодировщик. Отдельно от размеров исходника: спотыкается
+   * кодировщик о него, а в логе до сих пор были видны только исходные 1080×1920.
+   */
+  canvasWidth?: number
+  canvasHeight?: number
   /** С каким битрейтом пишем: на длинных роликах он ниже потолка. */
   bitrate: number
   path: 'fast' | 'realtime'
@@ -156,12 +162,27 @@ export function bitrateFor(quality: VideoQuality, durationSec: number): number {
   return Math.round(Math.min(base, Math.max(MIN_VIDEO_BITRATE, fitted)))
 }
 
-/** Ширина и высота должны быть чётными: нечётные ломают кодировщики с субдискретизацией 4:2:0. */
-export function evenSize(width: number, height: number, targetHeight: number): { w: number; h: number } {
+/**
+ * Размер кадра, который кодировщик согласится принять.
+ *
+ * Кратность 16, а не 2. Чётность нужна субдискретизации 4:2:0, но этого мало: аппаратные
+ * кодировщики в Android работают макроблоками 16×16, и сторону, которая на них не делится,
+ * часть чипов не берёт — молча, без ошибки и без единого байта на выходе.
+ *
+ * Именно в это, судя по всему, упирался телефон Алексея. Съёмка 1080×1920, приведённая к 480p,
+ * давала канву 270×480: высота кратна 16, ширина — нет (270 = 16·16 + 14). Ни одна его попытка
+ * не отдала ни байта, а наша разведка на канве 64×64 проходила каждый раз — и 64 кратно 16.
+ * Сюда же ложится самый первый случай, когда получился файл со звуком и без картинки: звуковой
+ * кодировщик отработал, видеокодировщик отказался от размера и промолчал.
+ *
+ * Округление до ближайшего кратного меняет пропорции меньше чем на процент — 270 против 272 в
+ * кадре высотой 480 не различит никто.
+ */
+export function encoderSize(width: number, height: number, targetHeight: number): { w: number; h: number } {
   const scale = Math.min(1, targetHeight / height)
   return {
-    w: Math.max(2, Math.round((width * scale) / 2) * 2),
-    h: Math.max(2, Math.round((height * scale) / 2) * 2),
+    w: Math.max(16, Math.round((width * scale) / 16) * 16),
+    h: Math.max(16, Math.round((height * scale) / 16) * 16),
   }
 }
 

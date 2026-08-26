@@ -23,7 +23,7 @@ import {
   AUDIO_BITRATE,
   bitrateFor,
   CANCELLED,
-  evenSize,
+  encoderSize,
   hasPicture,
   QUALITY_LADDER,
   type CaptureMode,
@@ -182,11 +182,10 @@ export async function compressVideo(
   const first = await compressRealtime(file, quality, options)
   // Запись молчала — переспрашиваем тот же телефон без звуковой дорожки.
   //
-  // Это не догадка из трекера Mozilla, а опыт на живом аппарате. Известные баги про связку
-  // «канва + звук» в MediaRecorder закрыты много лет назад, и опереться на них нельзя. Зато
-  // у нас есть свой факт: наша же разведка канвы проходит, а настоящая запись не отдаёт
-  // ничего, — и отличаются они ровно звуковой дорожкой. Одна попытка ценой шести секунд
-  // отвечает на это точнее любого чужого отчёта, и в случае удачи не только отвечает.
+  // Версию «виноват звук» этот повтор уже проверил на живом аппарате 26 августа и отверг:
+  // без звука вышло то же молчание. Повтор оставлен не ради неё. Он стоит шесть секунд, ловит
+  // целый класс бед со звуковой дорожкой и — теперь, когда тип записи наконец соответствует
+  // составу дорожек, — задаёт вопрос честно, чего в тот раз не делал.
   //
   // Переспрашиваем только на молчании. Все прочие отказы означают, что запись шла, и звук
   // тут ни при чём.
@@ -246,11 +245,15 @@ const PROBE_AUTO_MS = 600
  * Поэтому не спрашиваем, а пробуем. Доли секунды на разведку окупаются: иначе цена ошибки
  * равна длине ролика, и узнаётся она только в конце — минута ожидания ради пустого файла.
  */
-async function canvasRecordingWorks(mimeType: string, mode: 'manual' | 'auto'): Promise<boolean> {
+async function canvasRecordingWorks(
+  mimeType: string,
+  mode: 'manual' | 'auto',
+  size: { w: number; h: number },
+): Promise<boolean> {
   try {
     const canvas = document.createElement('canvas')
-    canvas.width = 64
-    canvas.height = 64
+    canvas.width = size.w
+    canvas.height = size.h
     const ctx = canvas.getContext('2d')
     if (!ctx) return false
 
@@ -274,7 +277,7 @@ async function canvasRecordingWorks(mimeType: string, mode: 'manual' | 'auto'): 
       // Каждый кадр должен отличаться от предыдущего: на одинаковых кодировщик вправе не
       // выдать ничего, и разведка соврёт про исправный браузер.
       ctx.fillStyle = i % 2 ? '#fff' : '#000'
-      ctx.fillRect(0, 0, 64, 64)
+      ctx.fillRect(0, 0, size.w, size.h)
       // В режиме опроса кадр браузер заберёт сам; лишний requestFrame() только задвоил бы его.
       if (mode === 'manual') track.requestFrame!()
       await new Promise((resolve) => setTimeout(resolve, PROBE_FRAME_GAP_MS))
@@ -304,14 +307,14 @@ async function canvasRecordingWorks(mimeType: string, mode: 'manual' | 'auto'): 
  * Разведка отнимает время у ещё «горячего» жеста человека, а без свежего жеста браузер вправе
  * не дать воспроизведение со звуком — значит, платить этим временем можно только по делу.
  */
-async function probeCaptureMode(mimeType: string): Promise<CaptureMode> {
+async function probeCaptureMode(mimeType: string, size: { w: number; h: number }): Promise<CaptureMode> {
   // В свёрнутой вкладке разведке верить нельзя: кадра там можно не дождаться и от совершенно
   // исправного браузера. Это «не знаю», а не «не умеет», и записывать телефон в безнадёжные
   // по такому ответу нельзя — берём опрос по таймеру и проверяем результат в конце, как раньше.
   if (document.hidden) return 'auto'
 
-  if (await canvasRecordingWorks(mimeType, 'manual')) return 'manual'
-  if (await canvasRecordingWorks(mimeType, 'auto')) return 'auto'
+  if (await canvasRecordingWorks(mimeType, 'manual', size)) return 'manual'
+  if (await canvasRecordingWorks(mimeType, 'auto', size)) return 'auto'
   return 'none'
 }
 
@@ -359,13 +362,24 @@ async function compressRealtime(
     ({ file, compressed: false, originalSize: file.size, reason, pausedMs, path: 'realtime' })
 
   if (signal?.aborted) return fallback(CANCELLED)
-  const mimeType = pickMimeType()
-  if (!mimeType) return fallback('нет подходящего кодека')
+  const picked = pickMimeType()
+  if (!picked) return fallback('нет подходящего кодека')
+  // Без звука убираем и звуковой кодек из типа: объявить дорожку и не дать её — это ровно тот
+  // случай, когда браузер вправе не отдать ничего, и первая же попытка без звука вышла бы не
+  // проверкой, а второй разновидностью той же беды. В разведке это учтено с самого начала.
+  const mimeType = withAudio ? picked : picked.replace(/,\s*opus/, '')
 
   // Разведку запускаем сразу, не дожидаясь метаданных: она независима, и к моменту, когда
   // ответ понадобится, он уже готов. Так проверка ничего не стоит по времени — а главное,
   // не растягивает паузу перед play(), где остывающий жест человека стоит нам звука.
-  const captureProbe = probeCaptureMode(mimeType)
+  //
+  // Размер берём тот, на котором будем писать, а не игрушечные 64×64. Разведка на квадратике
+  // отвечала «всё хорошо» и на телефоне, который потом не отдавал ни байта: 64 делится на 16,
+  // а настоящая канва 270×480 — нет. Проверка обязана спрашивать то же самое, что делает
+  // работа, иначе она отвечает не про неё. Метаданных здесь ещё нет, поэтому берём обычную
+  // съёмку телефона в портрете — после приведения к качеству это ровно тот кадр, что и будет.
+  const probeSize = encoderSize(1080, 1920, QUALITY_LADDER[quality].height)
+  const captureProbe = probeCaptureMode(mimeType, probeSize)
 
   const url = URL.createObjectURL(file)
   const video = document.createElement('video')
@@ -418,16 +432,21 @@ async function compressRealtime(
 
     const bitrate = bitrateFor(quality, video.duration)
     const capture = await captureProbe
+    // Размер кадра считаем до отчёта о начале, а не после: именно о него, судя по всему, и
+    // спотыкался кодировщик, а в логе до сих пор были видны только размеры исходника.
+    const { w, h } = encoderSize(video.videoWidth, video.videoHeight, QUALITY_LADDER[quality].height)
     // Сообщаем о начале даже когда начинать нечего: иначе про телефон, который не умеет
     // писать картинку, в логах не останется ни строчки — а знать, сколько таких людей и на
     // чём именно они сидят, нужно не меньше, чем починить одного.
     onStart?.({
-      durationSec: Math.round(video.duration),
-      width:       video.videoWidth,
-      height:      video.videoHeight,
-      codec:       mimeType,
+      durationSec:  Math.round(video.duration),
+      width:        video.videoWidth,
+      height:       video.videoHeight,
+      codec:        mimeType,
+      canvasWidth:  w,
+      canvasHeight: h,
       bitrate,
-      path:        'realtime',
+      path:         'realtime',
       capture,
     })
 
@@ -438,7 +457,6 @@ async function compressRealtime(
     // 'none' в событии о начале — и по нему видно, сколько таких телефонов вообще есть.
     if (capture === 'none') return fallback('этот браузер не умеет сжимать видео')
 
-    const { w, h } = evenSize(video.videoWidth, video.videoHeight, QUALITY_LADDER[quality].height)
     const canvas = document.createElement('canvas')
     canvas.width = w
     canvas.height = h
