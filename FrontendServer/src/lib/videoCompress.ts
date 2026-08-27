@@ -245,10 +245,55 @@ const PROBE_AUTO_MS = 600
  * Поэтому не спрашиваем, а пробуем. Доли секунды на разведку окупаются: иначе цена ошибки
  * равна длине ролика, и узнаётся она только в конце — минута ожидания ради пустого файла.
  */
+/**
+ * Настройки записи, которые мы умеем пробовать.
+ *
+ * Разведка на телефоне Алексея проходит, а настоящая запись на том же размере и том же кодеке
+ * не отдаёт ни байта. После того как размер, кодек и звук исключены проверками на живом
+ * аппарате, отличий осталось ровно два: заданный битрейт и нарезка по времени. Перебрать их
+ * дешевле, чем угадывать: каждая догадка стоит суток и ещё одной просьбы к человеку снять
+ * экран, а весь перебор — трёх секунд его ожидания.
+ *
+ * Порядок — от желаемого к терпимому. Битрейт держит вес готового ролика в рамках, нарезка
+ * не даёт кодировщику копить всё до самого stop(). Отказываемся от них только по одному и
+ * только тогда, когда телефон иначе не отвечает вовсе.
+ */
+type RecorderSetup = { name: string; bitrate: boolean; timeslice: boolean }
+
+const RECORDER_SETUPS: RecorderSetup[] = [
+  { name: 'битрейт+нарезка', bitrate: true,  timeslice: true  },
+  { name: 'битрейт',         bitrate: true,  timeslice: false },
+  { name: 'нарезка',         bitrate: false, timeslice: true  },
+  { name: 'без настроек',    bitrate: false, timeslice: false },
+]
+
+/** Самая терпимая из настроек: ей проверяем сам способ захвата, до разговора о битрейтах. */
+const PLAINEST_SETUP = RECORDER_SETUPS[RECORDER_SETUPS.length - 1]
+
+/** Собрать настройки записи. Одна функция на разведку и на работу — иначе они разъедутся. */
+function recorderOptions(
+  mimeType: string,
+  setup: RecorderSetup,
+  bitrate: number,
+  withAudio: boolean,
+): MediaRecorderOptions {
+  return {
+    mimeType,
+    ...(setup.bitrate ? { videoBitsPerSecond: bitrate } : {}),
+    // Битрейт звука объявляем только когда звук есть. Раньше он уходил всегда — в том числе
+    // во вторую попытку, где ни дорожки, ни opus в типе уже не было. Просить кодировщик
+    // готовиться к тому, чего не будет, — ровно тот случай, из-за которого запись вправе
+    // промолчать, и проверка «без звука» из-за этого была не совсем без звука.
+    ...(setup.bitrate && withAudio ? { audioBitsPerSecond: AUDIO_BITRATE } : {}),
+  }
+}
+
 async function canvasRecordingWorks(
   mimeType: string,
   mode: 'manual' | 'auto',
   size: { w: number; h: number },
+  setup: RecorderSetup,
+  bitrate: number,
 ): Promise<boolean> {
   try {
     const canvas = document.createElement('canvas')
@@ -266,11 +311,13 @@ async function canvasRecordingWorks(
     const probeMime = mimeType.replace(/,\s*opus/, '')
     if (!MediaRecorder.isTypeSupported?.(probeMime)) return false
 
-    const rec = new MediaRecorder(stream, { mimeType: probeMime })
+    // Звука в разведке нет никогда, поэтому и битрейт звука в неё не уходит.
+    const rec = new MediaRecorder(stream, recorderOptions(probeMime, setup, bitrate, false))
     const chunks: BlobPart[] = []
     rec.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data) }
     const stopped = new Promise<void>((resolve) => { rec.onstop = () => resolve() })
-    rec.start()
+    if (setup.timeslice) rec.start(1000)
+    else rec.start()
 
     const frames = mode === 'manual' ? PROBE_FRAMES : Math.ceil(PROBE_AUTO_MS / PROBE_FRAME_GAP_MS)
     for (let i = 0; i < frames; i++) {
@@ -307,15 +354,38 @@ async function canvasRecordingWorks(
  * Разведка отнимает время у ещё «горячего» жеста человека, а без свежего жеста браузер вправе
  * не дать воспроизведение со звуком — значит, платить этим временем можно только по делу.
  */
-async function probeCaptureMode(mimeType: string, size: { w: number; h: number }): Promise<CaptureMode> {
+async function probeCaptureMode(
+  mimeType: string,
+  size: { w: number; h: number },
+  bitrate: number,
+): Promise<{ capture: CaptureMode; setup: RecorderSetup }> {
   // В свёрнутой вкладке разведке верить нельзя: кадра там можно не дождаться и от совершенно
   // исправного браузера. Это «не знаю», а не «не умеет», и записывать телефон в безнадёжные
   // по такому ответу нельзя — берём опрос по таймеру и проверяем результат в конце, как раньше.
-  if (document.hidden) return 'auto'
+  if (document.hidden) return { capture: 'auto', setup: RECORDER_SETUPS[0] }
 
-  if (await canvasRecordingWorks(mimeType, 'manual', size)) return 'manual'
-  if (await canvasRecordingWorks(mimeType, 'auto', size)) return 'auto'
-  return 'none'
+  // Сначала способ захвата — на самых терпимых настройках, чтобы вопрос был об одном.
+  let capture: CaptureMode = 'none'
+  for (const mode of ['manual', 'auto'] as const) {
+    if (await canvasRecordingWorks(mimeType, mode, size, PLAINEST_SETUP, bitrate)) {
+      capture = mode
+      break
+    }
+  }
+  if (capture === 'none') return { capture, setup: PLAINEST_SETUP }
+
+  // Способ найден — теперь берём лучшие настройки из тех, что этот телефон переваривает.
+  // Ровно здесь и должен решиться вопрос, на который уходила неделя: у Алексея разведка на
+  // терпимых настройках проходит, а работа на желаемых молчит, и разделяют их только эти два
+  // переключателя. Перебор назовёт виновного сам, а заодно и починит — путь возьмёт то, что
+  // прошло, вместо того что нам хотелось.
+  for (const setup of RECORDER_SETUPS) {
+    if (setup === PLAINEST_SETUP) break
+    if (await canvasRecordingWorks(mimeType, capture, size, setup, bitrate)) {
+      return { capture, setup }
+    }
+  }
+  return { capture, setup: PLAINEST_SETUP }
 }
 
 type WakeLockLike = { release: () => Promise<void> }
@@ -379,7 +449,9 @@ async function compressRealtime(
   // работа, иначе она отвечает не про неё. Метаданных здесь ещё нет, поэтому берём обычную
   // съёмку телефона в портрете — после приведения к качеству это ровно тот кадр, что и будет.
   const probeSize = encoderSize(1080, 1920, QUALITY_LADDER[quality].height)
-  const captureProbe = probeCaptureMode(mimeType, probeSize)
+  // Битрейт для разведки берём с лесенки: точный зависит от длины ролика, а её мы здесь ещё
+  // не знаем. Разведке нужен порядок величины, а не точное число.
+  const captureProbe = probeCaptureMode(mimeType, probeSize, QUALITY_LADDER[quality].bitrate)
 
   const url = URL.createObjectURL(file)
   const video = document.createElement('video')
@@ -431,7 +503,7 @@ async function compressRealtime(
     if (!isFinite(video.duration) || video.duration <= 0) return fallback('не удалось прочитать длительность')
 
     const bitrate = bitrateFor(quality, video.duration)
-    const capture = await captureProbe
+    const { capture, setup } = await captureProbe
     // Размер кадра считаем до отчёта о начале, а не после: именно о него, судя по всему, и
     // спотыкался кодировщик, а в логе до сих пор были видны только размеры исходника.
     const { w, h } = encoderSize(video.videoWidth, video.videoHeight, QUALITY_LADDER[quality].height)
@@ -448,6 +520,7 @@ async function compressRealtime(
       bitrate,
       path:         'realtime',
       capture,
+      setup:        setup.name,
     })
 
     // Ни один способ захвата не отдал картинку. Дальше идти незачем: минута обработки
@@ -507,11 +580,7 @@ async function compressRealtime(
     // проходит. Она проходит потому, что звуковой дорожки в ней нет, а значит нет и addTrack.
     stream = new MediaStream([...canvasStream.getVideoTracks(), ...audioTracks])
 
-    const rec = new MediaRecorder(stream, {
-      mimeType,
-      videoBitsPerSecond: bitrate,
-      audioBitsPerSecond: AUDIO_BITRATE,
-    })
+    const rec = new MediaRecorder(stream, recorderOptions(mimeType, setup, bitrate, audioTracks.length > 0))
     recorder = rec
     const chunks: BlobPart[] = []
     // Считаем на лету: после смерти вкладки спросить будет не у кого, а вопрос «сколько
@@ -536,7 +605,10 @@ async function compressRealtime(
     }
     const recorded = new Promise<void>((resolve) => { rec.onstop = () => resolve() })
 
-    rec.start(1000)
+    // Нарезку включаем только если телефон её принял: без неё кодировщик копит всё до stop(),
+    // но слив по таймеру ниже это вытягивает, а молчащая запись не вытягивается ничем.
+    if (setup.timeslice) rec.start(1000)
+    else rec.start()
 
     try {
       await video.play()
