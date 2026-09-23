@@ -69,39 +69,67 @@ export async function listFeed(this: FastifyInstance, request: FastifyRequest<{ 
       deletedAt:  null,
       performedOn: { gte: weekRange(oldest).from, lte: weekRange(newest).to },
     },
-    select: { userId: true, exerciseId: true, performedOn: true, repetitions: true },
+    select: { id: true, userId: true, exerciseId: true, performedOn: true, repetitions: true },
   })
 
-  // Максимум недели и число подходов за день — по всем подходам, а не только по странице.
-  const weekMax = new Map<string, number>()
+  // Лучший подход недели и число подходов за день — по всем подходам, а не только по странице.
+  // При равенстве отмечаем первый по времени: результат недели дал он, повтор его уже не меняет,
+  // а две одинаковые отметки подряд выглядят как ошибка.
+  const weekBestSet = new Map<string, { id: number; day: number; reps: number }>()
   const dayCount = new Map<string, number>()
   for (const s of neighbours) {
     const wk = `${s.userId}:${s.exerciseId}:${weekKey(s.performedOn)}`
-    weekMax.set(wk, Math.max(weekMax.get(wk) ?? 0, s.repetitions))
+    const day = s.performedOn.getTime()
+    const cur = weekBestSet.get(wk)
+    if (!cur || s.repetitions > cur.reps || (s.repetitions === cur.reps && (day < cur.day || (day === cur.day && s.id < cur.id)))) {
+      weekBestSet.set(wk, { id: s.id, day, reps: s.repetitions })
+    }
     const dk = `${s.userId}:${s.exerciseId}:${s.performedOn.toISOString().slice(0, 10)}`
     dayCount.set(dk, (dayCount.get(dk) ?? 0) + 1)
   }
 
-  // Личный рекорд — по всей истории, включая турнирную эпоху: иначе старый рекорд
-  // человека просто исчез бы, и «рекорд» ставился бы на результат слабее прежнего.
-  const [setMax, resultMax] = await Promise.all([
-    this.prisma.workoutSet.groupBy({
-      by: ['userId', 'exerciseId'],
-      where: { userId: { in: userIds }, exerciseId: { in: exerciseIds }, deletedAt: null },
-      _max: { repetitions: true },
+  // Личный рекорд — сравнение с лучшим результатом ДО этого подхода, а не с сегодняшним
+  // максимумом: иначе каждый подход, равный максимуму, выглядел бы рекордом, а побитый
+  // позже рекорд задним числом терял бы отметку. История — вся, включая турнирную эпоху:
+  // без неё «рекорд» ставился бы на результат слабее прежнего.
+  const [historySets, historyResults] = await Promise.all([
+    this.prisma.workoutSet.findMany({
+      where: {
+        userId: { in: userIds }, exerciseId: { in: exerciseIds }, deletedAt: null,
+        performedOn: { lte: newest },
+      },
+      select: { id: true, userId: true, exerciseId: true, performedOn: true, repetitions: true },
     }),
     this.prisma.result.findMany({
       where:  { userId: { in: userIds }, tournament: { exerciseId: { in: exerciseIds }, status: 'finished', deletedAt: null } },
-      select: { userId: true, finalRepetitions: true, tournament: { select: { exerciseId: true } } },
+      select: { userId: true, finalRepetitions: true, submittedAt: true, tournament: { select: { exerciseId: true } } },
     }),
   ])
-  const allTimeMax = new Map<string, number>()
-  const bump = (userId: number, exId: number, reps: number) => {
-    const k = `${userId}:${exId}`
-    allTimeMax.set(k, Math.max(allTimeMax.get(k) ?? 0, reps))
+  // Порядок — по дню тренировки, внутри дня турнирный результат раньше подходов,
+  // подходы — в порядке записи.
+  const timeline = [
+    ...historyResults.map((r) => ({
+      key: `${r.userId}:${r.tournament.exerciseId}`, day: r.submittedAt.toISOString().slice(0, 10),
+      order: 0, reps: r.finalRepetitions, setId: null as number | null,
+    })),
+    ...historySets.map((s) => ({
+      key: `${s.userId}:${s.exerciseId}`, day: s.performedOn.toISOString().slice(0, 10),
+      order: s.id, reps: s.repetitions, setId: s.id as number | null,
+    })),
+  ].sort((a, b) => a.day.localeCompare(b.day) || a.order - b.order)
+  const bestSoFar = new Map<string, number>()
+  const bestBefore = new Map<number, number>()
+  for (const h of timeline) {
+    const prev = bestSoFar.get(h.key)
+    if (h.setId !== null && prev !== undefined) bestBefore.set(h.setId, prev)
+    bestSoFar.set(h.key, Math.max(prev ?? 0, h.reps))
   }
-  for (const m of setMax) bump(m.userId, m.exerciseId, m._max.repetitions ?? 0)
-  for (const r of resultMax) bump(r.userId, r.tournament.exerciseId, r.finalRepetitions)
+  // Первый подход в упражнении рекордом не считается: бить ещё нечего.
+  const recordOf = (setId: number, reps: number): 'new' | 'repeat' | null => {
+    const prev = bestBefore.get(setId)
+    if (prev === undefined || reps <= 0) return null
+    return reps > prev ? 'new' : reps === prev ? 'repeat' : null
+  }
 
   // ─── Уровень на момент недели ──────────────────────────────────────────────
   // Прирост показываем только у зачётного подхода: у остальных он вводил бы в заблуждение —
@@ -146,7 +174,7 @@ export async function listFeed(this: FastifyInstance, request: FastifyRequest<{ 
   const items = page.map((r) => {
     const wk    = weekKey(r.performedOn)
     const wkKey = `${r.userId}:${r.exerciseId}:${wk}`
-    const isWeekBest = r.repetitions > 0 && r.repetitions === weekMax.get(wkKey)
+    const isWeekBest = r.repetitions > 0 && weekBestSet.get(wkKey)?.id === r.id
     const level   = levelByKey.get(wkKey) ?? null
     const counted = countedByKey.get(wkKey) ?? 0
 
@@ -162,10 +190,10 @@ export async function listFeed(this: FastifyInstance, request: FastifyRequest<{ 
       videoExpired:  r.videoDeletedAt !== null,
       videoDurationSec: r.videoDurationSec,
       week:      { key: wk, label: weekLabel(r.performedOn) },
-      /** Этот подход — лучший у человека за свою неделю, то есть именно он идёт в зачёт. */
+      /** Этот подход — лучший у человека за свою неделю (при равенстве — первый), именно он идёт в зачёт. */
       weekBest:  isWeekBest,
-      /** Повторил или побил свой лучший результат за всю историю. */
-      personalRecord: r.repetitions > 0 && r.repetitions === allTimeMax.get(`${r.userId}:${r.exerciseId}`),
+      /** 'new' — побил свой прежний лучший результат, 'repeat' — повторил его. */
+      record: recordOf(r.id, r.repetitions),
       /** Прирост к своему уровню — только у зачётного подхода и только после калибровки. */
       gain: isWeekBest && level !== null ? round2(r.repetitions - level) : null,
       level: isWeekBest ? level : null,

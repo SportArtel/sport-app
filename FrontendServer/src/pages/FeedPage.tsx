@@ -43,10 +43,11 @@ function dayLabel(date: string): string {
   return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })
 }
 
-function Badge({ tone, children }: { tone: 'amber' | 'green' | 'neutral'; children: React.ReactNode }) {
+function Badge({ tone, children }: { tone: 'amber' | 'green' | 'mint' | 'neutral'; children: React.ReactNode }) {
   const tones = {
     amber:   'bg-amber-100 text-amber-800',
     green:   'bg-emerald-100 text-emerald-800',
+    mint:    'bg-emerald-50 text-emerald-700',
     neutral: 'bg-neutral-100 text-neutral-600',
   }
   return (
@@ -89,7 +90,8 @@ function Card({ item, meId, onPlay, onRemoved, onModerated }: {
 
           <div className="mt-2 flex flex-wrap gap-1.5">
             {item.weekBest && <Badge tone="amber">лучший за неделю</Badge>}
-            {item.personalRecord && <Badge tone="green">личный рекорд</Badge>}
+            {item.record === 'new' && <Badge tone="green">новый личный рекорд</Badge>}
+            {item.record === 'repeat' && <Badge tone="mint">повтор личного рекорда</Badge>}
             {item.gain !== null && (
               <Badge tone="neutral">
                 {item.gain > 0 ? `+${item.gain}` : item.gain} к уровню {item.level}

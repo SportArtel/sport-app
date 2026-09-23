@@ -437,10 +437,10 @@ export interface FeedItem {
   videoExpired: boolean
   videoDurationSec: number | null
   week: { key: string; label: string }
-  /** Именно этот подход идёт в зачёт недели. */
+  /** Именно этот подход идёт в зачёт недели; при равенстве — первый из равных. */
   weekBest: boolean
-  /** Повторил или побил свой лучший результат за всю историю. */
-  personalRecord: boolean
+  /** Сравнение с лучшим результатом до этого подхода: 'new' — побил, 'repeat' — повторил. */
+  record: 'new' | 'repeat' | null
   /** Прирост к своему уровню — только у зачётного подхода. */
   gain: number | null
   level: number | null
