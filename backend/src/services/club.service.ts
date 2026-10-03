@@ -61,6 +61,12 @@ export async function clubsForWeek(prisma: PrismaClient, userIds: number[], week
  *
  * clubId = null означает «выйти из клуба»: записываем это тем же способом, чтобы выход
  * тоже вступал в силу со следующей недели, а не задним числом.
+ *
+ * Выбор, совпадающий с тем, что действует на этой неделе, — это отмена решения, а не новое
+ * решение: запись на следующую неделю удаляется. Так одним правилом работают все «передумал»
+ * на экране — остаться в клубе после «Выйти», остаться в своей части, отменить вступление, —
+ * и в базе не копятся записи, которые ничего не меняют. Раньше отменить выход было нечем
+ * вовсе: случайное «Выйти» стоило недели без клуба.
  */
 export async function chooseClub(
   prisma: PrismaClient,
@@ -76,43 +82,70 @@ export async function chooseClub(
   // в половине состава, выйдя из самого клуба, нельзя.
   const part = clubId === null ? null : subclubId
 
+  const current = await prisma.clubMembership.findFirst({
+    where:   { userId, fromWeek: { lte: weekKey(now) } },
+    orderBy: { fromWeek: 'desc' },
+    select:  { clubId: true, subclubId: true },
+  })
+  if ((current?.clubId ?? null) === clubId && (current?.subclubId ?? null) === part) {
+    await prisma.clubMembership.deleteMany({ where: { userId, fromWeek } })
+    return { fromWeek, clubId, subclubId: part, cancelled: true }
+  }
+
   await prisma.clubMembership.upsert({
     where:  { userId_fromWeek: { userId, fromWeek } },
     create: { userId, clubId, subclubId: part, fromWeek },
     update: { clubId, subclubId: part },
   })
-  return { fromWeek, clubId, subclubId: part }
+  return { fromWeek, clubId, subclubId: part, cancelled: false }
+}
+
+export type RosterEntry = {
+  userId: number
+  /** Неделя, с которой действует решение, по которому человек в составе. */
+  sinceWeek: string
+  subclub: { id: number; name: string } | null
 }
 
 /**
- * Действующий состав клуба на неделю: кто в нём и в какой его части.
+ * Действующие составы всех клубов на неделю: кто в каком клубе и в какой его части.
  *
  * Считается тем же правилом, что и всё остальное про клубы, — по последнему решению не
  * позже этой недели. Наивное `WHERE club_id = ?` вернуло бы и тех, кто давно ушёл: запись
  * о выходе не удаляет прошлую, а перекрывает её.
+ *
+ * Все клубы разом, потому что списку клубов нужны численности каждого — и на эту неделю,
+ * и на следующую. Удалённых участников и удалённые клубы не считаем: в составе их не видно,
+ * и число рядом с клубом расходилось бы со списком под ним.
  */
-export async function clubRosterForWeek(prisma: PrismaClient, clubId: number, week: string) {
+export async function rostersForWeek(prisma: PrismaClient, week: string) {
   const memberships = await prisma.clubMembership.findMany({
-    where:   { fromWeek: { lte: week } },
+    where:   { fromWeek: { lte: week }, user: { deletedAt: null } },
     orderBy: { fromWeek: 'desc' },
     select: {
-      userId: true, clubId: true, subclubId: true, fromWeek: true,
+      userId: true, clubId: true, fromWeek: true,
+      club:    { select: { deletedAt: true } },
       subclub: { select: { id: true, name: true, deletedAt: true } },
     },
   })
 
-  const roster: { userId: number; sinceWeek: string; subclub: { id: number; name: string } | null }[] = []
+  const rosters = new Map<number, RosterEntry[]>()
   const decided = new Set<number>()
   for (const m of memberships) {
     if (decided.has(m.userId)) continue
     decided.add(m.userId)
-    if (m.clubId !== clubId) continue
-    roster.push({
+    if (m.clubId === null || !m.club || m.club.deletedAt) continue
+    rosters.set(m.clubId, [...(rosters.get(m.clubId) ?? []), {
       userId:    m.userId,
       sinceWeek: m.fromWeek,
       // Распущенную часть не показываем: человек остаётся в клубе, но уже вне половин.
       subclub:   m.subclub && !m.subclub.deletedAt ? { id: m.subclub.id, name: m.subclub.name } : null,
-    })
+    }])
   }
-  return roster
+  return rosters
+}
+
+/** Действующий состав одного клуба на неделю — см. `rostersForWeek`. */
+export async function clubRosterForWeek(prisma: PrismaClient, clubId: number, week: string) {
+  return (await rostersForWeek(prisma, week)).get(clubId) ?? []
 }

@@ -1,7 +1,7 @@
 import type { FastifyInstance, RouteHandlerMethod } from 'fastify'
 import { requireAuth, requireRole } from '../../common/auth/guards.js'
 import {
-  listClubs, chooseMyClub, listClubMembers, createSubclub, deleteSubclub,
+  listClubs, chooseMyClub, getClubWeek, createSubclub, deleteSubclub,
 } from './clubs.controller.js'
 
 export default async function clubsRoutes(app: FastifyInstance) {
@@ -13,10 +13,11 @@ export default async function clubsRoutes(app: FastifyInstance) {
     handler: listClubs.bind(app) as RouteHandlerMethod,
   })
 
-  app.get(`${pre}/clubs/:clubId/members`, {
+  // Неделя клуба: состав, результаты каждого и счёт частей.
+  app.get(`${pre}/clubs/:clubId/week`, {
     schema: { tags: ['clubs'], security: [{ bearerAuth: [] }] },
     preHandler: requireAuth,
-    handler: listClubMembers.bind(app) as RouteHandlerMethod,
+    handler: getClubWeek.bind(app) as RouteHandlerMethod,
   })
 
   // Части клуба заводит администратор: название — то, за что болеют, и раздавать право

@@ -243,7 +243,7 @@ function SubclubEditor({ club }: { club: Club }) {
   const invalidate = () => {
     qc.invalidateQueries(['admin-clubs'])
     qc.invalidateQueries(['clubs'])
-    qc.invalidateQueries(['club-members'])
+    qc.invalidateQueries(['club-week'])
   }
 
   const add = useMutation(

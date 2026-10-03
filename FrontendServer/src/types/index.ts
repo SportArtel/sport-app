@@ -545,70 +545,112 @@ export interface Club {
   subclubs: Subclub[]
 }
 
+/** Часть клуба в списке клубов: сколько в ней сейчас и сколько будет со следующей недели. */
+export interface ClubPart extends Subclub {
+  members: number
+  nextMembers: number
+}
+
+/** Клуб в списке на странице клубов. Численности — по действующим решениям каждой недели. */
+export interface ClubListItem extends Omit<Club, 'subclubs'> {
+  /** Сколько будет со следующей недели — с учётом уже принятых решений. */
+  nextMembers: number
+  subclubs: ClubPart[]
+}
+
 export interface ClubsResponse {
-  items: Club[]
+  items: ClubListItem[]
   my: {
+    /** Клуб и часть, за которые вы выступаете на этой неделе. */
     currentClubId: number | null
-    currentClubName: string | null
     currentSubclubId: number | null
-    pendingClubId: number | null
-    pendingSubclubId: number | null
-    hasPending: boolean
+    /** Клуб и часть со следующей недели — с учётом решения, если оно принято. */
+    nextClubId: number | null
+    nextSubclubId: number | null
+    /** Со следующей недели что-то меняется — значит, решение ещё можно отменить. */
+    changing: boolean
     nextWeek: string
-    nextWeekLabel: string
+    /** Понедельник следующей недели: «5 октября». */
+    nextWeekStart: string
   }
 }
 
-export interface ClubMember {
+/** Результат участника за неделю в одном упражнении. */
+export interface ClubWeekResult {
+  exerciseId: number
+  best: number
+  sets: number
+  /** Прирост к своему уровню; null — первая неделя, сравнивать не с чем. */
+  gain: number | null
+}
+
+export interface ClubWeekMember {
   userId: number
   displayName: string
   avatarUrl: string | null
-  subclub: Subclub | null
-  /** Неделя, с которой человек в этом клубе. */
-  sinceWeek: string
-  /** Лучший подход за текущую неделю по выбранному упражнению; null — не занимался. */
-  weekBest: number | null
-  weekSets: number
-  /** Со следующей недели уходит из клуба. */
-  leavingNextWeek: boolean
-  /** Со следующей недели меняет часть; отсутствует, если ничего не меняется. */
-  movingToSubclub?: Subclub | null
+  /** Часть на этой неделе; null — вне частей. */
+  partId: number | null
+  /** Со следующей недели не в клубе: вышел или перешёл в другой. */
+  leaving: boolean
+  /** Часть со следующей недели, если человек остаётся. */
+  nextPartId: number | null
+  results: ClubWeekResult[]
+  /** Сколько подходов за неделю по всем упражнениям. */
+  sets: number
+  /** «17 августа» — когда занимался в последний раз; null — ни разу. */
+  lastSetLabel: string | null
 }
 
-/** Состав следующей недели — то, что уже решено, но ещё не действует. */
-export interface ClubNextMember {
+/** Новичок: со следующей недели в клубе, на этой — ещё нет. */
+export interface ClubWeekJoining {
   userId: number
   displayName: string
   avatarUrl: string | null
-  subclub: Subclub | null
-  sinceWeek: string
-  /** Новичок: на этой неделе его в клубе ещё нет. */
-  joining: boolean
+  partId: number | null
 }
 
-export interface ClubSubclubScore {
-  id: number
-  name: string
-  members: number
-  /** Сколько человек из части выходило на этой неделе. */
+/** Одна часть во встрече по упражнению. */
+export interface ClubPartSide {
+  partId: number
+  /** Сколько человек из части делали упражнение на этой неделе. */
   trained: number
-  /** Сумма лучших подходов — счёт части за неделю. */
-  total: number
+  /** Сумма их лучших подходов — счёт «Абсолюта». */
+  sum: number
+  /** Сколько из них идёт в «Прогресс»: у остальных первая неделя. */
+  counted: number
+  /** Средний прирост к своему уровню — счёт «Прогресса». */
+  avgGain: number | null
 }
 
-export interface ClubMembersResponse {
-  club: { id: number; name: string; logoUrl: string | null }
-  week: { key: string; label: string }
-  nextWeek: { key: string; label: string }
-  /** null при ничьей или когда упражнение не выбрано. */
-  leaderSubclubId: number | null
-  subclubs: ClubSubclubScore[]
-  nextSubclubs: { id: number; name: string; members: number }[]
-  unassigned: number
-  members: ClubMember[]
-  nextMembers: ClubNextMember[]
-  /** Клуб только что поделили: в частях этой недели ещё никого, а на следующую уже записались. */
-  preferNextWeek: boolean
+export interface ClubExerciseScore {
+  exerciseId: number
+  parts: ClubPartSide[]
+  /** null — ничья или в одной из частей сравнивать некого. */
+  absoluteWinner: number | null
+  progressWinner: number | null
+}
+
+export interface ClubWeekResponse {
+  club: { id: number; name: string }
+  week: { key: string; label: string; endsAt: string }
+  nextWeek: { key: string; start: string }
+  /** Части по порядку: первая — слева, вторая — справа. */
+  parts: Subclub[]
+  exercises: { id: number; name: string; measurement: Measurement }[]
+  members: ClubWeekMember[]
+  joining: ClubWeekJoining[]
+  activity: { members: number; trained: number; sets: number }
+  /** null — клуб не поделён на части. */
+  score: null | {
+    /** В каждой части на этой неделе кто-то есть — иначе счёта нет. */
+    comparable: boolean
+    /** То же на следующую неделю. */
+    nextComparable: boolean
+    byExercise: ClubExerciseScore[]
+    /** Сколько упражнений выиграла каждая часть — в каждом из зачётов. */
+    absolute: { partId: number; wins: number }[]
+    progress: { partId: number; wins: number }[]
+  }
 }
 
 export interface WeeklyStandings {

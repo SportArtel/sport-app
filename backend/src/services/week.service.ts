@@ -74,12 +74,24 @@ export function weekFromKey(key: string): Date | null {
   return weekKey(thursday) === key ? thursday : null
 }
 
+const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
+                'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря']
+
 /** Человеческая подпись недели: «3–9 августа». */
 export function weekLabel(date: Date): string {
-  const months = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
-                  'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря']
   const { from, to } = weekRange(date)
   return from.getUTCMonth() === to.getUTCMonth()
-    ? `${from.getUTCDate()}–${to.getUTCDate()} ${months[to.getUTCMonth()]}`
-    : `${from.getUTCDate()} ${months[from.getUTCMonth()]} – ${to.getUTCDate()} ${months[to.getUTCMonth()]}`
+    ? `${from.getUTCDate()}–${to.getUTCDate()} ${MONTHS[to.getUTCMonth()]}`
+    : `${from.getUTCDate()} ${MONTHS[from.getUTCMonth()]} – ${to.getUTCDate()} ${MONTHS[to.getUTCMonth()]}`
+}
+
+/**
+ * Подпись дня: «5 октября», а для другого года — «5 октября 2025».
+ *
+ * Нужна там, где речь о моменте, а не о неделе: «с понедельника, 5 октября». Подпись недели
+ * диапазоном в такую фразу не встаёт — «с 5–11 октября» читается как опечатка.
+ */
+export function dayLabel(date: Date, now = new Date()): string {
+  const day = `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]}`
+  return date.getUTCFullYear() === now.getUTCFullYear() ? day : `${day} ${date.getUTCFullYear()}`
 }
