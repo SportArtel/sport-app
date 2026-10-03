@@ -1,6 +1,7 @@
 import { Link, useParams } from 'react-router-dom'
 import { useQuery } from 'react-query'
 import MainLayout from '@/components/layout/MainLayout'
+import { PartScoreCard } from '@/components/ClubWeek'
 import { api } from '@/lib/api'
 import { useAuth } from '@/context/AuthContext'
 import { awardIcon, awardTitle, MEDAL_ICON } from '@/lib/awards'
@@ -319,6 +320,24 @@ export default function RecapPage() {
                                  meId={user?.id} isCurrent={data.week.isCurrent} />
               ))}
             </div>
+          )}
+
+          {data.partMatches.length > 0 && (
+            <section className="mt-4 rounded-xl border border-neutral-200 bg-neutral-50 p-4 sm:p-5">
+              <h2 className="text-lg font-semibold text-neutral-900">Части клубов</h2>
+              <p className="mt-0.5 mb-3 text-sm text-neutral-600">
+                Встречи внутри клубов: медалей за них нет, но счёт ведётся.
+              </p>
+              <div className="space-y-3">
+                {data.partMatches.map((m) => (
+                  <PartScoreCard
+                    key={m.clubId} title={`«${m.clubName}»`}
+                    parts={m.parts} absolute={m.absolute} progress={m.progress} byExercise={m.byExercise}
+                    exercises={data.exercises.map((e) => e.exercise)} final={!data.week.isCurrent}
+                  />
+                ))}
+              </div>
+            </section>
           )}
 
           {/* Навигация по соседним неделям, а не по календарю: недели без подходов пропускаются,

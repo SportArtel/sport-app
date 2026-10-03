@@ -185,13 +185,14 @@ export default function SetSocial({ item, meId, onRemoved, onModerated }: {
         </button>
 
         <div className="ml-auto flex items-center gap-3">
-          {item.isMine && (
+          {/* Свой подход закрытой недели заморожен — менять его нечем, и кнопок нет. */}
+          {item.isMine && item.editable && (
             <button type="button" onClick={() => { setMoving((v) => !v); setRemoving(false) }}
                     className="text-xs text-neutral-400 hover:text-primary-600 transition">
               Не то упражнение
             </button>
           )}
-          {item.isMine && (
+          {item.isMine && item.editable && (
             <button type="button" onClick={() => { setRemoving((v) => !v); setMoving(false) }}
                     className="text-xs text-neutral-400 hover:text-red-600 transition">
               Удалить

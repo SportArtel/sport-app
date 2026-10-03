@@ -4,9 +4,8 @@ import { sendOk, sendCreated, sendNoContent } from '../../common/http/reply.js'
 import { writeAudit } from '../../common/audit.js'
 import { chooseClub, clubRosterForWeek, nextWeekKey, rostersForWeek } from '../../services/club.service.js'
 import type { RosterEntry } from '../../services/club.service.js'
-import { dayLabel, weekEndsAt, weekKey, weekLabel, weekRange } from '../../services/week.service.js'
-import { getWeeklyStandings } from '../../services/weeklyStandings.service.js'
-import { mean, round2 } from '../../services/scoring.service.js'
+import { dayLabel, weekFromKey, weekKey, weekRange } from '../../services/week.service.js'
+import { getClubWeek } from '../../services/clubWeek.service.js'
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000
 
@@ -155,228 +154,45 @@ export async function chooseMyClub(
   return sendOk(reply, result)
 }
 
-type WeekResult = { exerciseId: number; best: number; sets: number; gain: number | null }
-
-type PartSide = {
-  partId: number
-  /** Сколько человек из части делали упражнение на этой неделе. */
-  trained: number
-  /** Сумма их лучших подходов — счёт «Абсолюта». */
-  sum: number
-  /** Сколько из них идёт в «Прогресс»: у остальных первая неделя, сравнивать не с чем. */
-  counted: number
-  /** Средний прирост к своему уровню — счёт «Прогресса». */
-  avgGain: number | null
-}
-
 /**
- * Победитель встречи частей в одном упражнении — только при явном перевесе и только когда
- * в каждой части есть кого сравнивать: «победа» части, у которой соперник просто не выходил,
- * ничего не говорит. Ничья остаётся ничьёй: назначать победителя из двух равных значит
- * обесценить победу.
+ * GET /api/v1/clubs/:clubId/week?week=2026-W40
+ *
+ * Неделя клуба — см. `getClubWeek`. Без параметра — текущая; с ключом — любая прошедшая:
+ * по ней страница показывает итог прошлой недели. Будущей недели нет: состав на неё уже виден
+ * в текущей, а результатов у неё быть не может.
  */
-function winnerOf(sides: PartSide[], present: (s: PartSide) => boolean, value: (s: PartSide) => number) {
-  if (sides.length < 2 || !sides.every(present)) return null
-  const top = [...sides].sort((a, b) => value(b) - value(a))
-  return value(top[0]) !== value(top[1]) ? top[0].partId : null
-}
-
-/** Счёт частей за неделю: встреча в каждом упражнении и итог в обоих зачётах — см. `getClubWeek`. */
-function scoreParts(
-  parts: { id: number }[],
-  members: { partId: number | null; results: WeekResult[] }[],
-  nextPartIds: (number | null)[],
-  exerciseIds: number[],
-) {
-  const byExercise = exerciseIds
-    .map((exerciseId) => {
-      const sides: PartSide[] = parts.map((p) => {
-        const rows = members
-          .filter((m) => m.partId === p.id)
-          .flatMap((m) => m.results.filter((x) => x.exerciseId === exerciseId))
-        const gains = rows.flatMap((x) => (x.gain === null ? [] : [x.gain]))
-        return {
-          partId:  p.id,
-          trained: rows.length,
-          sum:     rows.reduce((a, x) => a + x.best, 0),
-          counted: gains.length,
-          avgGain: gains.length ? round2(mean(gains)) : null,
-        }
-      })
-      return {
-        exerciseId,
-        parts:          sides,
-        absoluteWinner: winnerOf(sides, (s) => s.trained > 0, (s) => s.sum),
-        progressWinner: winnerOf(sides, (s) => s.counted > 0, (s) => s.avgGain ?? 0),
-      }
-    })
-    // Упражнение, которого в частях на этой неделе не делал никто, — не встреча.
-    .filter((x) => x.parts.some((s) => s.trained > 0))
-
-  const wins = (pick: (x: (typeof byExercise)[number]) => number | null) =>
-    parts.map((p) => ({ partId: p.id, wins: byExercise.filter((x) => pick(x) === p.id).length }))
-
-  return {
-    /** В каждой части на этой неделе кто-то есть — иначе счёта нет вовсе. */
-    comparable:     parts.every((p) => members.some((m) => m.partId === p.id)),
-    /** То же на следующую неделю: по нему видно, когда части встретятся впервые. */
-    nextComparable: parts.every((p) => nextPartIds.includes(p.id)),
-    byExercise,
-    absolute: wins((x) => x.absoluteWinner),
-    progress: wins((x) => x.progressWinner),
-  }
-}
-
-/**
- * GET /api/v1/clubs/:clubId/week
- *
- * Неделя клуба: кто в нём, что каждый сделал за неделю и, если клуб поделён, счёт частей.
- *
- * Упражнения — все сразу. Раньше счёт считался по одному упражнению, которое страница брала
- * незаметно для человека, — последнему, выбранному при записи подхода, — и в неделю, когда
- * его не делал никто, клуб выглядел пустым: у всех «не выходил» и счёт 0 : 0, хотя люди
- * занимались другим.
- *
- * Счёта частей два — те же, что у личного зачёта:
- *
- * - «Абсолют» — сумма лучших подходов участников части: кто сильнее;
- * - «Прогресс» — средний прирост к своему уровню: кто больше прибавил. Здесь у новичка те же
- *   шансы, что у самого сильного, — по одной сумме сильнейший выигрывал бы каждую неделю.
- *
- * Каждое упражнение — отдельная встреча: подтягивания с минутами зарядки не складываются.
- * Итог недели в каждом зачёте — сколько упражнений выиграла часть.
- *
- * Уровень и прирост берутся из недельного зачёта, а не считаются здесь заново: прирост
- * человека в клубе обязан совпадать с тем, что стоит против его имени в таблице «Прогресс».
- */
-export async function getClubWeek(
+export async function showClubWeek(
   this: FastifyInstance,
-  request: FastifyRequest<{ Params: { clubId: string } }>,
+  request: FastifyRequest<{ Params: { clubId: string }; Querystring: { week?: string } }>,
   reply: FastifyReply,
 ) {
   const clubId = parseInt(request.params.clubId, 10)
   if (isNaN(clubId)) return Errors.CLUB_NOT_FOUND(reply)
 
-  const club = await this.prisma.club.findFirst({ where: { id: clubId, deletedAt: null } })
-  if (!club) return Errors.CLUB_NOT_FOUND(reply)
-
   const now = new Date()
+  let when = now
+  if (request.query.week) {
+    const day = weekFromKey(request.query.week)
+    if (!day) return Errors.VALIDATION_ERROR(reply, 'Неделя должна быть вида 2026-W32')
+    // Ключи недель сравниваются как строки: год впереди, номер дополнен нулём.
+    if (request.query.week > weekKey(now)) return Errors.VALIDATION_ERROR(reply, 'Эта неделя ещё не началась')
+    when = day
+  }
 
-  // Состав нужен на обе недели: решение о клубе и части вступает в силу со следующей, и уже
-  // принятое должно быть видно сразу — иначе человек, только что выбравший часть, не поймёт,
-  // записался ли его выбор вообще.
-  const [rostersNow, rostersNext, parts, exercises] = await Promise.all([
-    rostersForWeek(this.prisma, weekKey(now)),
-    rostersForWeek(this.prisma, nextWeekKey(now)),
-    this.prisma.subclub.findMany({
-      where:   { clubId, deletedAt: null },
-      orderBy: { id: 'asc' },
-      select:  { id: true, name: true },
-    }),
-    this.prisma.exercise.findMany({
-      where:   { isActive: true, deletedAt: null },
-      orderBy: { id: 'asc' },
-      select:  { id: true, name: true, measurement: true },
-    }),
-  ])
-  const roster = rostersNow.get(clubId) ?? []
-  const nextRoster = rostersNext.get(clubId) ?? []
-  const userIds = [...new Set([...roster, ...nextRoster].map((r) => r.userId))]
+  const week = await getClubWeek(this.prisma, clubId, when, now)
+  if (!week) return Errors.CLUB_NOT_FOUND(reply)
 
-  const [users, standings, lastSets] = await Promise.all([
-    this.prisma.user.findMany({
-      where:  { id: { in: userIds }, deletedAt: null },
-      select: { id: true, fullName: true, avatarUrl: true },
-    }),
-    Promise.all(userIds.length > 0 ? exercises.map((e) => getWeeklyStandings(this.prisma, e.id, now)) : []),
-    this.prisma.workoutSet.groupBy({
-      by:    ['userId'],
-      where: { userId: { in: userIds }, deletedAt: null },
-      _max:  { performedOn: true },
-    }),
-  ])
-  const byId = new Map(users.map((u) => [u.id, u]))
-  const inRoster = new Set(roster.map((r) => r.userId))
-  const nextByUser = new Map(nextRoster.map((r) => [r.userId, r]))
-  const lastByUser = new Map(lastSets.map((s) => [s.userId, s._max.performedOn]))
-
-  // Результаты недели по каждому упражнению. В «Прогресс» человек идёт, только если ему есть
-  // с чем сравнивать: в первую неделю прирост нулевой по построению, и в среднем части он
-  // стал бы штрафом за новичка — то же правило, что у команд и клубов.
-  const results = new Map<number, WeekResult[]>()
-  standings.forEach((s, i) => {
-    if (!s) return
-    for (const e of s.absolute) {
-      if (!inRoster.has(e.userId)) continue
-      results.set(e.userId, [...(results.get(e.userId) ?? []), {
-        exerciseId: exercises[i].id,
-        best:       e.best,
-        sets:       e.sets,
-        gain:       e.weeksCounted > 0 ? e.gain : null,
-      }])
+  // К текущей неделе — итог прошлой, тем же ответом. В понедельник это главный счёт на
+  // странице, а отдельный запрос за ним сдвигал бы страницу, когда итог догрузится сверху.
+  // null — встречи не было: одна из частей пуста или в частях никто не занимался.
+  let lastWeek = null
+  if (!request.query.week && week.score) {
+    const prev = await getClubWeek(this.prisma, clubId, weekFromKey(week.prevWeek.key) ?? now, now)
+    if (prev?.score?.comparable && prev.score.byExercise.length > 0) {
+      lastWeek = { week: prev.week, parts: prev.parts, score: prev.score }
     }
-  })
-
-  const members = roster
-    .filter((r) => byId.has(r.userId))
-    .map((r) => {
-      const own = results.get(r.userId) ?? []
-      const next = nextByUser.get(r.userId)
-      const last = lastByUser.get(r.userId)
-      return {
-        userId:      r.userId,
-        displayName: byId.get(r.userId)!.fullName,
-        avatarUrl:   byId.get(r.userId)!.avatarUrl,
-        partId:      r.subclub?.id ?? null,
-        /** Со следующей недели не в клубе: вышел или перешёл в другой. */
-        leaving:     !next,
-        /** Часть со следующей недели, если человек остаётся. */
-        nextPartId:  next?.subclub?.id ?? null,
-        results:     own,
-        sets:        own.reduce((a, x) => a + x.sets, 0),
-        /**
-         * Когда человек занимался в последний раз — для тех, у кого неделя пустая.
-         *
-         * Пустая неделя названа датой, а не «не выходил»: так читалось «не выходил из клуба»,
-         * а дата к тому же говорит, давно ли человек пропал.
-         */
-        lastSetLabel: last ? dayLabel(last, now) : null,
-      }
-    })
-    // Кто занимался — выше: состав читают, чтобы увидеть живых.
-    .sort((a, b) => b.sets - a.sets || a.displayName.localeCompare(b.displayName, 'ru'))
-
-  // Новички: со следующей недели в клубе, на этой — ещё нет.
-  const joining = nextRoster
-    .filter((r) => !inRoster.has(r.userId) && byId.has(r.userId))
-    .map((r) => ({
-      userId:      r.userId,
-      displayName: byId.get(r.userId)!.fullName,
-      avatarUrl:   byId.get(r.userId)!.avatarUrl,
-      partId:      r.subclub?.id ?? null,
-    }))
-    .sort((a, b) => a.displayName.localeCompare(b.displayName, 'ru'))
-
-  const score = parts.length >= 2
-    ? scoreParts(parts, members, nextRoster.map((r) => r.subclub?.id ?? null), exercises.map((e) => e.id))
-    : null
-
-  return sendOk(reply, {
-    club:     { id: club.id, name: club.name },
-    week:     { key: weekKey(now), label: weekLabel(now), endsAt: weekEndsAt(now).toISOString() },
-    nextWeek: { key: nextWeekKey(now), start: nextWeekStart(now) },
-    parts,
-    exercises,
-    members,
-    joining,
-    activity: {
-      members: members.length,
-      trained: members.filter((m) => m.sets > 0).length,
-      sets:    members.reduce((a, m) => a + m.sets, 0),
-    },
-    /** null — клуб не поделён на части. */
-    score,
-  })
+  }
+  return sendOk(reply, { ...week, lastWeek })
 }
 
 // ─── Части клуба: заводит и распускает администратор ─────────────────────────

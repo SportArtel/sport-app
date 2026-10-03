@@ -1,7 +1,7 @@
 import type { FastifyRequest, FastifyReply, FastifyInstance } from 'fastify'
 import { sendOk } from '../../common/http/reply.js'
 import { BASELINE_WINDOW, mean, round2 } from '../../services/scoring.service.js'
-import { weekKey, weekLabel, weekRange } from '../../services/week.service.js'
+import { weekKey, weekLabel, weekOpenForSets, weekRange } from '../../services/week.service.js'
 import { weeklyBests } from '../../services/weeklyHistory.service.js'
 
 /**
@@ -203,6 +203,8 @@ export async function listFeed(this: FastifyInstance, request: FastifyRequest<{ 
       comments:   comments.get(r.id) ?? 0,
       /** Свой подход: на него нельзя пожаловаться, и это видно сразу. */
       isMine:     r.userId === me,
+      /** Свой подход открытой недели: его ещё можно удалить или перенести. */
+      editable:   r.userId === me && weekOpenForSets(r.performedOn),
       /** Сколько всего подходов сделано в этот день — видно, что за подходом стоит работа. */
       setsThatDay: dayCount.get(`${r.userId}:${r.exerciseId}:${r.performedOn.toISOString().slice(0, 10)}`) ?? 1,
     }

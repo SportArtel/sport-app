@@ -1,8 +1,9 @@
-import { Fragment } from 'react'
+import { Fragment, useState } from 'react'
 import { useQuery } from 'react-query'
 import { api } from '@/lib/api'
 import { weekTimeLeft } from '@/components/WeekDeadline'
-import type { ClubPartSide, ClubWeekJoining, ClubWeekMember, ClubWeekResponse } from '@/types'
+import { ChevronDownIcon } from '@/components/ui/Icons'
+import type { ClubExerciseScore, ClubPartSide, ClubWeekJoining, ClubWeekMember, ClubWeekResponse, Measurement, Subclub } from '@/types'
 import { unitLabel } from '@/types'
 
 /**
@@ -165,6 +166,8 @@ export default function ClubWeek({ clubId, meId }: { clubId: number; meId?: numb
 
   return (
     <div>
+      {data.lastWeek && <LastWeekScore last={data.lastWeek} exercises={data.exercises} />}
+
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
         <h3 className="text-base font-semibold text-neutral-900">Неделя {data.week.label}</h3>
         <span className="text-xs text-neutral-500">{weekTimeLeft(data.week.endsAt)}</span>
@@ -177,7 +180,7 @@ export default function ClubWeek({ clubId, meId }: { clubId: number; meId?: numb
         </p>
       )}
 
-      {data.score && <Score data={data} />}
+      {data.score && <LiveScore data={data} />}
 
       {divided ? (
         <>
@@ -283,55 +286,83 @@ function Outside({ members, joining, row, meId, start }: {
   )
 }
 
+/** Кто впереди — словами: таблица говорит то же числами, но фразу читают первой. */
+function leaderLine(names: [string, string], abs: number[], prog: number[], final: boolean): string {
+  const lead = (w: number[]) => (w[0] === w[1] ? null : w[0] > w[1] ? names[0] : names[1])
+  const a = lead(abs)
+  const p = lead(prog)
+  if (final) {
+    if (a && a === p) return `Оба зачёта — у части «${a}».`
+    if (!a && !p) return 'Ничья в обоих зачётах.'
+    return `«Абсолют» — ${a ? `у части «${a}»` : 'ничья'}, «Прогресс» — ${p ? `у части «${p}»` : 'ничья'}.`
+  }
+  if (a && a === p) return `Сейчас впереди часть «${a}» — в обоих зачётах.`
+  if (!a && !p) return 'Пока ничья в обоих зачётах.'
+  return `Сейчас в «Абсолюте» ${a ? `впереди часть «${a}»` : 'ничья'}, в «Прогрессе» — ${p ? `часть «${p}»` : 'ничья'}.`
+}
+
+/** Момент в местном времени участника: неделя считается по Гринвичу, а живут все по своим часам. */
+const localMoment = (iso: string) => new Date(iso).toLocaleString('ru-RU', {
+  weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
+})
+
 /**
  * Счёт частей: итог в обоих зачётах и встреча в каждом упражнении.
  *
  * Одной таблицей, чтобы числа частей стояли в своих колонках под их названиями от итога до
- * последнего упражнения.
+ * последнего упражнения. Карточка одна на три места — идущую неделю, итог прошлой и разбор
+ * недели, — поэтому счёт везде выглядит и читается одинаково.
  */
-function Score({ data }: { data: ClubWeekResponse }) {
-  const score = data.score!
-  const [left, right] = data.parts
+export function PartScoreCard({ title, parts, absolute, progress, byExercise, exercises, final, notes }: {
+  title: string
+  parts: Subclub[]
+  absolute: { partId: number; wins: number }[]
+  progress: { partId: number; wins: number }[]
+  byExercise: ClubExerciseScore[]
+  /** Упражнения недели — для названий и единиц; те, где встречи не было, перечислены ниже. */
+  exercises: { id: number; name: string; measurement: Measurement }[]
+  /** Итог закрытой недели: фраза в прошедшем времени, разбор по упражнениям свёрнут. */
+  final: boolean
+  notes?: string[]
+}) {
+  // Итог закрытой недели читают ради счёта, а упражнения — по желанию. В идущей неделе
+  // наоборот: смотрят, в каком упражнении ещё можно отыграться.
+  const [details, setDetails] = useState(!final)
+  const [left, right] = parts
   if (!left || !right) return null
-
-  if (!score.comparable) {
-    const empty = data.parts.filter((p) => !data.members.some((m) => m.partId === p.id))
-    return (
-      <p className="mt-4 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2.5 text-sm text-neutral-700">
-        {empty.length === data.parts.length
-          ? 'В частях на этой неделе никого'
-          : `В части «${empty.map((p) => p.name).join('» и «')}» на этой неделе никого`} — счёта нет.
-        {score.nextComparable
-          ? ` Встреча частей — с понедельника, ${data.nextWeek.start}.`
-          : ' Со следующей недели тоже: счёт начнётся, когда кто-нибудь перейдёт.'}
-      </p>
-    )
-  }
 
   const winsOf = (list: { partId: number; wins: number }[]) =>
     [left, right].map((p) => list.find((w) => w.partId === p.id)?.wins ?? 0)
-  const exById = new Map(data.exercises.map((e) => [e.id, e]))
-  const idle = data.exercises.filter((e) => !score.byExercise.some((x) => x.exerciseId === e.id))
-
+  const abs = winsOf(absolute)
+  const prog = winsOf(progress)
+  const exById = new Map(exercises.map((e) => [e.id, e]))
+  const idle = exercises.filter((e) => !byExercise.some((x) => x.exerciseId === e.id))
   const totals = [
-    { label: 'Абсолют', hint: 'кто сильнее', wins: winsOf(score.absolute) },
-    { label: 'Прогресс', hint: 'кто больше прибавил', wins: winsOf(score.progress) },
+    { label: 'Абсолют', hint: 'кто сильнее', wins: abs },
+    { label: 'Прогресс', hint: 'кто больше прибавил', wins: prog },
   ]
-
   const valueClass = (winner: number | null, partId: number, index: number) =>
     winner === partId ? `font-semibold ${partTone(index).text}` : 'text-neutral-600'
 
   return (
     // Ширина ограничена: на широком экране таблица во всю карточку уводила числа к правому
     // краю, далеко от подписей, к которым они относятся.
-    <div className="mt-4 max-w-xl rounded-lg border border-neutral-200 bg-white">
-      <table className="w-full text-sm">
+    <div className="max-w-xl rounded-lg border border-neutral-200 bg-white">
+      <div className="px-3 pt-3">
+        <p className="text-xs font-medium text-neutral-500">{title}</p>
+        {byExercise.length > 0 && (
+          <p className="mt-0.5 text-sm font-medium text-neutral-900">
+            {leaderLine([left.name, right.name], abs, prog, final)}
+          </p>
+        )}
+      </div>
+      <table className="mt-1 w-full text-sm">
         <thead>
           <tr>
-            <th className="w-full px-3 pt-3 pb-1 text-left text-xs font-medium text-neutral-500">Счёт недели</th>
-            <th className={`px-2 pt-3 pb-1 text-right text-sm font-semibold whitespace-nowrap ${partTone(0).text}`}>{left.name}</th>
+            <th className="w-full px-3 pb-1"><span className="sr-only">Зачёт</span></th>
+            <th className={`px-2 pb-1 text-right text-sm font-semibold whitespace-nowrap ${partTone(0).text}`}>{left.name}</th>
             <th aria-hidden="true" />
-            <th className={`pl-2 pr-3 pt-3 pb-1 text-left text-sm font-semibold whitespace-nowrap ${partTone(1).text}`}>{right.name}</th>
+            <th className={`pl-2 pr-3 pb-1 text-left text-sm font-semibold whitespace-nowrap ${partTone(1).text}`}>{right.name}</th>
           </tr>
         </thead>
         <tbody>
@@ -356,12 +387,12 @@ function Score({ data }: { data: ClubWeekResponse }) {
             )
           })}
 
-          {score.byExercise.length > 0 && (
+          {details && byExercise.length > 0 && (
             <tr className="border-t border-neutral-100">
               <th colSpan={4} className="px-3 pt-3 pb-0.5 text-left text-xs font-medium text-neutral-500">По упражнениям</th>
             </tr>
           )}
-          {score.byExercise.map((x) => {
+          {details && byExercise.map((x) => {
             const ex = exById.get(x.exerciseId)
             const unit = ex?.measurement === 'MINUTES' ? ` ${unitLabel('MINUTES')}` : ''
             const sides = [left, right].map((p) => x.parts.find((s) => s.partId === p.id))
@@ -370,7 +401,7 @@ function Score({ data }: { data: ClubWeekResponse }) {
             return (
               <Fragment key={x.exerciseId}>
                 <tr>
-                  <th colSpan={4} className="px-3 pt-2 text-left text-sm font-medium text-neutral-900">{ex?.name}</th>
+                  <th colSpan={4} className="px-3 pt-2 text-left text-sm font-medium text-neutral-900">{ex?.name ?? 'Упражнение'}</th>
                 </tr>
                 {([
                   ['Абсолют', x.absoluteWinner, sum],
@@ -390,17 +421,79 @@ function Score({ data }: { data: ClubWeekResponse }) {
       </table>
 
       <div className="px-3 pt-2 pb-3 space-y-1 text-xs text-neutral-500">
-        {score.byExercise.length === 0 && (
+        {byExercise.length === 0 && (
           <p className="text-sm text-neutral-600">Части на этой неделе ещё не встречались: пока никто из них не занимался.</p>
         )}
-        {score.byExercise.length > 0 && idle.length > 0 && (
+        {final && byExercise.length > 0 && (
+          <button
+            type="button" onClick={() => setDetails((v) => !v)} aria-expanded={details}
+            className="-ml-1 inline-flex h-9 items-center gap-1 px-1 text-sm font-medium text-primary-600 hover:text-primary-700 transition"
+          >
+            {details ? 'Скрыть упражнения' : 'По упражнениям'}
+            <ChevronDownIcon className={`h-4 w-4 transition-transform ${details ? 'rotate-180' : ''}`} />
+          </button>
+        )}
+        {details && byExercise.length > 0 && idle.length > 0 && (
           <p>{idle.map((e, i) => (i === 0 ? e.name : e.name.charAt(0).toLowerCase() + e.name.slice(1))).join(', ')} — в частях на этой неделе никто.</p>
         )}
-        <p>
-          Каждое упражнение — отдельная встреча. «Абсолют» — сумма лучших подходов части,
-          «Прогресс» — средний прирост участников к своему уровню. Счёт — сколько упражнений выиграно.
-        </p>
+        {notes?.map((n) => <p key={n}>{n}</p>)}
+        {details && (
+          <p>
+            Каждое упражнение — отдельная встреча. «Абсолют» — сумма лучших подходов части,
+            «Прогресс» — средний прирост участников к своему уровню. Счёт — сколько упражнений выиграно.
+          </p>
+        )}
       </div>
+    </div>
+  )
+}
+
+/** Счёт идущей недели — или почему его нет. */
+function LiveScore({ data }: { data: ClubWeekResponse }) {
+  const score = data.score!
+  if (!score.comparable) {
+    const empty = data.parts.filter((p) => !data.members.some((m) => m.partId === p.id))
+    return (
+      <p className="mt-4 max-w-xl rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2.5 text-sm text-neutral-700">
+        {empty.length === data.parts.length
+          ? 'В частях на этой неделе никого'
+          : `В части «${empty.map((p) => p.name).join('» и «')}» на этой неделе никого`} — счёта нет.
+        {score.nextComparable
+          ? ` Встреча частей — с понедельника, ${data.nextWeek.start}.`
+          : ' Со следующей недели тоже: счёт начнётся, когда кто-нибудь перейдёт.'}
+      </p>
+    )
+  }
+  return (
+    <div className="mt-4">
+      <PartScoreCard
+        title="Предварительный счёт"
+        parts={data.parts} absolute={score.absolute} progress={score.progress}
+        byExercise={score.byExercise} exercises={data.exercises} final={false}
+        notes={[
+          `Счёт меняется с каждым подходом. Окончательным станет ${localMoment(data.week.frozenAt)} по вашему времени: ` +
+          'неделя закрывается в воскресенье, и ещё сутки в неё можно дописать подход.',
+        ]}
+      />
+    </div>
+  )
+}
+
+/** Итог прошлой недели. В понедельник это главный счёт на странице: новая неделя ещё пуста. */
+function LastWeekScore({ last, exercises }: {
+  last: NonNullable<ClubWeekResponse['lastWeek']>
+  exercises: ClubWeekResponse['exercises']
+}) {
+  return (
+    <div className="mb-6">
+      <PartScoreCard
+        title={`Итог прошлой недели · ${last.week.label}`}
+        parts={last.parts} absolute={last.score.absolute} progress={last.score.progress}
+        byExercise={last.score.byExercise} exercises={exercises} final
+        notes={last.week.settling
+          ? [`Итог может уточниться до ${localMoment(last.week.frozenAt)} по вашему времени: подходы за прошлую неделю ещё принимаются.`]
+          : undefined}
+      />
     </div>
   )
 }

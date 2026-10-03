@@ -389,6 +389,8 @@ export interface WorkoutSet {
   /** Подход снят администратором: в зачёт не идёт, но в своём дневнике виден — с причиной. */
   removed: boolean
   removedReason: string | null
+  /** Неделя подхода ещё открыта: его можно удалить или перенести. Потом неделя заморожена. */
+  editable: boolean
 }
 
 export interface WorkoutDay {
@@ -415,6 +417,8 @@ export interface WorkoutLog {
     to: string
     /** Момент закрытия недели по Гринвичу — показывается в местном времени участника. */
     endsAt: string
+    /** Самый ранний день, на который сейчас можно записать подход: прошлые недели заморожены. */
+    openFrom: string
     best: number | null
     sets: number
   }
@@ -451,6 +455,8 @@ export interface FeedItem {
   comments: number
   /** Свой подход: пожаловаться на него нельзя. */
   isMine: boolean
+  /** Свой подход открытой недели: его ещё можно удалить или перенести. */
+  editable: boolean
 }
 
 /** LIKE — одобрение, WEAK — «слабовато». Жалоба администратору — отдельно. */
@@ -632,7 +638,17 @@ export interface ClubExerciseScore {
 
 export interface ClubWeekResponse {
   club: { id: number; name: string }
-  week: { key: string; label: string; endsAt: string }
+  week: {
+    key: string
+    label: string
+    endsAt: string
+    /** С этого момента неделя заморожена: подходы за неё больше не принимаются. */
+    frozenAt: string
+    isCurrent: boolean
+    /** Неделя закрыта, но подходы за неё ещё принимаются: итог может уточниться. */
+    settling: boolean
+  }
+  prevWeek: { key: string; label: string }
   nextWeek: { key: string; start: string }
   /** Части по порядку: первая — слева, вторая — справа. */
   parts: Subclub[]
@@ -651,6 +667,12 @@ export interface ClubWeekResponse {
     absolute: { partId: number; wins: number }[]
     progress: { partId: number; wins: number }[]
   }
+  /** Итог прошлой недели — только к текущей и только если встреча состоялась. */
+  lastWeek?: {
+    week: ClubWeekResponse['week']
+    parts: Subclub[]
+    score: NonNullable<ClubWeekResponse['score']>
+  } | null
 }
 
 export interface WeeklyStandings {
@@ -728,12 +750,25 @@ export interface RecapAward {
   teamName: string | null
 }
 
+/** Встреча частей клуба за неделю — в разборе и итогах в ленте. */
+export interface PartMatch {
+  clubId: number
+  clubName: string
+  /** Части по порядку: первая — слева, вторая — справа. */
+  parts: Subclub[]
+  byExercise: ClubExerciseScore[]
+  absolute: { partId: number; wins: number }[]
+  progress: { partId: number; wins: number }[]
+}
+
 export interface WeekRecap {
   week: { key: string; label: string; from: string; to: string; isCurrent: boolean }
   /** Соседние недели, в которые кто-то занимался. */
   prevWeek: string | null
   nextWeek: string | null
   exercises: RecapExercise[]
+  /** Встречи частей клубов — только те, что состоялись. */
+  partMatches: PartMatch[]
   totals: { participants: number; sets: number; volume: number }
   mine: {
     /** Записывал ли подходы: пустую неделю нельзя показывать таблицей нулей. */

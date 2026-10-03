@@ -609,7 +609,11 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
         <div className="mt-4 flex flex-wrap items-end gap-3">
           <div className="space-y-1.5">
             <label className="block text-xs font-medium text-neutral-700">Дата</label>
-            <input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)}
+            {/* Раньше подход можно было записать на любую прошедшую дату. Теперь прошлые недели
+                заморожены: открыта идущая и ещё сутки — прошлая. Календарь не предлагает дни,
+                которые сервер всё равно отклонит. */}
+            <input type="date" value={date} min={week?.openFrom} max={today()} onChange={(e) => setDate(e.target.value)}
+                   title="Записать можно за идущую неделю, а за прошлую — ещё сутки после её закрытия"
                    className="h-10 rounded-lg border border-neutral-200 px-3 text-sm" />
           </div>
           <div className="space-y-1.5">

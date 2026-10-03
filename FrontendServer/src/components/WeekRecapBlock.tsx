@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { useQuery } from 'react-query'
 import { api } from '@/lib/api'
 import { MEDAL_ICON, awardIcon } from '@/lib/awards'
-import type { RecapMedalist, WeekRecap } from '@/types'
+import type { PartMatch, RecapMedalist, WeekRecap } from '@/types'
 import { unitLabel } from '@/types'
 
 /**
@@ -33,6 +33,23 @@ function Line({ m, mode, unit }: { m: RecapMedalist; mode: 'absolute' | 'progres
   )
 }
 
+/** Встреча частей клуба одной строкой: в объявлении нужен счёт, а разбор — по ссылке. */
+function PartMatchLine({ m }: { m: PartMatch }) {
+  const [a, b] = m.parts
+  if (!a || !b) return null
+  const score = (list: { partId: number; wins: number }[]) =>
+    [a, b].map((p) => list.find((w) => w.partId === p.id)?.wins ?? 0).join(' : ')
+  return (
+    <div className="text-sm text-neutral-700">
+      <div className="text-xs font-medium text-neutral-500">Части клуба «{m.clubName}»</div>
+      <div>
+        «{a.name}» — «{b.name}»: Абсолют <span className="tabular-nums">{score(m.absolute)}</span>
+        {' · '}Прогресс <span className="tabular-nums">{score(m.progress)}</span>
+      </div>
+    </div>
+  )
+}
+
 export default function WeekRecapBlock({ weekKey }: { weekKey: string }) {
   const { data } = useQuery<WeekRecap>(
     ['recap', weekKey],
@@ -47,7 +64,7 @@ export default function WeekRecapBlock({ weekKey }: { weekKey: string }) {
   const awarded = data.exercises.some(
     (e) => e.medals.absolute.length > 0 || e.medals.progress.length > 0 || e.cups.length > 0,
   )
-  if (!awarded) return null
+  if (!awarded && data.partMatches.length === 0) return null
 
   return (
     <section className="rounded-xl border border-amber-200 bg-gradient-to-b from-amber-50 to-white shadow-sm overflow-hidden">
@@ -96,6 +113,8 @@ export default function WeekRecapBlock({ weekKey }: { weekKey: string }) {
             </div>
           )
         })}
+
+        {data.partMatches.map((m) => <PartMatchLine key={m.clubId} m={m} />)}
 
         <Link
           to={`/recap/${data.week.key}`}

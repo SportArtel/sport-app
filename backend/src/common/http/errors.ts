@@ -26,6 +26,7 @@ export const Errors = {
   // Exercises
   EXERCISE_NOT_FOUND:        (r: FastifyReply) => sendError(r, 404, 'EXERCISE_NOT_FOUND', 'Exercise not found'),
   WORKOUT_NOT_FOUND:         (r: FastifyReply) => sendError(r, 404, 'WORKOUT_NOT_FOUND', 'Подход не найден'),
+  WEEK_CLOSED:               (r: FastifyReply, detail: string) => sendError(r, 409, 'WEEK_CLOSED', detail),
   VIDEO_REQUIRED:            (r: FastifyReply) => sendError(r, 400, 'VIDEO_REQUIRED', 'К каждому подходу нужно приложить видео'),
   EXERCISE_NAME_TAKEN:       (r: FastifyReply) => sendError(r, 409, 'EXERCISE_NAME_TAKEN', 'Exercise name already exists'),
   // Tournaments

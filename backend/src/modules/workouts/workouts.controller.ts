@@ -4,7 +4,7 @@ import { Errors } from '../../common/http/errors.js'
 import { sendOk, sendCreated, sendNoContent } from '../../common/http/reply.js'
 import { writeAudit } from '../../common/audit.js'
 import { saveAndConvertVideo, getVideoUrl, deleteVideo, VideoTrackLostError } from '../../services/video.service.js'
-import { weekEndsAt, weekKey, weekRange } from '../../services/week.service.js'
+import { dayLabel, earliestSetDay, weekEndsAt, weekKey, weekLabel, weekOpenForSets, weekRange } from '../../services/week.service.js'
 import { reconcileAwardsSince } from '../../services/weeklyAwards.service.js'
 
 /**
@@ -38,7 +38,20 @@ const toDto = (s: WorkoutSet) => ({
   /** Подход снят администратором: в зачёт не идёт, но автор его видит — с причиной. */
   removed:       s.deletedAt !== null,
   removedReason: s.deletedReason,
+  /** Неделя подхода ещё открыта: его можно удалить или перенести. См. `weekOpenForSets`. */
+  editable:      s.deletedAt === null && weekOpenForSets(s.performedOn),
 })
+
+/**
+ * Почему подход этой даты больше не меняется. Отказ называет неделю и что делать вместо:
+ * голое «нельзя» человек принял бы за сбой и пошёл бы повторять.
+ */
+function weekClosed(day: Date, what: 'record' | 'delete' | 'move'): string {
+  const week = `Неделя ${weekLabel(day)} закрыта`
+  if (what === 'record') return `${week} — подходы в неё больше не записываются. Записать можно с ${dayLabel(earliestSetDay())}.`
+  if (what === 'delete') return `${week} — её подходы больше не удаляются. Если подход нужно снять, напишите через «Связь».`
+  return `${week} — её подходы больше не переносятся в другое упражнение.`
+}
 
 /**
  * Дни с подходами: главная цифра дня — лучший подход, объём — вторая.
@@ -103,6 +116,9 @@ export async function listMyWorkouts(this: FastifyInstance, request: FastifyRequ
       // Точный момент закрытия недели по Гринвичу: интерфейс покажет его в местном времени
       // участника, потому что участники из разных стран и граница у всех своя.
       endsAt: weekEndsAt(new Date()).toISOString(),
+      // Самый ранний день, на который сейчас можно записать подход: неделя идёт плюс сутки
+      // после закрытия прошлой — дальше прошлые недели заморожены.
+      openFrom: earliestSetDay().toISOString().slice(0, 10),
       best:  thisWeek.length ? Math.max(...thisWeek.map((s) => s.repetitions)) : null,
       sets:  thisWeek.length,
     },
@@ -134,6 +150,7 @@ export async function createMyWorkoutSet(this: FastifyInstance, request: Fastify
   const today       = parseDay(new Date().toISOString().slice(0, 10))!
   const performedOn = parseDay(fields.performedOn?.value) ?? today
   if (performedOn > today) return Errors.VALIDATION_ERROR(reply, 'Нельзя записать подход будущей датой')
+  if (!weekOpenForSets(performedOn)) return Errors.WEEK_CLOSED(reply, weekClosed(performedOn, 'record'))
 
   const exercise = await this.prisma.exercise.findFirst({ where: { id: exerciseId, deletedAt: null } })
   if (!exercise) return Errors.EXERCISE_NOT_FOUND(reply)
@@ -197,6 +214,7 @@ export async function deleteMyWorkoutSet(this: FastifyInstance, request: Fastify
 
   const set = await this.prisma.workoutSet.findFirst({ where: { id, userId: payload.sub, deletedAt: null } })
   if (!set) return Errors.WORKOUT_NOT_FOUND(reply)
+  if (!weekOpenForSets(set.performedOn)) return Errors.WEEK_CLOSED(reply, weekClosed(set.performedOn, 'delete'))
 
   if (set.videoUrl) {
     const fileName = set.videoUrl.split('/').pop()
@@ -258,6 +276,8 @@ export async function moveMyWorkoutSet(
     return sendOk(reply, { ...toDto(set), week: weekKey(set.performedOn), awards: null })
   }
 
+  if (!weekOpenForSets(set.performedOn)) return Errors.WEEK_CLOSED(reply, weekClosed(set.performedOn, 'move'))
+
   const exercise = await this.prisma.exercise.findFirst({ where: { id: exerciseId, deletedAt: null } })
   if (!exercise) return Errors.EXERCISE_NOT_FOUND(reply)
 
@@ -294,10 +314,10 @@ export async function moveMyWorkoutSet(
  * Только для закрытых недель: за текущую медали ещё не выдавали, и трогать её нельзя.
  *
  * Нужен в обе стороны, и это не симметрия ради симметрии. Подход можно не только удалить,
- * но и записать задним числом — дата подхода ограничена только тем, что она не в будущем.
- * Пока пересчёт висел на одном удалении, добавленный в закрытую неделю подход менял её
- * таблицу, а награды оставались от прежней: так за 2026-W32 и появилось второе золото
- * за прогресс поверх первого.
+ * но и записать задним числом — в закрытую неделю это возможно в течение суток после её
+ * закрытия (`weekOpenForSets`), а администратор снимает подходы любой недели. Пока пересчёт
+ * висел на одном удалении, добавленный в закрытую неделю подход менял её таблицу, а награды
+ * оставались от прежней: так за 2026-W32 и появилось второе золото за прогресс поверх первого.
  *
  * Ошибка пересчёта не отменяет саму запись: подход уже есть (или уже удалён), откатывать его
  * из-за наград неправильно. Поэтому сбой уходит в лог, а расхождение чинится повторным

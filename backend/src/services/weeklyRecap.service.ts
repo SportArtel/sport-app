@@ -1,9 +1,11 @@
 import type { PrismaClient, AchievementCategory, AchievementType } from '@prisma/client'
 import { weekFromKey, weekKey, weekLabel, weekRange } from './week.service.js'
 import { getWeeklyStandings } from './weeklyStandings.service.js'
-import type { ClubStanding, TeamStanding, WeeklyEntry } from './weeklyStandings.service.js'
+import type { ClubStanding, TeamStanding, WeeklyEntry, WeeklyStandings } from './weeklyStandings.service.js'
 import { TEAM_NAMES, archivedAbsoluteTeams } from './weeklyTeam.service.js'
 import { clubsForWeek } from './club.service.js'
+import { partMatchesForWeek } from './clubWeek.service.js'
+import type { PartMatch } from './clubWeek.service.js'
 
 /**
  * Разбор завершившейся недели.
@@ -112,6 +114,12 @@ export type WeekRecap = {
   prevWeek: string | null
   nextWeek: string | null
   exercises: RecapExercise[]
+  /**
+   * Встречи частей клубов за неделю. Медалей за них нет — это соревнование внутри компании, —
+   * но итог объявляется вместе с остальными: иначе узнать, кто взял неделю, можно было бы,
+   * только зайдя в «Клубы» до понедельника, пока счёт ещё на экране.
+   */
+  partMatches: PartMatch[]
   totals: { participants: number; sets: number; volume: number }
   mine: RecapMine
 }
@@ -260,10 +268,12 @@ export async function getWeekRecap(
   const awards: AwardRow[] = awardRows
   const exercises: RecapExercise[] = []
   const mineResults: RecapMine['results'] = []
+  const allStandings: WeeklyStandings[] = []
 
   for (const { exerciseId } of active) {
     const standings = await getWeeklyStandings(prisma, exerciseId, when)
     if (!standings) continue
+    allStandings.push(standings)
 
     const byUser = new Map(standings.absolute.map((e) => [e.userId, e]))
     const exAwards = awards.filter((a) => a.exerciseId === exerciseId)
@@ -383,10 +393,13 @@ export async function getWeekRecap(
 
   // Участник считается один раз на всю неделю, даже если занимался несколькими упражнениями:
   // «на этой неделе занимались 12 человек» — это про людей, а не про строчки в таблицах.
-  const peopleThisWeek = await prisma.workoutSet.groupBy({
-    by:    ['userId'],
-    where: { deletedAt: null, performedOn: { gte: from, lte: to }, user: { deletedAt: null } },
-  })
+  const [peopleThisWeek, partMatches] = await Promise.all([
+    prisma.workoutSet.groupBy({
+      by:    ['userId'],
+      where: { deletedAt: null, performedOn: { gte: from, lte: to }, user: { deletedAt: null } },
+    }),
+    partMatchesForWeek(prisma, week, allStandings),
+  ])
 
   return {
     week: {
@@ -399,6 +412,7 @@ export async function getWeekRecap(
     prevWeek,
     nextWeek,
     exercises,
+    partMatches,
     totals: {
       participants: peopleThisWeek.length,
       sets:         exercises.reduce((a, e) => a + e.sets, 0),

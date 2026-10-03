@@ -158,6 +158,8 @@ export type DiaryDaySets = {
     videoUrl: string | null; videoExpired: boolean
     /** Снят администратором: в зачёт не идёт, но автору виден — вместе с причиной. */
     removed?: boolean; removedReason?: string | null
+    /** Неделя подхода ещё открыта: его можно удалить или перенести. */
+    editable?: boolean
   }[]
 }
 
@@ -226,11 +228,14 @@ export function DiaryChart({ days, title, hint, onDeleteSet, onMoveSet }: {
                             подсказку», и удаление в дневнике так и оставалось ненайденным. */}
                         {/* Перенос стоит перед удалением: подход, записанный не в то
                             упражнение, чинится им целиком, а удаление стоит видео. */}
-                        {onMoveSet && !s.removed && (
+                        {/* Подходы закрытой недели заморожены: её итог, медали и счёт частей
+                            от правок участника больше не меняются. Кнопок, которые всё равно
+                            получат отказ, не показываем. */}
+                        {onMoveSet && !s.removed && s.editable && (
                           <button type="button" onClick={() => onMoveSet(s.id)}
                                   className="text-primary-600 hover:underline">перенести</button>
                         )}
-                        {onDeleteSet && !s.removed && (
+                        {onDeleteSet && !s.removed && s.editable && (
                           <button type="button" onClick={() => onDeleteSet(s.id)}
                                   className="text-red-600 hover:underline">удалить</button>
                         )}
