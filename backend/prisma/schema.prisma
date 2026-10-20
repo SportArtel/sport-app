@@ -227,6 +227,9 @@ model WorkoutSet {
   /// `video` или `photo`. Фото бывает только в «Разном»: в зачётных упражнениях повторения
   /// считают по видео, и снимок их не докажет.
   mediaKind        String    @default("video") @map("media_kind") @db.VarChar(8)
+  /// Все фото подхода по порядку, от одного до десяти; первое же лежит и в videoUrl, чтобы
+  /// всё, что знает про один файл, продолжало работать. У видео список пуст.
+  photoUrls        String[]  @default([]) @map("photo_urls")
   videoDurationSec Int?      @map("video_duration_sec")
   videoUploadedAt  DateTime  @default(now()) @map("video_uploaded_at") @db.Timestamptz
   /// Видео лучшего подхода недели хранится бессрочно, остальные подчищаются по сроку.
@@ -260,6 +263,9 @@ model WorkoutSet {
   /// ссылкой на видео на сайте, `photo` — снимком из «Разного». Подпись у них разная, и при правке её нужно повторить; по
   /// размеру файла это уже не восстановить — копия могла и не получиться.
   telegramPostKind  String? @map("telegram_post_kind") @db.VarChar(8)
+  /// Остальные сообщения альбома, если фото несколько. Подпись живёт в первом
+  /// (telegramMessageId), а удалять пост надо целиком.
+  telegramAlbumIds  Int[]   @default([]) @map("telegram_album_ids")
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz

@@ -111,7 +111,17 @@ function Card({ item, meId, onPlay, onRemoved, onModerated }: {
           {item.note && <p className="mt-2 text-sm text-neutral-500 italic">«{item.note}»</p>}
 
           <div className="mt-3">
-            {item.videoUrl && item.mediaKind === 'photo' ? (
+            {item.videoUrl && item.mediaKind === 'photo' && item.photoUrls.length > 1 ? (
+              // Несколько фото — сеткой, как альбом в Telegram; каждое открывается целиком.
+              <div className="grid grid-cols-3 gap-1 max-w-md">
+                {item.photoUrls.map((url) => (
+                  <a key={url} href={url} target="_blank" rel="noreferrer" className="block">
+                    <img src={url} alt="" loading="lazy"
+                         className="aspect-square w-full rounded-md border border-neutral-200 object-cover" />
+                  </a>
+                ))}
+              </div>
+            ) : item.videoUrl && item.mediaKind === 'photo' ? (
               // Фото — сразу в карточке: снимок лёгкий, и ради него незачем что-то открывать.
               <a href={item.videoUrl} target="_blank" rel="noreferrer" className="inline-block">
                 <img src={item.videoUrl} alt="" loading="lazy"

@@ -154,9 +154,7 @@ export type SavedVideo = {
 export async function saveAndConvertVideo(file: MultipartFile, resultId: number): Promise<SavedVideo> {
   await ensureUploadsDir()
 
-  const uuid = randomUUID()
-  const tmpPath = join(UPLOADS_DIR, `tmp_${uuid}.mp4`)
-  const outPath = join(UPLOADS_DIR, `${resultId}_${uuid}.mp4`)
+  const tmpPath = join(UPLOADS_DIR, `tmp_${randomUUID()}.mp4`)
 
   // Save uploaded file to disk
   const receiveStartedAt = Date.now()
@@ -168,6 +166,25 @@ export async function saveAndConvertVideo(file: MultipartFile, resultId: number)
     await unlink(tmpPath).catch(() => {})
     throw new Error('FILE_TOO_LARGE')
   }
+
+  return convertVideo(tmpPath, resultId, receiveMs)
+}
+
+/**
+ * Куда принимать файлы подхода до обработки: на диск рядом с видео. Не в /tmp: на сервере
+ * (Debian 13) он лежит в оперативной памяти, а видео бывает до 500 МБ.
+ */
+export async function receivingDir(): Promise<string> {
+  await ensureUploadsDir()
+  return UPLOADS_DIR
+}
+
+/** Обработка уже принятого видео. Временный файл в любом исходе удаляется. */
+export async function convertVideo(tmpPath: string, resultId: number, receiveMs: number): Promise<SavedVideo> {
+  await ensureUploadsDir()
+
+  const uuid = randomUUID()
+  const outPath = join(UPLOADS_DIR, `${resultId}_${uuid}.mp4`)
 
   try {
     const inputBytes = (await stat(tmpPath)).size
@@ -277,24 +294,18 @@ export class PhotoUnreadableError extends Error {
  *
  * Мимо общей очереди: одно фото — доли секунды, и ждать за чужим роликом ему незачем.
  */
-export async function saveAndConvertPhoto(file: MultipartFile, setId: number): Promise<{
+export async function convertPhoto(tmpPath: string, setId: number): Promise<{
   fileName: string
-  stats: { inputBytes: number; outputBytes: number; receiveMs: number; ffmpegMs: number }
+  stats: { inputBytes: number; outputBytes: number; ffmpegMs: number }
 }> {
   await ensureUploadsDir()
 
-  const uuid = randomUUID()
-  const tmpPath = join(UPLOADS_DIR, `tmp_${uuid}`)
-  const fileName = `${setId}_${uuid}.jpg`
+  const fileName = `${setId}_${randomUUID()}.jpg`
   const outPath = join(UPLOADS_DIR, fileName)
-
-  const receiveStartedAt = Date.now()
-  await pipeline(file.file, createWriteStream(tmpPath))
-  const receiveMs = Date.now() - receiveStartedAt
 
   try {
     const inputBytes = (await stat(tmpPath)).size
-    if (file.file.truncated || inputBytes > PHOTO_MAX_INPUT_BYTES) throw new Error('FILE_TOO_LARGE')
+    if (inputBytes > PHOTO_MAX_INPUT_BYTES) throw new Error('FILE_TOO_LARGE')
 
     const ffmpegStartedAt = Date.now()
     try {
@@ -315,7 +326,7 @@ export async function saveAndConvertPhoto(file: MultipartFile, setId: number): P
     const outputBytes = (await stat(outPath).catch(() => null))?.size ?? 0
     if (outputBytes === 0) throw new PhotoUnreadableError()
 
-    return { fileName, stats: { inputBytes, outputBytes, receiveMs, ffmpegMs } }
+    return { fileName, stats: { inputBytes, outputBytes, ffmpegMs } }
   } catch (err) {
     await unlink(outPath).catch(() => {})
     throw err

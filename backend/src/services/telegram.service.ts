@@ -263,9 +263,28 @@ export async function publishSet(prisma: PrismaClient, setId: number): Promise<s
   form.append('parse_mode', 'HTML')
 
   let message: TgMessage
+  let albumIds: number[] = []
   let kind: 'video' | 'frame' | 'photo'
   let outcome: string
-  if (set.mediaKind === 'photo') {
+  const photoUrls = set.photoUrls.length > 0 ? set.photoUrls : [set.videoUrl]
+  if (set.mediaKind === 'photo' && photoUrls.length > 1) {
+    // Несколько фото — одним альбомом: так их выкладывают и руками. Подпись — у первого
+    // снимка, Telegram показывает её под всем альбомом.
+    kind = 'photo'
+    const media = photoUrls.map((_, i) => ({
+      type: 'photo', media: `attach://photo${i}`,
+      ...(i === 0 ? { caption: setCaption(set, handle, null), parse_mode: 'HTML' } : {}),
+    }))
+    form.append('media', JSON.stringify(media))
+    for (const [i, url] of photoUrls.entries()) {
+      const name = url.split('/').pop()!
+      form.append(`photo${i}`, new Blob([await readFile(videoFilePath(name))], { type: 'image/jpeg' }), name)
+    }
+    const messages = await call<TgMessage[]>('sendMediaGroup', form, UPLOAD_TIMEOUT_MS)
+    message = messages[0]
+    albumIds = messages.slice(1).map((m) => m.message_id)
+    outcome = `album of ${messages.length} photos`
+  } else if (set.mediaKind === 'photo') {
     // Фото из «Разного» уходит как есть: при записи оно уже уменьшено до 1600 px и очищено
     // от метаданных, и предел Telegram для снимков (10 МБ) ему не грозит.
     kind = 'photo'
@@ -312,9 +331,11 @@ export async function publishSet(prisma: PrismaClient, setId: number): Promise<s
   const chatId = String(message.chat.id)
   const saved = await prisma.workoutSet.updateMany({
     where: { id: setId, deletedAt: null },
-    data:  { telegramChatId: chatId, telegramMessageId: message.message_id, telegramPostKind: kind },
+    data:  { telegramChatId: chatId, telegramMessageId: message.message_id, telegramAlbumIds: albumIds, telegramPostKind: kind },
   })
-  if (saved.count === 0) return `posted and ${await removePost(chatId, message.message_id)}: set was deleted meanwhile`
+  if (saved.count === 0) {
+    return `posted and ${await removePost(chatId, [message.message_id, ...albumIds])}: set was deleted meanwhile`
+  }
 
   return `posted ${outcome} as message ${message.message_id}`
 }
@@ -339,7 +360,10 @@ export async function refreshSetPost(prisma: PrismaClient, setId: number): Promi
     if (err instanceof TelegramError && /message is not modified/i.test(err.message)) return 'caption unchanged'
     if (err instanceof TelegramError && /message to edit not found/i.test(err.message)) {
       // Пост убрали в канале руками — помнить его незачем.
-      await prisma.workoutSet.update({ where: { id: setId }, data: { telegramChatId: null, telegramMessageId: null } })
+      await prisma.workoutSet.update({
+        where: { id: setId },
+        data:  { telegramChatId: null, telegramMessageId: null, telegramAlbumIds: [] },
+      })
       return 'post was deleted in the channel'
     }
     throw err
@@ -354,9 +378,11 @@ export async function refreshSetPost(prisma: PrismaClient, setId: number): Promi
  * его больше не выдаёт за результат: в зачёте этого подхода нет. Убрать такой пост совсем
  * может только администратор канала, поэтому исход пишется в лог.
  */
-export async function removePost(chatId: string, messageId: number): Promise<string> {
+export async function removePost(chatId: string, messageIds: number[]): Promise<string> {
+  // Первое сообщение — с подписью; остальные есть только у альбома из нескольких фото.
+  const [messageId] = messageIds
   try {
-    await call('deleteMessage', { chat_id: chatId, message_id: messageId })
+    await call('deleteMessages', { chat_id: chatId, message_ids: messageIds })
     return 'removed'
   } catch (err) {
     if (!(err instanceof TelegramError) || err.code !== 400) throw err
@@ -388,8 +414,8 @@ export const telegramOutboxHandlers: Record<string, (prisma: PrismaClient, paylo
   [EVENTS.post]:   (prisma, p) => publishSet(prisma, (p as { setId: number }).setId),
   [EVENTS.edit]:   (prisma, p) => refreshSetPost(prisma, (p as { setId: number }).setId),
   [EVENTS.remove]: (_prisma, p) => {
-    const { chatId, messageId } = p as { chatId: string; messageId: number }
-    return removePost(chatId, messageId)
+    const { chatId, messageId, albumIds = [] } = p as { chatId: string; messageId: number; albumIds?: number[] }
+    return removePost(chatId, [messageId, ...albumIds])
   },
 }
 
@@ -425,9 +451,11 @@ export function queueSetEdit(prisma: PrismaClient, log: FastifyBaseLogger, setId
 export function queuePostRemoval(
   prisma: PrismaClient,
   log: FastifyBaseLogger,
-  set: { telegramChatId: string | null; telegramMessageId: number | null },
+  set: { telegramChatId: string | null; telegramMessageId: number | null; telegramAlbumIds: number[] },
 ): Promise<void> {
   // Поста нет — убирать нечего. Если он как раз уходит, его уберёт сама публикация.
   if (!set.telegramChatId || !set.telegramMessageId) return Promise.resolve()
-  return enqueue(prisma, log, EVENTS.remove, { chatId: set.telegramChatId, messageId: set.telegramMessageId })
+  return enqueue(prisma, log, EVENTS.remove, {
+    chatId: set.telegramChatId, messageId: set.telegramMessageId, albumIds: set.telegramAlbumIds,
+  })
 }

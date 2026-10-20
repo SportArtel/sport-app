@@ -1,10 +1,11 @@
 import type { FastifyRequest, FastifyReply, FastifyInstance } from 'fastify'
 import type { WorkoutSet } from '@prisma/client'
+import type { SavedMultipartFile } from '@fastify/multipart'
 import { Errors } from '../../common/http/errors.js'
 import { sendOk, sendCreated, sendNoContent } from '../../common/http/reply.js'
 import { writeAudit } from '../../common/audit.js'
 import {
-  saveAndConvertVideo, saveAndConvertPhoto, getVideoUrl, deleteVideo, VideoTrackLostError, PhotoUnreadableError,
+  convertVideo, convertPhoto, receivingDir, getVideoUrl, deleteVideo, VideoTrackLostError, PhotoUnreadableError,
 } from '../../services/video.service.js'
 import { dayLabel, earliestSetDay, weekEndsAt, weekKey, weekLabel, weekOpenForSets, weekRange } from '../../services/week.service.js'
 import { reconcileAwardsSince } from '../../services/weeklyAwards.service.js'
@@ -24,6 +25,17 @@ import {
 
 const MAX_REPS = 10_000
 
+/** Фото на подход из «Разного». Столько же Telegram кладёт в один альбом. */
+const MAX_PHOTOS = 10
+
+/** Все файлы подхода — видео или фото, сколько бы их ни было. */
+async function deleteSetFiles(set: { videoUrl: string; photoUrls: string[] }): Promise<void> {
+  for (const url of new Set([set.videoUrl, ...set.photoUrls].filter(Boolean))) {
+    const fileName = url.split('/').pop()
+    if (fileName) await deleteVideo(fileName).catch(() => {})
+  }
+}
+
 function parseDay(value: string | undefined | null): Date | null {
   if (!value) return null
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
@@ -40,8 +52,10 @@ const toDto = (s: WorkoutSet) => ({
   note:        s.note,
   freeName:    s.freeName,
   freeResult:  s.freeResult,
-  /** `photo` — к подходу из «Разного» приложено фото, а не видео. */
+  /** `photo` — к подходу из «Разного» приложены фото, а не видео. */
   mediaKind:   s.mediaKind,
+  /** Все фото подхода по порядку. У видео — пусто. */
+  photoUrls:   s.videoDeletedAt ? [] : s.photoUrls,
   videoUrl:    s.videoDeletedAt ? null : s.videoUrl,
   videoExpired: s.videoDeletedAt !== null,
   /** Подход снят администратором: в зачёт не идёт, но автор его видит — с причиной. */
@@ -136,23 +150,44 @@ export async function listMyWorkouts(this: FastifyInstance, request: FastifyRequ
   })
 }
 
-// POST /api/v1/me/workouts  (multipart: video + поля)
+// POST /api/v1/me/workouts  (multipart: поля + одно видео или, в «Разном», до 10 фото)
 export async function createMyWorkoutSet(this: FastifyInstance, request: FastifyRequest, reply: FastifyReply) {
   const payload = request.user as { sub: number }
 
   const user = await this.prisma.user.findUnique({ where: { id: payload.sub } })
   if (!user || user.bannedAt || user.deletedAt) return Errors.USER_BANNED(reply)
 
-  const file = await request.file()
-  if (!file) return Errors.VIDEO_REQUIRED(reply)
+  // Файлы принимаются целиком и сразу все: к «Разному» их бывает до десяти. Временные копии
+  // библиотека сама удалит, когда ответ уйдёт.
+  const receiveStartedAt = Date.now()
+  let files: SavedMultipartFile[]
+  try {
+    files = await request.saveRequestFiles({ tmpdir: await receivingDir(), limits: { files: MAX_PHOTOS } })
+  } catch (err) {
+    const code = (err as { code?: string }).code
+    if (code === 'FST_FILES_LIMIT') return Errors.VALIDATION_ERROR(reply, `Фото — не больше ${MAX_PHOTOS} на подход`)
+    if (code === 'FST_REQ_FILE_TOO_LARGE') {
+      return reply.status(413).send({ status: 413, code: 'FILE_TOO_LARGE', detail: 'Файл больше 500 МБ' })
+    }
+    throw err
+  }
+  const receiveMs = Date.now() - receiveStartedAt
+  if (files.length === 0) return Errors.VIDEO_REQUIRED(reply)
+
   // Фото — только в «Разное», и это проверяется ниже, когда упражнение уже известно.
-  const isPhoto = file.mimetype.startsWith('image/')
-  if (!file.mimetype.startsWith('video/') && !isPhoto) {
+  const photos = files.filter((f) => f.mimetype.startsWith('image/'))
+  const isPhoto = photos.length > 0
+  if (files.some((f) => !f.mimetype.startsWith('video/') && !f.mimetype.startsWith('image/'))) {
     return Errors.VALIDATION_ERROR(reply, 'Приложите видео, а к «Разному» можно и фото')
   }
+  // Видео одно: несколько роликов разом — это кратно дольше отправка с телефона и очередь
+  // перекодирования для всех остальных. Несколько видео — это несколько подходов.
+  if (files.length > 1 && photos.length !== files.length) {
+    return Errors.VALIDATION_ERROR(reply, `К подходу — одно видео или до ${MAX_PHOTOS} фото, вместе их не приложить`)
+  }
 
-  // Поля идут в multipart вместе с файлом.
-  const fields = file.fields as Record<string, { value?: string } | undefined>
+  // Поля идут в multipart вместе с файлами.
+  const fields = files[0].fields as Record<string, { value?: string } | undefined>
   const exerciseId  = parseInt(fields.exerciseId?.value ?? '', 10)
   const note        = fields.note?.value?.slice(0, 200) || null
   // В телеграм-канал по умолчанию. Не выкладывать — решение человека о конкретном подходе
@@ -195,17 +230,28 @@ export async function createMyWorkoutSet(this: FastifyInstance, request: Fastify
     },
   })
 
+  // Готовые файлы: если дальше что-то сорвётся, их надо стереть вместе с записью.
+  const produced: string[] = []
   try {
     let saved: WorkoutSet
     if (isPhoto) {
-      const meta = await saveAndConvertPhoto(file, created.id)
-      request.log.info({ workoutSetId: created.id, ...meta.stats }, 'Workout photo processed')
+      const urls: string[] = []
+      for (const photo of photos) {
+        const meta = await convertPhoto(photo.filepath, created.id)
+        produced.push(meta.fileName)
+        urls.push(getVideoUrl(meta.fileName))
+        request.log.info(
+          { workoutSetId: created.id, photo: urls.length, of: photos.length, receiveMs, ...meta.stats },
+          'Workout photo processed',
+        )
+      }
       saved = await this.prisma.workoutSet.update({
         where: { id: created.id },
-        data:  { videoUrl: getVideoUrl(meta.fileName) },
+        data:  { videoUrl: urls[0], photoUrls: urls },
       })
     } else {
-      const meta = await saveAndConvertVideo(file, created.id)
+      const meta = await convertVideo(files[0].filepath, created.id, receiveMs)
+      produced.push(meta.fileName)
       // Отправка с телефона обрывается на молчаливом ожидании ответа, поэтому в логе нужны
       // обе половины: сколько шло тело запроса и сколько после этого работал ffmpeg.
       request.log.info({ workoutSetId: created.id, ...meta.stats }, 'Workout video processed')
@@ -228,15 +274,16 @@ export async function createMyWorkoutSet(this: FastifyInstance, request: Fastify
 
     return sendCreated(reply, { ...toDto(saved), week })
   } catch (err) {
-    // Подход без видео существовать не должен — откатываем запись.
+    // Подход без видео существовать не должен — откатываем запись и то, что успели сохранить.
     await this.prisma.workoutSet.delete({ where: { id: created.id } }).catch(() => {})
+    for (const fileName of produced) await deleteVideo(fileName).catch(() => {})
     if (err instanceof Error && err.message === 'FILE_TOO_LARGE') {
       return reply.status(413).send({
         status: 413, code: 'FILE_TOO_LARGE', detail: isPhoto ? 'Фото больше 30 МБ' : 'Видео больше 500 МБ',
       })
     }
     if (err instanceof PhotoUnreadableError) {
-      request.log.warn({ workoutSetId: created.id, mimetype: file.mimetype }, 'Workout photo unreadable')
+      request.log.warn({ workoutSetId: created.id, mimetypes: photos.map((p) => p.mimetype) }, 'Workout photo unreadable')
       return reply.status(422).send({
         status: 422, code: 'PHOTO_UNREADABLE',
         detail: 'Не получилось открыть фото. Пришлите его в JPEG или PNG — например, снимком экрана.',
@@ -269,10 +316,7 @@ export async function deleteMyWorkoutSet(this: FastifyInstance, request: Fastify
   if (!set) return Errors.WORKOUT_NOT_FOUND(reply)
   if (!weekOpenForSets(set.performedOn)) return Errors.WEEK_CLOSED(reply, weekClosed(set.performedOn, 'delete'))
 
-  if (set.videoUrl) {
-    const fileName = set.videoUrl.split('/').pop()
-    if (fileName) await deleteVideo(fileName).catch(() => {})
-  }
+  await deleteSetFiles(set)
   await this.prisma.workoutSet.delete({ where: { id } })
   await queuePostRemoval(this.prisma, request.log, set)
 
@@ -446,8 +490,7 @@ export async function adminDeleteWorkoutSet(
   if (!set) return Errors.WORKOUT_NOT_FOUND(reply)
 
   const now = new Date()
-  const fileName = set.videoUrl ? set.videoUrl.split('/').pop() : null
-  if (fileName) await deleteVideo(fileName).catch(() => {})
+  await deleteSetFiles(set)
 
   await this.prisma.workoutSet.update({
     where: { id },

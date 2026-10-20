@@ -45,7 +45,7 @@ export async function listFeed(this: FastifyInstance, request: FastifyRequest<{ 
     take:    limit + 1,
     select: {
       id: true, userId: true, exerciseId: true, performedOn: true, repetitions: true,
-      note: true, freeName: true, freeResult: true, mediaKind: true,
+      note: true, freeName: true, freeResult: true, mediaKind: true, photoUrls: true,
       videoUrl: true, videoDeletedAt: true, videoDurationSec: true, createdAt: true,
       user:     { select: { id: true, fullName: true, avatarUrl: true } },
       exercise: { select: { id: true, name: true, measurement: true } },
@@ -198,8 +198,9 @@ export async function listFeed(this: FastifyInstance, request: FastifyRequest<{ 
       /** «Разное»: что за упражнение и результат словами. У зачётных упражнений — null. */
       freeName:    r.freeName,
       freeResult:  r.freeResult,
-      /** `photo` — к подходу из «Разного» приложено фото: videoUrl тогда ведёт на снимок. */
+      /** `photo` — к подходу из «Разного» приложены фото: videoUrl тогда ведёт на первое. */
       mediaKind:   r.mediaKind,
+      photoUrls:   r.videoDeletedAt ? [] : r.photoUrls,
       videoUrl:      r.videoDeletedAt ? null : r.videoUrl,
       videoExpired:  r.videoDeletedAt !== null,
       videoDurationSec: r.videoDurationSec,
