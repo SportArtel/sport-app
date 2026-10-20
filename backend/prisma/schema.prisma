@@ -221,7 +221,12 @@ model WorkoutSet {
   freeName    String?  @map("free_name") @db.VarChar(80)
   freeResult  String?  @map("free_result") @db.VarChar(80)
 
+  /// Файл подхода. Обычно видео, но в «Разном» это может быть и фото (см. mediaKind): лежат
+  /// они в одном каталоге, и удаление подхода стирает файл одинаково.
   videoUrl         String    @map("video_url") @db.Text
+  /// `video` или `photo`. Фото бывает только в «Разном»: в зачётных упражнениях повторения
+  /// считают по видео, и снимок их не докажет.
+  mediaKind        String    @default("video") @map("media_kind") @db.VarChar(8)
   videoDurationSec Int?      @map("video_duration_sec")
   videoUploadedAt  DateTime  @default(now()) @map("video_uploaded_at") @db.Timestamptz
   /// Видео лучшего подхода недели хранится бессрочно, остальные подчищаются по сроку.
@@ -252,7 +257,7 @@ model WorkoutSet {
   telegramChatId    String? @map("telegram_chat_id") @db.VarChar(64)
   telegramMessageId Int?    @map("telegram_message_id")
   /// Чем вышел пост: `video` — роликом (как есть или облегчённой копией), `frame` — кадром со
-  /// ссылкой на видео на сайте. Подпись у них разная, и при правке её нужно повторить; по
+  /// ссылкой на видео на сайте, `photo` — снимком из «Разного». Подпись у них разная, и при правке её нужно повторить; по
   /// размеру файла это уже не восстановить — копия могла и не получиться.
   telegramPostKind  String? @map("telegram_post_kind") @db.VarChar(8)
 

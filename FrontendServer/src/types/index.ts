@@ -422,6 +422,8 @@ export interface WorkoutSet {
   /** «Разное»: что за упражнение и результат словами. У зачётных упражнений — null. */
   freeName: string | null
   freeResult: string | null
+  /** К подходу из «Разного» можно приложить фото вместо видео — тогда videoUrl ведёт на снимок. */
+  mediaKind: 'video' | 'photo'
   /** null, если видео обычного подхода уже удалено по сроку хранения. */
   videoUrl: string | null
   videoExpired: boolean
@@ -480,6 +482,8 @@ export interface FeedItem {
   /** «Разное»: что за упражнение и результат словами. У зачётных упражнений — null. */
   freeName: string | null
   freeResult: string | null
+  /** К подходу из «Разного» можно приложить фото вместо видео — тогда videoUrl ведёт на снимок. */
+  mediaKind: 'video' | 'photo'
   /** null, если видео уже удалено по сроку хранения. */
   videoUrl: string | null
   videoExpired: boolean

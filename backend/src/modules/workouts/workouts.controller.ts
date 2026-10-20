@@ -3,7 +3,9 @@ import type { WorkoutSet } from '@prisma/client'
 import { Errors } from '../../common/http/errors.js'
 import { sendOk, sendCreated, sendNoContent } from '../../common/http/reply.js'
 import { writeAudit } from '../../common/audit.js'
-import { saveAndConvertVideo, getVideoUrl, deleteVideo, VideoTrackLostError } from '../../services/video.service.js'
+import {
+  saveAndConvertVideo, saveAndConvertPhoto, getVideoUrl, deleteVideo, VideoTrackLostError, PhotoUnreadableError,
+} from '../../services/video.service.js'
 import { dayLabel, earliestSetDay, weekEndsAt, weekKey, weekLabel, weekOpenForSets, weekRange } from '../../services/week.service.js'
 import { reconcileAwardsSince } from '../../services/weeklyAwards.service.js'
 import {
@@ -38,6 +40,8 @@ const toDto = (s: WorkoutSet) => ({
   note:        s.note,
   freeName:    s.freeName,
   freeResult:  s.freeResult,
+  /** `photo` — к подходу из «Разного» приложено фото, а не видео. */
+  mediaKind:   s.mediaKind,
   videoUrl:    s.videoDeletedAt ? null : s.videoUrl,
   videoExpired: s.videoDeletedAt !== null,
   /** Подход снят администратором: в зачёт не идёт, но автор его видит — с причиной. */
@@ -141,7 +145,11 @@ export async function createMyWorkoutSet(this: FastifyInstance, request: Fastify
 
   const file = await request.file()
   if (!file) return Errors.VIDEO_REQUIRED(reply)
-  if (!file.mimetype.startsWith('video/')) return Errors.VALIDATION_ERROR(reply, 'Файл должен быть видео')
+  // Фото — только в «Разное», и это проверяется ниже, когда упражнение уже известно.
+  const isPhoto = file.mimetype.startsWith('image/')
+  if (!file.mimetype.startsWith('video/') && !isPhoto) {
+    return Errors.VALIDATION_ERROR(reply, 'Приложите видео, а к «Разному» можно и фото')
+  }
 
   // Поля идут в multipart вместе с файлом.
   const fields = file.fields as Record<string, { value?: string } | undefined>
@@ -169,6 +177,10 @@ export async function createMyWorkoutSet(this: FastifyInstance, request: Fastify
   const freeResult  = free ? fields.freeResult?.value?.trim().slice(0, 80) || null : null
   const repetitions = free ? 0 : parseInt(fields.repetitions?.value ?? '', 10)
   if (free && !freeName) return Errors.VALIDATION_ERROR(reply, 'Напишите, что за упражнение')
+  if (isPhoto && !free) {
+    return Errors.VALIDATION_ERROR(reply,
+      'Фото подходит только для «Разного». В зачётных упражнениях нужно видео: по нему считают повторения.')
+  }
   if (!free && (isNaN(repetitions) || repetitions < 0 || repetitions > MAX_REPS)) {
     return Errors.VALIDATION_ERROR(reply, `repetitions must be between 0 and ${MAX_REPS}`)
   }
@@ -177,21 +189,31 @@ export async function createMyWorkoutSet(this: FastifyInstance, request: Fastify
   const created = await this.prisma.workoutSet.create({
     data: {
       userId: payload.sub, exerciseId, performedOn, repetitions, note, freeName, freeResult,
-      videoUrl: '',
+      videoUrl: '', mediaKind: isPhoto ? 'photo' : 'video',
       // Срок хранения не проставляем: видео храним бессрочно, место расширяем по мере роста.
       // Поле оставлено на случай, если политика хранения понадобится позже.
     },
   })
 
   try {
-    const meta = await saveAndConvertVideo(file, created.id)
-    // Отправка с телефона обрывается на молчаливом ожидании ответа, поэтому в логе нужны
-    // обе половины: сколько шло тело запроса и сколько после этого работал ffmpeg.
-    request.log.info({ workoutSetId: created.id, ...meta.stats }, 'Workout video processed')
-    const saved = await this.prisma.workoutSet.update({
-      where: { id: created.id },
-      data:  { videoUrl: getVideoUrl(meta.fileName), videoDurationSec: meta.durationSec },
-    })
+    let saved: WorkoutSet
+    if (isPhoto) {
+      const meta = await saveAndConvertPhoto(file, created.id)
+      request.log.info({ workoutSetId: created.id, ...meta.stats }, 'Workout photo processed')
+      saved = await this.prisma.workoutSet.update({
+        where: { id: created.id },
+        data:  { videoUrl: getVideoUrl(meta.fileName) },
+      })
+    } else {
+      const meta = await saveAndConvertVideo(file, created.id)
+      // Отправка с телефона обрывается на молчаливом ожидании ответа, поэтому в логе нужны
+      // обе половины: сколько шло тело запроса и сколько после этого работал ffmpeg.
+      request.log.info({ workoutSetId: created.id, ...meta.stats }, 'Workout video processed')
+      saved = await this.prisma.workoutSet.update({
+        where: { id: created.id },
+        data:  { videoUrl: getVideoUrl(meta.fileName), videoDurationSec: meta.durationSec },
+      })
+    }
 
     // Команду записывать некуда и незачем: состав недели — чистая функция от уровней,
     // он считается при показе таблицы и нигде не хранится (см. weeklyTeam.service).
@@ -209,7 +231,16 @@ export async function createMyWorkoutSet(this: FastifyInstance, request: Fastify
     // Подход без видео существовать не должен — откатываем запись.
     await this.prisma.workoutSet.delete({ where: { id: created.id } }).catch(() => {})
     if (err instanceof Error && err.message === 'FILE_TOO_LARGE') {
-      return reply.status(413).send({ status: 413, code: 'FILE_TOO_LARGE', detail: 'Видео больше 500 МБ' })
+      return reply.status(413).send({
+        status: 413, code: 'FILE_TOO_LARGE', detail: isPhoto ? 'Фото больше 30 МБ' : 'Видео больше 500 МБ',
+      })
+    }
+    if (err instanceof PhotoUnreadableError) {
+      request.log.warn({ workoutSetId: created.id, mimetype: file.mimetype }, 'Workout photo unreadable')
+      return reply.status(422).send({
+        status: 422, code: 'PHOTO_UNREADABLE',
+        detail: 'Не получилось открыть фото. Пришлите его в JPEG или PNG — например, снимком экрана.',
+      })
     }
     // Картинки в ролике нет. Отправлять человека «попробовать ещё раз» тем же путём бессмысленно:
     // сжатие в его браузере потеряет кадры и во второй раз. Поэтому говорим, что делать иначе.
@@ -223,7 +254,9 @@ export async function createMyWorkoutSet(this: FastifyInstance, request: Fastify
       })
     }
     request.log.error(err, 'Workout video upload failed')
-    return reply.status(500).send({ status: 500, code: 'UPLOAD_FAILED', detail: 'Не удалось обработать видео' })
+    return reply.status(500).send({
+      status: 500, code: 'UPLOAD_FAILED', detail: isPhoto ? 'Не удалось обработать фото' : 'Не удалось обработать видео',
+    })
   }
 }
 

@@ -116,6 +116,9 @@ const MAX_UPLOAD_BYTES = 500 * 1024 * 1024
  */
 const MAX_UNCOMPRESSED_BYTES = 150 * 1024 * 1024
 
+/** Столько же, сколько примет сервер. Фото с телефона весит единицы мегабайт. */
+const MAX_PHOTO_BYTES = 30 * 1024 * 1024
+
 /**
  * Обходной путь для телефонов, которые не умеют сжимать сами.
  *
@@ -183,7 +186,9 @@ function FreeSetsList({ days, onDelete }: { days: WorkoutDay[]; onDelete: (setId
             <span className="text-neutral-500 whitespace-nowrap">{fmtDay(s.date)}</span>
             <span className={s.removed ? 'text-neutral-400 line-through' : 'text-neutral-900'}>{freeResultLabel(s)}</span>
             {s.videoUrl && !s.removed && (
-              <a href={s.videoUrl} target="_blank" rel="noreferrer" className="text-primary-600 hover:underline">видео</a>
+              <a href={s.videoUrl} target="_blank" rel="noreferrer" className="text-primary-600 hover:underline">
+                {s.mediaKind === 'photo' ? 'фото' : 'видео'}
+              </a>
             )}
             {s.removed && (
               <span className="text-amber-700">снят администратором{s.removedReason ? `: ${s.removedReason}` : ''}</span>
@@ -232,6 +237,8 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
   // снятая для разминки, она молча оставила бы без поста и зачётный подход за ней.
   const [postToTelegram, setPostToTelegram] = useState(true)
   const [doneToTelegram, setDoneToTelegram] = useState(false)
+  // Что ушло — видео или фото: к моменту подтверждения выбранный файл уже сброшен.
+  const [donePhoto, setDonePhoto] = useState(false)
   // Длительность ролика = длительность сжатия. На двухминутном подходе это уже стоит сказать
   // заранее, иначе человек ждёт секунды и уходит со страницы на середине.
   const [clipSec, setClipSec] = useState<number | null>(null)
@@ -386,6 +393,7 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
         })
         setReps(''); setNote(''); setFreeName(''); setFreeResult(''); setVideo(null); setError(null); setVideoInfo(null)
         setDoneToTelegram(!!data?.telegramChannel && postToTelegram)
+        setDonePhoto(!!video?.type.startsWith('image/'))
         setPostToTelegram(true)
         if (fileRef.current) fileRef.current.value = ''
         // Подтверждение держим на экране до следующего действия: человек только что смотрел
@@ -469,6 +477,15 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
     setError(null); setVideoInfo(null); setDone(false); setVideo(f)
     setPending(null); setSqueeze(null)
     originalSizeRef.current = f.size
+    // Фото бывает только в «Разном», и сжимать его здесь незачем: сервер сам уменьшит снимок
+    // и уберёт из него метаданные — вместе с координатами, где он сделан.
+    if (f.type.startsWith('image/')) {
+      if (!free) {
+        setVideo(null)
+        setError('Фото подходит только для «Разного». В зачётных упражнениях нужно видео: по нему считают повторения.')
+      }
+      return
+    }
     // До всякой обработки: что этот браузер вообще умеет. Дальше по логу видно не только чем
     // кончилось, но и с чем начинали — без этого разбор упирается в догадки о чужом телефоне.
     reportClientEvent('video_browser_support', { size: f.size, type: f.type, ...describeVideoSupport() })
@@ -561,7 +578,15 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
     setError(null); setDone(false)
     if (free && !freeName.trim()) { setError('Напишите, что за упражнение'); return }
     if (!free && (!reps || Number(reps) < 0)) { setError('Введите количество повторений'); return }
-    if (!video) { setError('К подходу нужно приложить видео'); return }
+    if (!video) { setError(free ? 'К подходу нужно приложить видео или фото' : 'К подходу нужно приложить видео'); return }
+    if (video.type.startsWith('image/')) {
+      if (video.size > MAX_PHOTO_BYTES) {
+        setError(`Фото весит ${formatSize(video.size)}, а сервер принимает до ${formatSize(MAX_PHOTO_BYTES)}.`)
+        return
+      }
+      save.mutate()
+      return
+    }
     if (video.size > MAX_UPLOAD_BYTES) {
       setError(
         `Видео весит ${formatSize(video.size)}, а сервер принимает до ${formatSize(MAX_UPLOAD_BYTES)}. ` +
@@ -626,10 +651,12 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
    * ним обычную кнопку отправки и жмёт её — в логах двенадцать нажатий подряд за минуту, все
    * с одинаковым отказом. Кнопка обещала действие, которого не было.
    */
-  const cannotSend = !!video && (
-    video.size > MAX_UPLOAD_BYTES ||
-    (video.size > MAX_UNCOMPRESSED_BYTES && !(videoInfo && videoInfo.saved > 0))
-  )
+  const isPhoto = !!video?.type.startsWith('image/')
+  const cannotSend = !!video && (isPhoto
+    ? video.size > MAX_PHOTO_BYTES
+    : video.size > MAX_UPLOAD_BYTES ||
+      (video.size > MAX_UNCOMPRESSED_BYTES && !(videoInfo && videoInfo.saved > 0)))
+  const sendLabel = isPhoto ? 'Отправить фото на сервер' : 'Отправить видео на сервер'
 
   return (
     <div className="space-y-3">
@@ -710,12 +737,12 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
 
         <div className="mt-3 space-y-1.5">
           <label className="block text-xs font-medium text-neutral-700">
-            Видео <span className="text-red-500">*</span>
+            {free ? 'Видео или фото' : 'Видео'} <span className="text-red-500">*</span>
           </label>
           <div className="flex flex-wrap items-center gap-3">
             <button type="button" onClick={() => fileRef.current?.click()}
                     className="h-10 px-4 text-sm font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition">
-              {video ? 'Заменить видео' : 'Выбрать видео'}
+              {video ? (free ? 'Заменить файл' : 'Заменить видео') : (free ? 'Выбрать видео или фото' : 'Выбрать видео')}
             </button>
             {video && squeeze === null && progress === null && (
               <span className="text-xs text-neutral-500">
@@ -732,7 +759,7 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
                 )}
               </span>
             )}
-            <input ref={fileRef} type="file" accept="video/*" className="hidden"
+            <input ref={fileRef} type="file" accept={free ? 'video/*,image/*' : 'video/*'} className="hidden"
                    onChange={(e) => { const f = e.target.files?.[0]; if (f) void pickFile(f) }} />
           </div>
           {/* Пока ничего не выбрано — самое время рассказать про лёгкий путь: после выбора
@@ -741,7 +768,7 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
               И второй раз — когда сжатие не сработало, независимо от веса файла. Такому
               человеку телеграм нужен не как совет на будущее, а прямо сейчас: его браузер
               сжимать не умеет и не научится, а узнал он об этом только что. */}
-          {(!video || videoInfo?.reason) && <TelegramTip tone="calm" />}
+          {(!video || videoInfo?.reason) && !isPhoto && <TelegramTip tone="calm" />}
         </div>
 
         {/* Длинный ролик: спрашиваем качество до кодирования. Для зарядки на четверть часа
@@ -785,7 +812,14 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
             что до неё человек ещё вводит повторения. Без этой подсказки после сжатия непонятно,
             закончилось ли что-то вообще и не потерялось ли видео. */}
         {video && squeeze === null && progress === null && !done && !pending && (
-          cannotSend ? (
+          cannotSend && isPhoto ? (
+            <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5">
+              <p className="text-sm font-medium text-red-900">
+                Это фото слишком большое — {formatSize(video.size)} при пределе {formatSize(MAX_PHOTO_BYTES)}.
+              </p>
+              <p className="mt-0.5 text-xs text-red-800">Уменьшите его или пришлите снимком экрана.</p>
+            </div>
+          ) : cannotSend ? (
             <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5">
               <p className="text-sm font-medium text-red-900">
                 {/* Про сжатие говорим прямо: «слишком большое» на файле, который в предел
@@ -806,15 +840,15 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
           ) : (
             <div className="mt-3 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2.5">
               <p className="text-sm text-neutral-800">
-                Видео готово к отправке — {formatSize(video.size)}
+                {isPhoto ? 'Фото' : 'Видео'} готово к отправке — {formatSize(video.size)}
                 {videoInfo && videoInfo.saved > 0 && `, сжали и сэкономили ${formatSize(videoInfo.saved)}`}
                 {videoInfo?.reason && (videoInfo.saved > 0
                   ? `, ${videoInfo.reason}`
                   : `, отправим как есть: ${videoInfo.reason}`)}.
               </p>
               <p className="mt-0.5 text-xs text-neutral-500">
-                Шаг 2 сам не начнётся. Проверьте количество повторений и нажмите
-                «Отправить видео на сервер» — дальше отправка и обработка идут сами.
+                Шаг 2 сам не начнётся. Проверьте {free ? 'название и результат' : 'количество повторений'} и
+                нажмите «{sendLabel}» — дальше отправка и обработка идут сами.
               </p>
             </div>
           )
@@ -857,15 +891,18 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
           <div className="mt-3 rounded-lg border border-primary-200 bg-primary-50 px-3 py-2.5 space-y-1.5">
             <div className="flex justify-between text-xs font-medium text-primary-900">
               {phase === 'processing'
-                ? <span>Шаг 3 из 3: сервер готовит видео</span>
-                : <><span>Шаг 2 из 3: отправляю видео на сервер</span><span>{progress}%</span></>}
+                ? <span>{isPhoto ? 'Сервер готовит фото' : 'Шаг 3 из 3: сервер готовит видео'}</span>
+                : <><span>{isPhoto ? 'Отправляю фото на сервер' : 'Шаг 2 из 3: отправляю видео на сервер'}</span><span>{progress}%</span></>}
             </div>
             <div className="h-2 rounded-full bg-primary-200 overflow-hidden">
               <div className={`h-full rounded-full bg-primary-600 transition-all ${phase === 'processing' ? 'animate-pulse' : ''}`}
                    style={{ width: `${progress}%` }} />
             </div>
             <p className="text-xs text-primary-900">
-              {phase === 'processing'
+              {phase === 'processing' && isPhoto
+                ? 'Фото дошло. Сервер уменьшает его и убирает служебные данные снимка — например, ' +
+                  'координаты места съёмки. Это пара секунд.'
+                : phase === 'processing'
                 ? 'Видео дошло целиком. Сервер переводит его в единый формат, чтобы ролик открывался ' +
                   'на любом телефоне, и проверяет, что картинка на месте. Обычно это до минуты, но если ' +
                   'в ту же минуту отправляет кто-то ещё — ваш ролик подождёт очереди. Пожалуйста, ' +
@@ -877,7 +914,7 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
 
         {done && (
           <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5">
-            <p className="text-sm font-medium text-emerald-900">Видео успешно отправлено</p>
+            <p className="text-sm font-medium text-emerald-900">{donePhoto ? 'Фото' : 'Видео'} успешно отправлено</p>
             <p className="mt-0.5 text-xs text-emerald-800">
               {doneToTelegram
                 ? 'Подход записан — он уже в вашем дневнике, появится в ленте и через минуту-другую в телеграм-канале.'
@@ -922,7 +959,7 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
               : phase === 'processing' ? 'Сервер обрабатывает…'
               : busy ? 'Отправляю…'
               : done ? 'Записать следующий подход'
-              : video ? 'Отправить видео на сервер'
+              : video ? sendLabel
               : 'Записать новый подход'}
           </button>
           {/* Повтор без пересъёмки: файл после неудачной отправки остаётся выбранным. */}

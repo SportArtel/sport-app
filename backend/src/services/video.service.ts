@@ -254,6 +254,76 @@ export async function saveAndConvertVideo(file: MultipartFile, resultId: number)
   }
 }
 
+/** Длинная сторона фото. Больше ни лента, ни группа не покажут, а вес растёт квадратично. */
+const PHOTO_MAX_SIDE = 1600
+/** Фото тяжелее этого с телефона не бывает — значит, прислали что-то не то. */
+export const PHOTO_MAX_INPUT_BYTES = 30 * 1024 * 1024
+
+/** Присланное не читается как картинка: формат не тот или файл битый. */
+export class PhotoUnreadableError extends Error {
+  constructor() {
+    super('PHOTO_UNREADABLE')
+    this.name = 'PhotoUnreadableError'
+  }
+}
+
+/**
+ * Фото к подходу из «Разного»: в JPEG, не больше PHOTO_MAX_SIDE по длинной стороне.
+ *
+ * Перекодируем всегда, даже готовый JPEG. Телефон пишет в каждый снимок координаты места
+ * съёмки, а фото уходит в общую ленту и в телеграм-группу. ffmpeg метаданные в результат не
+ * переносит, а пометку «повернуть» применяет к самим пикселям, так что снимок не ложится
+ * набок, когда пометка пропадает. Это проверено на той же версии ffmpeg, что стоит на сервере.
+ *
+ * Мимо общей очереди: одно фото — доли секунды, и ждать за чужим роликом ему незачем.
+ */
+export async function saveAndConvertPhoto(file: MultipartFile, setId: number): Promise<{
+  fileName: string
+  stats: { inputBytes: number; outputBytes: number; receiveMs: number; ffmpegMs: number }
+}> {
+  await ensureUploadsDir()
+
+  const uuid = randomUUID()
+  const tmpPath = join(UPLOADS_DIR, `tmp_${uuid}`)
+  const fileName = `${setId}_${uuid}.jpg`
+  const outPath = join(UPLOADS_DIR, fileName)
+
+  const receiveStartedAt = Date.now()
+  await pipeline(file.file, createWriteStream(tmpPath))
+  const receiveMs = Date.now() - receiveStartedAt
+
+  try {
+    const inputBytes = (await stat(tmpPath)).size
+    if (file.file.truncated || inputBytes > PHOTO_MAX_INPUT_BYTES) throw new Error('FILE_TOO_LARGE')
+
+    const ffmpegStartedAt = Date.now()
+    try {
+      await execFileAsync('ffmpeg', [
+        '-i', tmpPath,
+        '-vf', `scale='min(${PHOTO_MAX_SIDE},iw)':'min(${PHOTO_MAX_SIDE},ih)':force_original_aspect_ratio=decrease`,
+        '-frames:v', '1',
+        '-q:v', '3',
+        '-map_metadata', '-1',
+        '-y',
+        outPath,
+      ], { timeout: 60_000 })
+    } catch {
+      throw new PhotoUnreadableError()
+    }
+    const ffmpegMs = Date.now() - ffmpegStartedAt
+
+    const outputBytes = (await stat(outPath).catch(() => null))?.size ?? 0
+    if (outputBytes === 0) throw new PhotoUnreadableError()
+
+    return { fileName, stats: { inputBytes, outputBytes, receiveMs, ffmpegMs } }
+  } catch (err) {
+    await unlink(outPath).catch(() => {})
+    throw err
+  } finally {
+    await unlink(tmpPath).catch(() => {})
+  }
+}
+
 export async function deleteVideo(fileName: string): Promise<void> {
   const filePath = join(UPLOADS_DIR, fileName)
   await unlink(filePath).catch(() => {})

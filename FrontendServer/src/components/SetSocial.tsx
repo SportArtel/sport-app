@@ -4,6 +4,7 @@ import { api } from '@/lib/api'
 import { useAuth } from '@/context/AuthContext'
 import MoveSetForm, { moveNotice } from '@/components/MoveSetForm'
 import type { FeedItem, ReactionType, SetComment } from '@/types'
+import { freeResultLabel } from '@/types'
 
 /**
  * Реакции, комментарии, перенос и удаление своего подхода, жалоба на чужой.
@@ -272,8 +273,9 @@ export default function SetSocial({ item, meId, onRemoved, onModerated }: {
       {removing && (
         <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 space-y-2">
           <p className="text-xs text-red-900">
-            Удалить подход <b>{item.repetitions}</b> вместе с видео? Файл сотрётся с сервера,
-            вернуть его будет нельзя.
+            {/* У «Разного» числа нет — называем подход его же словами. */}
+            Удалить подход <b>{item.exercise.measurement === 'FREE' ? freeResultLabel(item) : item.repetitions}</b> вместе
+            с {item.mediaKind === 'photo' ? 'фото' : 'видео'}? Файл сотрётся с сервера, вернуть его будет нельзя.
           </p>
           {item.weekBest && (
             <p className="text-xs text-red-900">

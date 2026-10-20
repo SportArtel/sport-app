@@ -257,37 +257,53 @@ export async function publishSet(prisma: PrismaClient, setId: number): Promise<s
   const handle   = await telegramHandle(prisma, set.user)
   const fileName = set.videoUrl.split('/').pop()!
   const path     = videoFilePath(fileName)
-  const video    = await videoForPost(path, set.videoDurationSec)
-  const kind     = 'path' in video ? 'video' : 'frame'
 
   const form = new FormData()
   form.append('chat_id', env.TELEGRAM_CHANNEL_ID)
   form.append('parse_mode', 'HTML')
-  form.append('caption', setCaption(set, handle, kind === 'frame' ? publicUrl(set.videoUrl) : null))
 
   let message: TgMessage
-  if ('path' in video) {
-    try {
-      form.append('supports_streaming', 'true')
-      if (set.videoDurationSec) form.append('duration', String(set.videoDurationSec))
-      const size = await probeVideoDimensions(video.path)
-      if (size) {
-        form.append('width', String(size.width))
-        form.append('height', String(size.height))
-      }
-      form.append('video', new Blob([await readFile(video.path)], { type: 'video/mp4' }), fileName)
-      message = await call<TgMessage>('sendVideo', form, UPLOAD_TIMEOUT_MS)
-    } finally {
-      if (video.temp) await unlink(video.path).catch(() => {})
-    }
+  let kind: 'video' | 'frame' | 'photo'
+  let outcome: string
+  if (set.mediaKind === 'photo') {
+    // Фото из «Разного» уходит как есть: при записи оно уже уменьшено до 1600 px и очищено
+    // от метаданных, и предел Telegram для снимков (10 МБ) ему не грозит.
+    kind = 'photo'
+    form.append('caption', setCaption(set, handle, null))
+    form.append('photo', new Blob([await readFile(path)], { type: 'image/jpeg' }), fileName)
+    message = await call<TgMessage>('sendPhoto', form, UPLOAD_TIMEOUT_MS)
+    outcome = 'photo'
   } else {
-    // Середина ролика, а не начало: в начале человек обычно ещё идёт к турнику.
-    const frame = await extractFrame(path, (set.videoDurationSec ?? 0) / 2)
-    try {
-      form.append('photo', new Blob([await readFile(frame)], { type: 'image/jpeg' }), 'frame.jpg')
-      message = await call<TgMessage>('sendPhoto', form, UPLOAD_TIMEOUT_MS)
-    } finally {
-      await unlink(frame).catch(() => {})
+    const video = await videoForPost(path, set.videoDurationSec)
+    if ('path' in video) {
+      kind = 'video'
+      form.append('caption', setCaption(set, handle, null))
+      try {
+        form.append('supports_streaming', 'true')
+        if (set.videoDurationSec) form.append('duration', String(set.videoDurationSec))
+        const size = await probeVideoDimensions(video.path)
+        if (size) {
+          form.append('width', String(size.width))
+          form.append('height', String(size.height))
+        }
+        form.append('video', new Blob([await readFile(video.path)], { type: 'video/mp4' }), fileName)
+        message = await call<TgMessage>('sendVideo', form, UPLOAD_TIMEOUT_MS)
+      } finally {
+        if (video.temp) await unlink(video.path).catch(() => {})
+      }
+      outcome = `video${video.note}`
+    } else {
+      kind = 'frame'
+      form.append('caption', setCaption(set, handle, publicUrl(set.videoUrl)))
+      // Середина ролика, а не начало: в начале человек обычно ещё идёт к турнику.
+      const frame = await extractFrame(path, (set.videoDurationSec ?? 0) / 2)
+      try {
+        form.append('photo', new Blob([await readFile(frame)], { type: 'image/jpeg' }), 'frame.jpg')
+        message = await call<TgMessage>('sendPhoto', form, UPLOAD_TIMEOUT_MS)
+      } finally {
+        await unlink(frame).catch(() => {})
+      }
+      outcome = `frame with a link (${video.reason})`
     }
   }
 
@@ -300,9 +316,7 @@ export async function publishSet(prisma: PrismaClient, setId: number): Promise<s
   })
   if (saved.count === 0) return `posted and ${await removePost(chatId, message.message_id)}: set was deleted meanwhile`
 
-  return 'path' in video
-    ? `posted video${video.note} as message ${message.message_id}`
-    : `posted frame with a link as message ${message.message_id}: ${video.reason}`
+  return `posted ${outcome} as message ${message.message_id}`
 }
 
 /** Переписывает подпись поста по нынешнему состоянию подхода — после переноса в другое упражнение. */

@@ -111,7 +111,13 @@ function Card({ item, meId, onPlay, onRemoved, onModerated }: {
           {item.note && <p className="mt-2 text-sm text-neutral-500 italic">«{item.note}»</p>}
 
           <div className="mt-3">
-            {item.videoUrl ? (
+            {item.videoUrl && item.mediaKind === 'photo' ? (
+              // Фото — сразу в карточке: снимок лёгкий, и ради него незачем что-то открывать.
+              <a href={item.videoUrl} target="_blank" rel="noreferrer" className="inline-block">
+                <img src={item.videoUrl} alt="" loading="lazy"
+                     className="max-h-80 max-w-full rounded-lg border border-neutral-200 object-contain" />
+              </a>
+            ) : item.videoUrl ? (
               <button
                 type="button" onClick={() => onPlay(item)}
                 className="inline-flex items-center gap-2 h-9 px-3.5 text-sm font-medium rounded-lg bg-neutral-900 text-white hover:bg-neutral-700 transition"
@@ -126,7 +132,8 @@ function Card({ item, meId, onPlay, onRemoved, onModerated }: {
               </button>
             ) : (
               <span className="text-xs text-neutral-400">
-                {item.videoExpired ? 'видео удалено по сроку хранения' : 'видео недоступно'}
+                {item.mediaKind === 'photo' ? 'фото недоступно'
+                  : item.videoExpired ? 'видео удалено по сроку хранения' : 'видео недоступно'}
               </span>
             )}
           </div>
