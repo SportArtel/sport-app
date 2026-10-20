@@ -259,6 +259,93 @@ export async function deleteVideo(fileName: string): Promise<void> {
   await unlink(filePath).catch(() => {})
 }
 
+export function videoFilePath(fileName: string): string {
+  return join(UPLOADS_DIR, fileName)
+}
+
+/**
+ * Размер кадра так, как ролик видят на экране.
+ *
+ * Telegram без размеров рисует видео квадратом, пока не загрузит его целиком. Поворот
+ * учитываем: при `-c:v copy` ролик с телефона сохраняет пометку «повернуть на 90°», и
+ * закодированные 854×480 на экране на самом деле 480×854.
+ */
+export async function probeVideoDimensions(path: string): Promise<{ width: number; height: number } | null> {
+  try {
+    const { stdout } = await execFileAsync('ffprobe', [
+      '-v', 'error',
+      '-select_streams', 'v:0',
+      '-show_entries', 'stream=width,height:stream_side_data=rotation',
+      '-of', 'json',
+      path,
+    ])
+    const stream = (JSON.parse(stdout) as {
+      streams?: { width?: number; height?: number; side_data_list?: { rotation?: number }[] }[]
+    }).streams?.[0]
+    if (!stream?.width || !stream.height) return null
+    const rotation = Math.abs(stream.side_data_list?.find((d) => d.rotation !== undefined)?.rotation ?? 0)
+    return rotation % 180 === 90
+      ? { width: stream.height, height: stream.width }
+      : { width: stream.width, height: stream.height }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Облегчённая копия ролика с заданным битрейтом — для мест с пределом на вес файла. Файл
+ * удаляет вызывающий.
+ *
+ * Идёт мимо общей очереди и с наименьшим приоритетом: очередь держит отправки людей, и копия
+ * для чужого сервиса не должна заставлять их ждать. Совпадёт по времени с чьей-то отправкой —
+ * процессор планировщик отдаст отправке, а копия подождёт.
+ */
+export async function encodeLightCopy(
+  path: string,
+  opts: { height: number; videoBps: number; audioBps: number },
+): Promise<string> {
+  const outPath = join(UPLOADS_DIR, `tmp_${randomUUID()}.mp4`)
+  try {
+    await execFileAsync('nice', [
+      '-n', '19',
+      'ffmpeg',
+      '-i', path,
+      '-vf', `scale=-2:'min(${opts.height},ih)'`,
+      '-c:v', 'libx264',
+      '-preset', 'veryfast',
+      // Средний битрейт — чтобы попасть в вес; потолок — чтобы всплеск на резком движении
+      // не съел запас в одну секунду.
+      '-b:v', String(opts.videoBps),
+      '-maxrate', String(Math.round(opts.videoBps * 1.5)),
+      '-bufsize', String(opts.videoBps * 2),
+      '-c:a', 'aac',
+      '-b:a', String(opts.audioBps),
+      '-movflags', '+faststart',
+      '-y',
+      outPath,
+    ], { timeout: 30 * 60_000 })
+    return outPath
+  } catch (err) {
+    await unlink(outPath).catch(() => {})
+    throw err
+  }
+}
+
+/** Один кадр ролика в JPEG — обложка там, где само видео приложить нельзя. Файл удаляет вызывающий. */
+export async function extractFrame(path: string, atSec: number): Promise<string> {
+  const framePath = join(UPLOADS_DIR, `tmp_${randomUUID()}.jpg`)
+  // -ss до -i: перемотка по ключевым кадрам, без декодирования всего, что до нужной секунды.
+  await execFileAsync('ffmpeg', [
+    '-ss', String(Math.max(0, atSec)),
+    '-i', path,
+    '-frames:v', '1',
+    '-q:v', '3',
+    '-y',
+    framePath,
+  ], { timeout: 30_000 })
+  return framePath
+}
+
 export function getVideoUrl(fileName: string): string {
   return `/uploads/videos/${fileName}`
 }

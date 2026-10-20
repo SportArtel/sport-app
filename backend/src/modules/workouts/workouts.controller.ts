@@ -6,6 +6,9 @@ import { writeAudit } from '../../common/audit.js'
 import { saveAndConvertVideo, getVideoUrl, deleteVideo, VideoTrackLostError } from '../../services/video.service.js'
 import { dayLabel, earliestSetDay, weekEndsAt, weekKey, weekLabel, weekOpenForSets, weekRange } from '../../services/week.service.js'
 import { reconcileAwardsSince } from '../../services/weeklyAwards.service.js'
+import {
+  queuePostRemoval, queueSetEdit, queueSetPost, telegramChannelUrl, telegramEnabled,
+} from '../../services/telegram.service.js'
 
 /**
  * Подходы участника — по одному на каждую попытку, с обязательным видео.
@@ -33,6 +36,8 @@ const toDto = (s: WorkoutSet) => ({
   performedOn: s.performedOn.toISOString().slice(0, 10),
   repetitions: s.repetitions,
   note:        s.note,
+  freeName:    s.freeName,
+  freeResult:  s.freeResult,
   videoUrl:    s.videoDeletedAt ? null : s.videoUrl,
   videoExpired: s.videoDeletedAt !== null,
   /** Подход снят администратором: в зачёт не идёт, но автор его видит — с причиной. */
@@ -122,6 +127,8 @@ export async function listMyWorkouts(this: FastifyInstance, request: FastifyRequ
       best:  thisWeek.length ? Math.max(...thisWeek.map((s) => s.repetitions)) : null,
       sets:  thisWeek.length,
     },
+    // Куда уходят подходы. null — публикация выключена, и форма о ней не спрашивает.
+    telegramChannel: telegramEnabled() ? { url: telegramChannelUrl() } : null,
   })
 }
 
@@ -139,13 +146,13 @@ export async function createMyWorkoutSet(this: FastifyInstance, request: Fastify
   // Поля идут в multipart вместе с файлом.
   const fields = file.fields as Record<string, { value?: string } | undefined>
   const exerciseId  = parseInt(fields.exerciseId?.value ?? '', 10)
-  const repetitions = parseInt(fields.repetitions?.value ?? '', 10)
   const note        = fields.note?.value?.slice(0, 200) || null
+  // В телеграм-канал по умолчанию. Не выкладывать — решение человека о конкретном подходе
+  // (разминка, неудачный дубль), поэтому без поля, например из клиента, который о нём не
+  // знает, подход публикуется.
+  const postToTelegram = fields.postToTelegram?.value !== '0'
 
   if (isNaN(exerciseId)) return Errors.VALIDATION_ERROR(reply, 'exerciseId is required')
-  if (isNaN(repetitions) || repetitions < 0 || repetitions > MAX_REPS) {
-    return Errors.VALIDATION_ERROR(reply, `repetitions must be between 0 and ${MAX_REPS}`)
-  }
 
   const today       = parseDay(new Date().toISOString().slice(0, 10))!
   const performedOn = parseDay(fields.performedOn?.value) ?? today
@@ -155,10 +162,21 @@ export async function createMyWorkoutSet(this: FastifyInstance, request: Fastify
   const exercise = await this.prisma.exercise.findFirst({ where: { id: exerciseId, deletedAt: null } })
   if (!exercise) return Errors.EXERCISE_NOT_FOUND(reply)
 
+  // «Разное» записывается словами: что за упражнение и какой результат. Числа там нет, и ноль
+  // в repetitions — не результат, а заглушка обязательного поля: в зачёт «Разное» не идёт.
+  const free        = exercise.measurement === 'FREE'
+  const freeName    = free ? fields.freeName?.value?.trim().slice(0, 80) || null : null
+  const freeResult  = free ? fields.freeResult?.value?.trim().slice(0, 80) || null : null
+  const repetitions = free ? 0 : parseInt(fields.repetitions?.value ?? '', 10)
+  if (free && !freeName) return Errors.VALIDATION_ERROR(reply, 'Напишите, что за упражнение')
+  if (!free && (isNaN(repetitions) || repetitions < 0 || repetitions > MAX_REPS)) {
+    return Errors.VALIDATION_ERROR(reply, `repetitions must be between 0 and ${MAX_REPS}`)
+  }
+
   // Сначала запись, потом файл: имя файла привязано к id подхода.
   const created = await this.prisma.workoutSet.create({
     data: {
-      userId: payload.sub, exerciseId, performedOn, repetitions, note,
+      userId: payload.sub, exerciseId, performedOn, repetitions, note, freeName, freeResult,
       videoUrl: '',
       // Срок хранения не проставляем: видео храним бессрочно, место расширяем по мере роста.
       // Поле оставлено на случай, если политика хранения понадобится позже.
@@ -182,7 +200,9 @@ export async function createMyWorkoutSet(this: FastifyInstance, request: Fastify
     // Записали задним числом в уже закрытую неделю — её таблица изменилась, значит и медали
     // за неё могли перейти к другим. Внутри для текущей недели это пустая операция, так что
     // обычную запись «сегодняшним днём» вызов не задерживает.
-    await settleAwardsAround(this, request, exerciseId, performedOn)
+    if (!free) await settleAwardsAround(this, request, exerciseId, performedOn)
+
+    if (postToTelegram) await queueSetPost(this.prisma, request.log, saved.id)
 
     return sendCreated(reply, { ...toDto(saved), week })
   } catch (err) {
@@ -221,6 +241,7 @@ export async function deleteMyWorkoutSet(this: FastifyInstance, request: Fastify
     if (fileName) await deleteVideo(fileName).catch(() => {})
   }
   await this.prisma.workoutSet.delete({ where: { id } })
+  await queuePostRemoval(this.prisma, request.log, set)
 
   // Удалили подход закрытой недели — медали за неё (и за следующие, потому что изменился
   // уровень) пересчитываются. Тихо: человек удалял своё, отчёт о чужих медалях ему незачем,
@@ -281,11 +302,22 @@ export async function moveMyWorkoutSet(
   const exercise = await this.prisma.exercise.findFirst({ where: { id: exerciseId, deletedAt: null } })
   if (!exercise) return Errors.EXERCISE_NOT_FOUND(reply)
 
+  // У «Разного» результат записан словами, у зачётных упражнений — числом. Перенос между ними
+  // оставил бы подход без результата: в «Разном» без названия, в зачёте с нулём вместо числа.
+  const source = await this.prisma.exercise.findUnique({ where: { id: set.exerciseId }, select: { measurement: true } })
+  if ((source?.measurement === 'FREE') !== (exercise.measurement === 'FREE')) {
+    return Errors.VALIDATION_ERROR(reply,
+      'Между «Разным» и зачётными упражнениями подход не переносится: в «Разном» результат записан ' +
+      'словами, а в зачёте нужно число. Удалите подход и запишите его заново в нужном разделе.')
+  }
+
   const moved = await this.prisma.workoutSet.update({ where: { id }, data: { exerciseId } })
   request.log.info(
     { workoutSetId: id, fromExerciseId: set.exerciseId, toExerciseId: exerciseId },
     'Workout set moved to another exercise',
   )
+  // Подпись в канале называет упражнение — после переноса она бы врала.
+  await queueSetEdit(this.prisma, request.log, id)
 
   // По очереди, а не разом: оба пересчёта пишут в награды, и параллельный прогон по двум
   // упражнениям одной недели незачем сводить в гонку ради доли секунды.
@@ -393,6 +425,8 @@ export async function adminDeleteWorkoutSet(
       videoDeletedAt: set.videoDeletedAt ?? now,
     },
   })
+  // Видео на сайте стёрто — в канале его тоже быть не должно.
+  await queuePostRemoval(this.prisma, request.log, set)
 
   // Медали закрытых недель пересчитываются здесь же, а не остаются на совести администратора:
   // снятый подход меняет и таблицу той недели, и уровень, с которым человек входит в

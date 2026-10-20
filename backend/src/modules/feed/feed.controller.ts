@@ -19,20 +19,24 @@ import { weeklyBests } from '../../services/weeklyHistory.service.js'
 /** Сколько недель истории поднимаем ради уровня: дальше прирост всё равно не показываем. */
 const GAIN_WINDOW_WEEKS = 26
 
-type Query = { cursor?: string; limit?: string; exerciseId?: string }
+type Query = { cursor?: string; limit?: string; exerciseId?: string; userId?: string }
 
-// GET /api/v1/feed?cursor=&limit=&exerciseId=
+// GET /api/v1/feed?cursor=&limit=&exerciseId=&userId=
 export async function listFeed(this: FastifyInstance, request: FastifyRequest<{ Querystring: Query }>, reply: FastifyReply) {
   const me = (request.user as { sub: number }).sub
   const limit  = Math.min(Math.max(parseInt(request.query.limit ?? '20', 10) || 20, 1), 50)
   const cursor = request.query.cursor ? parseInt(request.query.cursor, 10) : undefined
   const exerciseId = request.query.exerciseId ? parseInt(request.query.exerciseId, 10) : undefined
+  // Подходы одного человека — для его страницы. Карточки те же, что в общей ленте: отметки
+  // «лучший за неделю» и «рекорд» значат одно и то же, где бы их ни показали.
+  const userId = request.query.userId ? parseInt(request.query.userId, 10) : undefined
 
   // Курсор по id, а не по дате: подходы за один день неразличимы по времени тренировки,
   // и постраничный обход по дате терял бы записи.
   const rows = await this.prisma.workoutSet.findMany({
     where: {
       ...(exerciseId && !isNaN(exerciseId) ? { exerciseId } : {}),
+      ...(userId && !isNaN(userId) ? { userId } : {}),
       ...(cursor && !isNaN(cursor) ? { id: { lt: cursor } } : {}),
       user:      { deletedAt: null },
       deletedAt: null,
@@ -41,7 +45,8 @@ export async function listFeed(this: FastifyInstance, request: FastifyRequest<{ 
     take:    limit + 1,
     select: {
       id: true, userId: true, exerciseId: true, performedOn: true, repetitions: true,
-      note: true, videoUrl: true, videoDeletedAt: true, videoDurationSec: true, createdAt: true,
+      note: true, freeName: true, freeResult: true,
+      videoUrl: true, videoDeletedAt: true, videoDurationSec: true, createdAt: true,
       user:     { select: { id: true, fullName: true, avatarUrl: true } },
       exercise: { select: { id: true, name: true, measurement: true } },
     },
@@ -136,7 +141,11 @@ export async function listFeed(this: FastifyInstance, request: FastifyRequest<{ 
   // в соревновании они не участвуют.
   const levelByKey = new Map<string, number>()
   const countedByKey = new Map<string, number>()
+  // У «Разного» уровня нет: результат там записан словами. Отметок у его подходов не будет и
+  // так — числа в них ноль, — а считать историю впустую незачем.
+  const freeIds = new Set(page.filter((r) => r.exercise.measurement === 'FREE').map((r) => r.exerciseId))
   for (const exId of exerciseIds) {
+    if (freeIds.has(exId)) continue
     const history = await weeklyBests(this.prisma, exId, new Date(), GAIN_WINDOW_WEEKS)
     for (const [userId, row] of history) {
       const weeks = [...row.weeks.entries()].sort(([a], [b]) => a.localeCompare(b))
@@ -186,6 +195,9 @@ export async function listFeed(this: FastifyInstance, request: FastifyRequest<{ 
       exercise: { id: r.exercise.id, name: r.exercise.name, measurement: r.exercise.measurement },
       repetitions: r.repetitions,
       note:        r.note,
+      /** «Разное»: что за упражнение и результат словами. У зачётных упражнений — null. */
+      freeName:    r.freeName,
+      freeResult:  r.freeResult,
       videoUrl:      r.videoDeletedAt ? null : r.videoUrl,
       videoExpired:  r.videoDeletedAt !== null,
       videoDurationSec: r.videoDurationSec,

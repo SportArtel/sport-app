@@ -23,6 +23,11 @@ export const env = {
 
   TELEGRAM_BOT_TOKEN: optional('TELEGRAM_BOT_TOKEN', ''),
   TELEGRAM_BOT_USERNAME: optional('TELEGRAM_BOT_USERNAME', ''),
+  // Телеграм-канал для подходов и его бот — отдельный от бота входа: тот ведёт другой
+  // человек. Как завести бота и что куда вписать — docs/telegram-channel.md.
+  // Канал — @имя публичного канала или числовой id закрытого. Пусто — публикация выключена.
+  TELEGRAM_CHANNEL_BOT_TOKEN: optional('TELEGRAM_CHANNEL_BOT_TOKEN', ''),
+  TELEGRAM_CHANNEL_ID: optional('TELEGRAM_CHANNEL_ID', ''),
 
   FRONTEND_URL: optional('FRONTEND_URL', 'http://localhost:3000'),
 }

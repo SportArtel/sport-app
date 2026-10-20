@@ -121,13 +121,16 @@ function parseTelegramData(data: Record<string, string>): {
   email: null
   displayName: string
   avatarUrl: string | null
+  telegramUsername: string | null
 } {
   const parts = [data.first_name, data.last_name].filter(Boolean)
   return {
-    providerUserId: data.id,
-    email:          null,
-    displayName:    parts.length ? parts.join(' ') : (data.username ?? 'Telegram User'),
-    avatarUrl:      data.photo_url ?? null,
+    providerUserId:   data.id,
+    email:            null,
+    displayName:      parts.length ? parts.join(' ') : (data.username ?? 'Telegram User'),
+    avatarUrl:        data.photo_url ?? null,
+    // Ник подписывает видео человека в телеграм-канале (см. telegram.service).
+    telegramUsername: data.username ?? null,
   }
 }
 
@@ -186,6 +189,7 @@ async function _issueTokensForIdentity(
     email: string | null
     displayName: string
     avatarUrl: string | null
+    telegramUsername?: string | null
   },
 ): Promise<{ user: UserRow; accessToken: string; refreshTokenRaw: string; isNew: boolean; oauthName: string }> {
   const { user, isNew } = await repo.upsertUserFromOAuth(app.prisma, { provider, ...identity })

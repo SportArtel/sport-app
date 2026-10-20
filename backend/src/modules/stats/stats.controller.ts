@@ -19,8 +19,9 @@ import { weekFromKey, weekLabel } from '../../services/week.service.js'
 
 // GET /api/v1/stats/exercises — упражнения, по которым есть хоть какие-то данные
 export async function listStatsExercises(this: FastifyInstance, _request: FastifyRequest, reply: FastifyReply) {
+  // «Разное» вне зачёта: результат записан словами, и графиков по нему не построить.
   const exercises = await this.prisma.exercise.findMany({
-    where:   { deletedAt: null },
+    where:   { deletedAt: null, measurement: { not: 'FREE' } },
     select:  { id: true, name: true },
     orderBy: { name: 'asc' },
   })

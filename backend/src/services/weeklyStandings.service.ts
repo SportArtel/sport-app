@@ -126,7 +126,10 @@ export async function getWeeklyStandings(
   when = new Date(),
 ): Promise<WeeklyStandings | null> {
   const exercise = await prisma.exercise.findFirst({ where: { id: exerciseId, deletedAt: null } })
-  if (!exercise) return null
+  // «Разное» вне зачёта: результат там записан словами, сравнивать нечего. «Таблицы нет» —
+  // ровно то, на что уже опираются медали, клубный счёт и разбор недели, поэтому одной этой
+  // проверки им хватает, чтобы «Разное» обойти.
+  if (!exercise || exercise.measurement === 'FREE') return null
 
   const key = weekKey(when)
   const { from, to } = weekRange(when)

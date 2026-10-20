@@ -155,8 +155,9 @@ function clubScore(c: ClubStanding | undefined): string {
  */
 export async function latestRecapWeek(prisma: PrismaClient, now = new Date()): Promise<string | null> {
   const { from } = weekRange(now)
+  // Неделя, в которой занимались только «Разным», — не неделя зачёта: разбирать в ней нечего.
   const last = await prisma.workoutSet.findFirst({
-    where:   { deletedAt: null, user: { deletedAt: null }, performedOn: { lt: from } },
+    where:   { deletedAt: null, user: { deletedAt: null }, performedOn: { lt: from }, exercise: { measurement: { not: 'FREE' } } },
     orderBy: { performedOn: 'desc' },
     select:  { performedOn: true },
   })
@@ -170,7 +171,10 @@ async function neighbourWeek(
   direction: 'before' | 'after',
 ): Promise<string | null> {
   const row = await prisma.workoutSet.findFirst({
-    where:   { deletedAt: null, performedOn: direction === 'before' ? { lt: bound } : { gt: bound } },
+    where: {
+      deletedAt: null, performedOn: direction === 'before' ? { lt: bound } : { gt: bound },
+      exercise: { measurement: { not: 'FREE' } },
+    },
     orderBy: { performedOn: direction === 'before' ? 'desc' : 'asc' },
     select:  { performedOn: true },
   })

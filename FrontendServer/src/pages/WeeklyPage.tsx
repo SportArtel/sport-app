@@ -379,7 +379,8 @@ export default function WeeklyPage() {
     {
       onSuccess: (d) => {
         if (exerciseId !== null) return
-        const items = d.items.filter((e) => e.isActive)
+        // Выбор «Разного» на странице записи сюда не переносится: у него нет таблицы недели.
+        const items = d.items.filter((e) => e.isActive && e.measurement !== 'FREE')
         const saved = Number(localStorage.getItem('lastExerciseId'))
         setExerciseId((items.find((e) => e.id === saved) ?? items[0])?.id ?? null)
       },
@@ -394,7 +395,8 @@ export default function WeeklyPage() {
     { enabled: exerciseId !== null },
   )
 
-  const items = (exercises?.items ?? []).filter((e) => e.isActive)
+  // «Разное» вне зачёта — соревноваться в нём не в чем.
+  const items = (exercises?.items ?? []).filter((e) => e.isActive && e.measurement !== 'FREE')
   // Сервер отдаёт команды, только если участников хватает на соревнование; пустой список —
   // это и есть ответ «команд на этой неделе нет».
   const hasTeams = data?.teams.length === 2

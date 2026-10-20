@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { useQuery } from 'react-query'
 import MainLayout from '@/components/layout/MainLayout'
 import { api } from '@/lib/api'
@@ -94,17 +95,19 @@ export default function TopParticipantsPage() {
                     <span className="text-sm font-semibold text-neutral-500">{i + 1}</span>
                   )}
                 </div>
-                <img
-                  src={
-                    p.avatarUrl ??
-                    `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=6b7280&color=fff&size=40`
-                  }
-                  alt={name}
-                  className="h-10 w-10 rounded-full object-cover flex-shrink-0"
-                />
+                <Link to={`/users/${p.id}`} className="flex-shrink-0">
+                  <img
+                    src={
+                      p.avatarUrl ??
+                      `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=6b7280&color=fff&size=40`
+                    }
+                    alt={name}
+                    className="h-10 w-10 rounded-full object-cover"
+                  />
+                </Link>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-baseline gap-2">
-                    <span className="text-base font-semibold text-neutral-900 truncate">{name}</span>
+                    <Link to={`/users/${p.id}`} className="text-base font-semibold text-neutral-900 truncate hover:underline underline-offset-2">{name}</Link>
                     <span className="text-sm text-neutral-500 tabular-nums flex-shrink-0">
                       {p.rating ?? 0} очков
                     </span>

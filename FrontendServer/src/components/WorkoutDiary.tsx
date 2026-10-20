@@ -4,8 +4,8 @@ import { api, ensureFreshAccessToken } from '@/lib/api'
 import { DiaryChart, StatTile } from '@/components/charts/Charts'
 import WeekDeadline, { weekTimeLeft } from '@/components/WeekDeadline'
 import MoveSetForm, { moveNotice } from '@/components/MoveSetForm'
-import type { WorkoutLog, Measurement } from '@/types'
-import { unitLabel } from '@/types'
+import type { WorkoutLog, WorkoutDay, Measurement } from '@/types'
+import { freeResultLabel, unitLabel } from '@/types'
 import {
   compressVideo, canCompressVideo, describeVideoSupport, formatSize, CANCELLED,
   probeVideoFile, recommendedQuality, needsQualityChoice, QUALITY_LADDER, bitrateFor,
@@ -127,23 +127,20 @@ const MAX_UNCOMPRESSED_BYTES = 150 * 1024 * 1024
  * Телеграм делает ровно то же самое, только на своей стороне и надёжно: 480p на выходе —
  * это h264, который наш сервер даже не перекодирует, а только перекладывает в другой
  * контейнер (секунды вместо полуминуты), и весит он раз в двадцать меньше оригинала.
+ *
+ * Сжимать — в «Избранном», а не в канале группы: в канал подход теперь выкладывает сам
+ * сайт, и ролик, сжатый через канал, оказался бы там дважды.
+ *
+ * Подсказка живёт в двух местах, и расходиться этим текстам нельзя.
  */
-const TELEGRAM_CHANNEL_URL = 'https://t.me/fizkultura_vmeste'
-
-/** Подсказка про телеграм. Живёт в двух местах, и расходиться этим текстам нельзя. */
 function TelegramTip({ tone }: { tone: 'calm' | 'alarm' }) {
   const base = tone === 'alarm' ? 'text-red-800' : 'text-neutral-500'
-  const link = tone === 'alarm' ? 'text-red-900' : 'text-neutral-700'
   return (
     <p className={`text-xs ${base}`}>
       Телефон снимает щедро — минута тянет на 150–200 МБ. Если отправка не идёт или сжатие
-      подводит, есть обходной путь: выложите ролик в наш{' '}
-      <a href={TELEGRAM_CHANNEL_URL} target="_blank" rel="noreferrer"
-         className={`font-medium underline underline-offset-2 ${link}`}>
-        телеграм-канал
-      </a>{' '}
-      с качеством 480p, скачайте сжатое обратно на телефон и приложите сюда уже его. Файл
-      станет легче примерно в двадцать раз и уйдёт за секунды.
+      подводит, есть обходной путь: отправьте ролик себе в «Избранное» в Telegram с качеством
+      480p, скачайте сжатое обратно на телефон и приложите сюда уже его. Файл станет легче
+      примерно в двадцать раз и уйдёт за секунды.
     </p>
   )
 }
@@ -171,6 +168,40 @@ function uploadErrorText(e: any): string {
 }
 
 /**
+ * Подходы «Разного» — списком: график по ним строить не из чего, результат записан словами.
+ * Переноса тут нет: из «Разного» подходу некуда переехать, зачётным упражнениям нужно число.
+ */
+function FreeSetsList({ days, onDelete }: { days: WorkoutDay[]; onDelete: (setId: number) => void }) {
+  const sets = [...days].reverse().flatMap((d) => d.sets.map((s) => ({ ...s, date: d.date })))
+  const fmtDay = (iso: string) => new Date(iso).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })
+  return (
+    <div className="rounded-xl border border-neutral-200 bg-white shadow-sm p-4 sm:p-5">
+      <h3 className="text-base font-semibold text-neutral-900">Мои подходы</h3>
+      <ul className="mt-2 divide-y divide-neutral-100">
+        {sets.map((s) => (
+          <li key={s.id} className="py-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+            <span className="text-neutral-500 whitespace-nowrap">{fmtDay(s.date)}</span>
+            <span className={s.removed ? 'text-neutral-400 line-through' : 'text-neutral-900'}>{freeResultLabel(s)}</span>
+            {s.videoUrl && !s.removed && (
+              <a href={s.videoUrl} target="_blank" rel="noreferrer" className="text-primary-600 hover:underline">видео</a>
+            )}
+            {s.removed && (
+              <span className="text-amber-700">снят администратором{s.removedReason ? `: ${s.removedReason}` : ''}</span>
+            )}
+            {s.editable && (
+              <button type="button" onClick={() => onDelete(s.id)}
+                      className="text-xs text-neutral-400 hover:text-red-600 transition">
+                удалить
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+/**
  * Подходы участника. Каждый подход — отдельная запись со своим видео: за день их может быть
  * сколько угодно (18, потом 16, потом 15).
  *
@@ -181,9 +212,13 @@ function uploadErrorText(e: any): string {
 export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: { exerciseId: number; exerciseName: string; measurement?: Measurement }) {
   const qc = useQueryClient()
   const fileRef = useRef<HTMLInputElement>(null)
+  // «Разное»: упражнение и результат пишутся словами, числа и зачёта там нет.
+  const free = measurement === 'FREE'
   const [reps, setReps] = useState('')
   const [date, setDate] = useState(today())
   const [note, setNote] = useState('')
+  const [freeName, setFreeName] = useState('')
+  const [freeResult, setFreeResult] = useState('')
   const [video, setVideo] = useState<File | null>(null)
   const [progress, setProgress] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -193,6 +228,10 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
   const [videoInfo, setVideoInfo] = useState<{ saved: number; reason?: string } | null>(null)
   const [phase, setPhase] = useState<UploadPhase>('idle')
   const [done, setDone] = useState(false)
+  // Выбор про один подход, а не настройка: после отправки галочка встаёт обратно. Иначе
+  // снятая для разминки, она молча оставила бы без поста и зачётный подход за ней.
+  const [postToTelegram, setPostToTelegram] = useState(true)
+  const [doneToTelegram, setDoneToTelegram] = useState(false)
   // Длительность ролика = длительность сжатия. На двухминутном подходе это уже стоит сказать
   // заранее, иначе человек ждёт секунды и уходит со страницы на середине.
   const [clipSec, setClipSec] = useState<number | null>(null)
@@ -260,9 +299,16 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
     async () => {
       const form = new FormData()
       form.append('exerciseId', String(exerciseId))
-      form.append('repetitions', reps)
+      if (free) {
+        form.append('freeName', freeName.trim())
+        if (freeResult.trim()) form.append('freeResult', freeResult.trim())
+      } else {
+        form.append('repetitions', reps)
+      }
       form.append('performedOn', date)
       if (note.trim()) form.append('note', note.trim())
+      // До видео: поля после файла сервер уже не прочтёт — он берёт их вместе с файлом.
+      if (data?.telegramChannel) form.append('postToTelegram', postToTelegram ? '1' : '0')
       form.append('video', video!, video!.name)
       // Сколько байт реально ушло до обрыва и сколько это заняло. Без этих двух чисел
       // «связь прервалась» неотличимо от «сервер отверг запрос, не начав его читать»:
@@ -338,7 +384,9 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
           restarts: attempt.restarts,
           hiddenMs: attempt.hiddenMs, hiddenCount: attempt.hiddenCount,
         })
-        setReps(''); setNote(''); setVideo(null); setError(null); setVideoInfo(null)
+        setReps(''); setNote(''); setFreeName(''); setFreeResult(''); setVideo(null); setError(null); setVideoInfo(null)
+        setDoneToTelegram(!!data?.telegramChannel && postToTelegram)
+        setPostToTelegram(true)
         if (fileRef.current) fileRef.current.value = ''
         // Подтверждение держим на экране до следующего действия: человек только что смотрел
         // на два индикатора подряд и должен увидеть, чем всё кончилось, а не пустую форму.
@@ -511,7 +559,8 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
   // файл, который тот заведомо не примет.
   const startUpload = () => {
     setError(null); setDone(false)
-    if (!reps || Number(reps) < 0) { setError('Введите количество повторений'); return }
+    if (free && !freeName.trim()) { setError('Напишите, что за упражнение'); return }
+    if (!free && (!reps || Number(reps) < 0)) { setError('Введите количество повторений'); return }
     if (!video) { setError('К подходу нужно приложить видео'); return }
     if (video.size > MAX_UPLOAD_BYTES) {
       setError(
@@ -587,11 +636,14 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
       <form onSubmit={submit} className="rounded-xl border border-neutral-200 bg-white shadow-sm p-4 sm:p-5">
         <h2 className="text-base font-semibold text-neutral-900">Записать подход</h2>
         <p className="mt-1 text-sm text-neutral-600">
-          {exerciseName}. {measurement === 'MINUTES' ? 'Занятий' : 'Подходов'} в день сколько угодно —
-          каждое со своим видео. Результат в {unitLabel(measurement, 'long')}.
+          {free
+            ? <>Всё, чего нет среди зачётных упражнений: напишите, что делали и какой результат.
+                «{exerciseName}» в зачёт недели не идёт — без таблиц и медалей.</>
+            : <>{exerciseName}. {measurement === 'MINUTES' ? 'Занятий' : 'Подходов'} в день сколько угодно —
+                каждое со своим видео. Результат в {unitLabel(measurement, 'long')}.</>}
         </p>
 
-        {week && (
+        {week && !free && (
           <div className="mt-3 rounded-lg bg-neutral-50 border border-neutral-200 px-3 py-2.5">
             <p className="text-sm text-neutral-700">
               В зачёт недели идёт <span className="font-medium">лучший подход</span>.
@@ -616,21 +668,44 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
                    title="Записать можно за идущую неделю, а за прошлую — ещё сутки после её закрытия"
                    className="h-10 rounded-lg border border-neutral-200 px-3 text-sm" />
           </div>
-          <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-neutral-700">
-              {measurement === 'MINUTES' ? 'Минут' : 'Повторений'}
-            </label>
-            {/* Подсказка намеренно скромная: цифра в пустом поле читается как ожидаемая
-                норма, и новичку незачем сравнивать себя с ней прямо на входе. */}
-            <input type="number" min={0} value={reps} onChange={(e) => setReps(e.target.value)} placeholder="8"
-                   className="h-10 w-28 rounded-lg border border-neutral-200 px-3 text-sm" />
-          </div>
-          <div className="space-y-1.5 flex-1 min-w-[10rem]">
-            <label className="block text-xs font-medium text-neutral-700">Заметка (необязательно)</label>
-            <input type="text" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)}
-                   placeholder="второй подход, тяжело"
-                   className="h-10 w-full rounded-lg border border-neutral-200 px-3 text-sm" />
-          </div>
+          {free ? (
+            <>
+              {/* Заметки здесь нет: результат и так пишется словами, и третье текстовое поле
+                  на телефоне было бы лишним. */}
+              <div className="space-y-1.5 flex-1 min-w-[10rem]">
+                <label className="block text-xs font-medium text-neutral-700">
+                  Что за упражнение <span className="text-red-500">*</span>
+                </label>
+                <input type="text" value={freeName} maxLength={80} onChange={(e) => setFreeName(e.target.value)}
+                       placeholder="планка"
+                       className="h-10 w-full rounded-lg border border-neutral-200 px-3 text-sm" />
+              </div>
+              <div className="space-y-1.5 flex-1 min-w-[10rem]">
+                <label className="block text-xs font-medium text-neutral-700">Результат (необязательно)</label>
+                <input type="text" value={freeResult} maxLength={80} onChange={(e) => setFreeResult(e.target.value)}
+                       placeholder="3 подхода по 20"
+                       className="h-10 w-full rounded-lg border border-neutral-200 px-3 text-sm" />
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-neutral-700">
+                  {measurement === 'MINUTES' ? 'Минут' : 'Повторений'}
+                </label>
+                {/* Подсказка намеренно скромная: цифра в пустом поле читается как ожидаемая
+                    норма, и новичку незачем сравнивать себя с ней прямо на входе. */}
+                <input type="number" min={0} value={reps} onChange={(e) => setReps(e.target.value)} placeholder="8"
+                       className="h-10 w-28 rounded-lg border border-neutral-200 px-3 text-sm" />
+              </div>
+              <div className="space-y-1.5 flex-1 min-w-[10rem]">
+                <label className="block text-xs font-medium text-neutral-700">Заметка (необязательно)</label>
+                <input type="text" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)}
+                       placeholder="второй подход, тяжело"
+                       className="h-10 w-full rounded-lg border border-neutral-200 px-3 text-sm" />
+              </div>
+            </>
+          )}
         </div>
 
         <div className="mt-3 space-y-1.5">
@@ -804,12 +879,34 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
           <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5">
             <p className="text-sm font-medium text-emerald-900">Видео успешно отправлено</p>
             <p className="mt-0.5 text-xs text-emerald-800">
-              Подход записан — он уже в вашем дневнике и появится в ленте.
+              {doneToTelegram
+                ? 'Подход записан — он уже в вашем дневнике, появится в ленте и через минуту-другую в телеграм-канале.'
+                : 'Подход записан — он уже в вашем дневнике и появится в ленте.'}
             </p>
           </div>
         )}
 
         {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
+
+        {/* Прямо над кнопкой: решают это в момент отправки, а не когда выбирают файл. */}
+        {data?.telegramChannel && (
+          <label className="mt-4 flex items-start gap-2.5 cursor-pointer">
+            <input type="checkbox" checked={postToTelegram} disabled={busy}
+                   onChange={(e) => setPostToTelegram(e.target.checked)}
+                   className="mt-0.5 h-4 w-4 flex-shrink-0 accent-primary-600" />
+            <span className="text-sm text-neutral-800">
+              Выложить этот подход в{' '}
+              {data.telegramChannel.url
+                ? <a href={data.telegramChannel.url} target="_blank" rel="noreferrer"
+                     className="font-medium underline underline-offset-2">телеграм-канал</a>
+                : 'телеграм-канал'}
+              <span className="block text-xs text-neutral-500">
+                С подписью: ваше имя и ник в Telegram из профиля, упражнение и результат.
+                Перенесёте или удалите подход здесь — пост в канале поправится сам.
+              </span>
+            </span>
+          </label>
+        )}
 
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <button type="submit" disabled={busy || cannotSend}
@@ -838,7 +935,16 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
         </div>
       </form>
 
-      {days.length > 0 && totals && (
+      {free && days.length > 0 && (
+        <FreeSetsList
+          days={days}
+          onDelete={(id) => {
+            if (confirm('Удалить подход вместе с видео? Файл сотрётся с сервера безвозвратно.')) remove.mutate(id)
+          }}
+        />
+      )}
+
+      {!free && days.length > 0 && totals && (
         <>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <StatTile label="Тренировок за полгода" value={String(totals.trainings)} sub={`подходов: ${totals.sets}`} />

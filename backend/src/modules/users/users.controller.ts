@@ -29,11 +29,11 @@ export async function getMe(
 
 export async function patchMe(
   this: FastifyInstance,
-  request: FastifyRequest<{ Body: { displayName?: string; avatarUrl?: string; city?: string; age?: number } }>,
+  request: FastifyRequest<{ Body: { displayName?: string; avatarUrl?: string; city?: string; age?: number; telegramUsername?: string } }>,
   reply: FastifyReply,
 ) {
   const payload = request.user as { sub: number; role: string }
-  const { displayName, avatarUrl, city, age } = request.body
+  const { displayName, avatarUrl, city, age, telegramUsername } = request.body
 
   if (displayName !== undefined) {
     const err = svc.validateDisplayName(displayName)
@@ -44,11 +44,16 @@ export async function patchMe(
     return Errors.VALIDATION_ERROR(reply, 'age must be between 5 and 120')
   }
 
-  const data: { fullName?: string; avatarUrl?: string; city?: string | null; age?: number | null } = {}
+  const data: { fullName?: string; avatarUrl?: string; city?: string | null; age?: number | null; telegramUsername?: string | null } = {}
   if (displayName !== undefined) data.fullName = displayName
   if (avatarUrl   !== undefined) data.avatarUrl = avatarUrl
   if (city        !== undefined) data.city = city || null
   if (age         !== undefined) data.age  = age || null
+  if (telegramUsername !== undefined) {
+    const parsed = svc.parseTelegramUsername(telegramUsername)
+    if ('error' in parsed) return Errors.VALIDATION_ERROR(reply, parsed.error)
+    data.telegramUsername = parsed.username
+  }
 
   const user = await repo.updateUser(this.prisma, payload.sub, data)
 
@@ -185,6 +190,9 @@ export async function getUserById(
   const user = await repo.findUserById(this.prisma, id)
   if (!user) return Errors.USER_NOT_FOUND(reply)
 
-  const rating = (await ratingsFor(this.prisma, [user.id])).get(user.id) ?? 0
-  return sendOk(reply, svc.toPublicProfileDto(user, rating))
+  const [ratings, awards] = await Promise.all([
+    ratingsFor(this.prisma, [user.id]),
+    svc.awardCounts(this.prisma, user.id),
+  ])
+  return sendOk(reply, svc.toPublicProfileDto(user, ratings.get(user.id) ?? 0, awards))
 }

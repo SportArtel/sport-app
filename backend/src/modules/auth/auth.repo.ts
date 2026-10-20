@@ -36,9 +36,11 @@ export async function upsertUserFromOAuth(
     email: string | null
     displayName: string
     avatarUrl: string | null
+    /** Ник из Telegram. Только у входа через Telegram — там он подтверждён самим Telegram. */
+    telegramUsername?: string | null
   },
 ): Promise<{ user: UserRow; isNew: boolean }> {
-  const { provider, providerUserId, email, displayName, avatarUrl } = opts
+  const { provider, providerUserId, email, displayName, avatarUrl, telegramUsername } = opts
 
   return prisma.$transaction(async (tx) => {
     // Find existing identity
@@ -57,6 +59,9 @@ export async function upsertUserFromOAuth(
         where: { id: existing.userId },
         data: {
           avatarUrl: newAvatar,
+          // Ник, пришедший от Telegram, главнее вписанного руками: этот принадлежит человеку
+          // наверняка. Нет ника в Telegram — вписанный не трогаем.
+          ...(telegramUsername ? { telegramUsername } : {}),
         },
         include: { roles: { include: { role: true } } },
       })
@@ -72,6 +77,7 @@ export async function upsertUserFromOAuth(
         passwordHash: '',
         fullName:     '',
         avatarUrl:    avatarUrl ?? null,
+        telegramUsername: telegramUsername ?? null,
         ...(defaultRole
           ? { roles: { create: { roleId: defaultRole.id } } }
           : {}),

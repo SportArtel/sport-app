@@ -2,6 +2,7 @@ import { useState, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useMutation } from 'react-query'
 import MainLayout from '@/components/layout/MainLayout'
+import AwardsSummary, { countAwards } from '@/components/AwardsSummary'
 import { PencilIcon, CameraIcon } from '@/components/ui/Icons'
 import { api, setAccessToken } from '@/lib/api'
 import { useAuth } from '@/context/AuthContext'
@@ -9,9 +10,21 @@ import type { Achievement, UserProfile } from '@/types'
 
 // ─── EditModal ────────────────────────────────────────────────────────────────
 
+type ProfilePatch = { displayName: string; city?: string; age?: number; telegramUsername: string }
+
+/**
+ * Ник из того, что вписали: «@solo», «solo» и «https://t.me/solo» — один и тот же ник.
+ * Правило то же, что на сервере (users.service), чтобы ошибка была видна до отправки.
+ */
+function parseTelegramUsername(raw: string): { username: string } | { error: string } {
+  const value = raw.trim().replace(/^(https?:\/\/)?(t|telegram)\.me\//i, '').replace(/^@/, '')
+  if (!value || /^[A-Za-z][A-Za-z0-9_]{2,30}[A-Za-z0-9]$/.test(value)) return { username: value }
+  return { error: 'Латинские буквы, цифры и «_», от 4 до 32 знаков, начинается с буквы' }
+}
+
 interface EditModalProps {
   user: UserProfile
-  onSave: (data: { displayName: string; city?: string; age?: number }) => void
+  onSave: (data: ProfilePatch) => void
   onClose: () => void
   onDeleteRequest: () => void
   saving: boolean
@@ -21,11 +34,14 @@ function EditModal({ user, onSave, onClose, onDeleteRequest, saving }: EditModal
   const [name, setName] = useState(user.displayName ?? '')
   const [city, setCity] = useState(user.city ?? '')
   const [age, setAge] = useState(user.age ? String(user.age) : '')
+  const [telegram, setTelegram] = useState(user.telegramUsername ? `@${user.telegramUsername}` : '')
+  const parsedTelegram = parseTelegramUsername(telegram)
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
-    if (!name.trim()) return
-    const data: { displayName: string; city?: string; age?: number } = { displayName: name.trim() }
+    if (!name.trim() || 'error' in parsedTelegram) return
+    // Ник уходит всегда, пустой тоже: так его можно стереть.
+    const data: ProfilePatch = { displayName: name.trim(), telegramUsername: parsedTelegram.username }
     data.city = city.trim() || undefined
     if (age && Number(age) > 0) data.age = Number(age)
     onSave(data)
@@ -84,6 +100,29 @@ function EditModal({ user, onSave, onClose, onDeleteRequest, saving }: EditModal
                 className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm text-neutral-900 placeholder:text-neutral-400 hover:border-neutral-300 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500 transition"
               />
             </div>
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium text-neutral-900">
+                Ник в Telegram
+                <span className="ml-1.5 text-xs font-normal text-neutral-400">необязательно</span>
+              </label>
+              <input
+                type="text"
+                value={telegram}
+                onChange={(e) => setTelegram(e.target.value)}
+                placeholder="@nickname"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                className="h-10 w-full rounded-lg border border-neutral-200 bg-white px-3 text-sm text-neutral-900 placeholder:text-neutral-400 hover:border-neutral-300 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500 transition"
+              />
+              {/* Зачем ник, говорим прямо: поле «ник в Telegram» в профиле спортивного сайта
+                  само по себе выглядит как сбор контактов. */}
+              <p className={`text-xs ${'error' in parsedTelegram ? 'text-red-600' : 'text-neutral-500'}`}>
+                {'error' in parsedTelegram
+                  ? parsedTelegram.error
+                  : 'Им подписываются ваши видео в телеграм-канале группы — так видно, чей это подход.'}
+              </p>
+            </div>
           </div>
 
           <div className="mt-6 flex justify-end gap-2">
@@ -92,7 +131,7 @@ function EditModal({ user, onSave, onClose, onDeleteRequest, saving }: EditModal
             </button>
             <button
               type="submit"
-              disabled={!name.trim() || saving}
+              disabled={!name.trim() || 'error' in parsedTelegram || saving}
               className="inline-flex items-center justify-center h-10 px-4 text-sm font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 transition disabled:opacity-50 disabled:pointer-events-none"
             >
               {saving ? 'Сохранение...' : 'Сохранить'}
@@ -190,7 +229,7 @@ export default function ProfilePage() {
   )
 
   const patchMutation = useMutation(
-    async (data: { displayName: string; city?: string; age?: number }) => {
+    async (data: ProfilePatch) => {
       await api.patch('/me', data)
     },
     {
@@ -238,19 +277,7 @@ export default function ProfilePage() {
     user.avatarUrl ??
     `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=0284c7&color=fff&size=112`
 
-  const achievementList = achievements?.items ?? []
-  // Медали считаем по лигам: золото за силу и золото за прогресс — разные достижения,
-  // и человек должен видеть, за что именно он их получил.
-  const count = (type: string, category?: string) =>
-    achievementList.filter((a) => a.type === type && (!category || (a.category ?? 'ABSOLUTE') === category)).length
-  const absolute = { gold: count('GOLD', 'ABSOLUTE'), silver: count('SILVER', 'ABSOLUTE'), bronze: count('BRONZE', 'ABSOLUTE') }
-  const progress = { gold: count('GOLD', 'PROGRESS'), silver: count('SILVER', 'PROGRESS'), bronze: count('BRONZE', 'PROGRESS') }
-  // Кубков два: за «Абсолют» и за «Прогресс». Складывать их в одно число значит потерять
-  // разницу между «наша команда подтянулась больше всех» и «наша команда больше всех прибавила».
-  const teamCup = count('TEAM_CUP', 'TEAM')
-  const teamCupProgress = count('TEAM_CUP', 'TEAM_PROGRESS')
-  const clubCup = count('CLUB_CUP', 'CLUB')
-  const hasAwards = achievementList.length > 0
+  const awards = countAwards(achievements?.items ?? [])
 
   return (
     <MainLayout userName={displayName} userAvatar={avatarSrc}>
@@ -297,6 +324,7 @@ export default function ProfilePage() {
             <div className="mt-1 flex flex-wrap items-center justify-center sm:justify-start gap-x-4 gap-y-1 text-sm text-neutral-500">
               {user.city && <span>📍 {user.city}</span>}
               {user.age && <span>{user.age} лет</span>}
+              {user.telegramUsername && <span>@{user.telegramUsername}</span>}
               {/* Подпись явная: «Рейтинг: 12» сам по себе не говорит, откуда взялось число
                   и как на него повлиять. */}
               <span title="Золото — 5 очков, серебро — 4, бронза — 3, кубок — 1. Отдельно за силу и за прогресс.">
@@ -331,57 +359,11 @@ export default function ProfilePage() {
       <div className="rounded-xl border border-neutral-200 bg-white shadow-sm p-5 sm:p-6 mb-6">
         <h2 className="text-lg sm:text-xl font-semibold text-neutral-900 mb-4">Достижения</h2>
 
-        {hasAwards ? (
-          <div className="space-y-4">
-            {([
-              ['Сила', 'топ-3 недели по лучшему результату', absolute],
-              ['Прогресс', 'топ-3 недели по приросту к своему уровню', progress],
-            ] as const).map(([title, hint, m]) => (
-              <div key={title}>
-                <div className="flex items-baseline gap-2 mb-2">
-                  <span className="text-sm font-medium text-neutral-900">{title}</span>
-                  <span className="text-xs text-neutral-500">{hint}</span>
-                </div>
-                <div className="grid grid-cols-3 gap-3">
-                  {[['🥇', m.gold, 'Золото'], ['🥈', m.silver, 'Серебро'], ['🥉', m.bronze, 'Бронза']].map(
-                    ([icon, c, label]) => (
-                      <div key={String(label)} className="flex flex-col items-center gap-1 py-3 rounded-xl bg-neutral-50 border border-neutral-100">
-                        <span className="text-2xl sm:text-3xl">{icon}</span>
-                        <span className="text-lg font-bold text-neutral-900 tabular-nums">{c}</span>
-                        <span className="text-xs text-neutral-500">{label}</span>
-                      </div>
-                    ))}
-                </div>
-              </div>
-            ))}
-
-            <div>
-              <div className="text-sm font-medium text-neutral-900 mb-2">Кубки</div>
-              <div className="grid grid-cols-3 gap-3">
-                <div className="flex flex-col items-center gap-1 py-3 rounded-xl bg-neutral-50 border border-neutral-100">
-                  <span className="text-2xl sm:text-3xl">🏆</span>
-                  <span className="text-lg font-bold text-neutral-900 tabular-nums">{teamCup}</span>
-                  <span className="text-xs text-neutral-500 text-center">Команда · абсолют</span>
-                </div>
-                <div className="flex flex-col items-center gap-1 py-3 rounded-xl bg-neutral-50 border border-neutral-100">
-                  <span className="text-2xl sm:text-3xl">🥇</span>
-                  <span className="text-lg font-bold text-neutral-900 tabular-nums">{teamCupProgress}</span>
-                  <span className="text-xs text-neutral-500 text-center">Команда · прогресс</span>
-                </div>
-                <div className="flex flex-col items-center gap-1 py-3 rounded-xl bg-neutral-50 border border-neutral-100">
-                  <span className="text-2xl sm:text-3xl">🎖</span>
-                  <span className="text-lg font-bold text-neutral-900 tabular-nums">{clubCup}</span>
-                  <span className="text-xs text-neutral-500 text-center">Клуб</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        ) : (
-          <p className="text-sm text-neutral-500 text-center py-6">
-            Наград пока нет. Записывайте подходы — медали начисляются автоматически
-            в конце недели, отдельно за силу и за прогресс.
-          </p>
-        )}
+        <AwardsSummary
+          counts={awards}
+          empty={<>Наград пока нет. Записывайте подходы — медали начисляются автоматически
+            в конце недели, отдельно за силу и за прогресс.</>}
+        />
 
         {/* Вход в общий зачёт наград: из нижнего меню «Топ» убран, чтобы на телефоне
             вкладки не толпились, а смотреть чужие медали логично отсюда же. */}

@@ -5,7 +5,7 @@ import {
   getDashboardStats, getDashboardActivity,
   listAdminTournaments,
   getAdminUser, getUserParticipations, getUserResults, getUserAchievements,
-  adminUploadUserAvatar,
+  adminUploadUserAvatar, adminSetTelegramUsername,
 } from './admin.controller.js'
 import {
   adminListClubs, adminCreateClub, adminPatchClub, adminDeleteClub, adminUploadClubLogo,
@@ -95,6 +95,11 @@ export default async function adminRoutes(app: FastifyInstance) {
     schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
     preHandler: adminGuard,
     handler: adminUploadUserAvatar.bind(app) as RouteHandlerMethod,
+  })
+  app.patch(`${pre}/users/:userId/telegram`, {
+    schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },
+    preHandler: adminGuard,
+    handler: adminSetTelegramUsername.bind(app) as RouteHandlerMethod,
   })
   app.post(`${pre}/users/:userId/ban`, {
     schema: { tags: ['admin'], security: [{ bearerAuth: [] }] },

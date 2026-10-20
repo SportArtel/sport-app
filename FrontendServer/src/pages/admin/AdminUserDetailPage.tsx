@@ -25,6 +25,57 @@ function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric' })
 }
 
+const PROVIDER_LABELS: Record<string, string> = { google: 'Google', telegram: 'Telegram' }
+
+/**
+ * Ник в Telegram за участника.
+ *
+ * Вошедшим через Telegram ник приходит сам, а вошедшие через Google в профиль заглядывают
+ * редко — и их видео выходили бы в канал под одним именем, хотя администратор знает каждого
+ * по группе. Проверку формата делает сервер: страница только для администраторов, и
+ * повторять правило ещё и здесь незачем.
+ */
+function TelegramNickField({ userId, current, providers }: { userId: string; current: string | null; providers: string[] }) {
+  const queryClient = useQueryClient()
+  const [value, setValue] = useState(current ? `@${current}` : '')
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => { setValue(current ? `@${current}` : '') }, [current])
+
+  const save = useMutation(
+    async () => { await api.patch(`/admin/users/${userId}/telegram`, { telegramUsername: value }) },
+    {
+      onSuccess: () => { setError(null); queryClient.invalidateQueries(['admin-user', userId]) },
+      onError: (e: any) => setError(e?.response?.data?.detail ?? 'Не удалось сохранить ник'),
+    },
+  )
+  const unchanged = value.trim().replace(/^@/, '') === (current ?? '')
+  const via = providers.map((p) => PROVIDER_LABELS[p] ?? p).join(', ') || 'нет данных'
+
+  return (
+    <div className="mt-4">
+      <p className="text-xs text-neutral-500">Ник в Telegram · вход через {via}</p>
+      <form onSubmit={(e) => { e.preventDefault(); save.mutate() }} className="mt-1 flex flex-wrap items-center gap-2">
+        <input
+          value={value}
+          onChange={(e) => { setValue(e.target.value); setError(null) }}
+          placeholder="@nickname"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          className="h-9 w-56 rounded-lg border border-neutral-200 bg-white px-3 text-sm text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500 transition"
+        />
+        <button type="submit" disabled={unchanged || save.isLoading}
+                className="inline-flex items-center h-9 px-3 rounded-lg border border-neutral-200 bg-white text-neutral-900 text-sm font-medium hover:bg-neutral-50 transition disabled:opacity-50">
+          {save.isLoading ? 'Сохраняю…' : 'Сохранить'}
+        </button>
+      </form>
+      <p className={`mt-1 text-xs ${error ? 'text-red-600' : 'text-neutral-500'}`}>
+        {error ?? 'Им подписываются видео участника в телеграм-канале. Пустое поле — без ника.'}
+      </p>
+    </div>
+  )
+}
+
 export default function AdminUserDetailPage() {
   const { userId } = useParams<{ userId: string }>()
   const queryClient = useQueryClient()
@@ -249,6 +300,7 @@ export default function AdminUserDetailPage() {
                   <p className="text-sm text-neutral-900 mt-0.5">#{user.id}</p>
                 </div>
               </div>
+              <TelegramNickField userId={userId!} current={user.telegramUsername} providers={user.providers} />
               {user.banReason && (
                 <div className="mt-3 p-2 rounded-lg bg-red-50 border border-red-200">
                   <p className="text-xs text-red-600">Причина блокировки: {user.banReason}</p>

@@ -1,6 +1,7 @@
 import { buildApp } from './app.js'
 import { env } from './config/env.js'
 import { runWeeklyAwards } from './jobs/weeklyAwards.job.js'
+import { startOutboxWorker } from './jobs/outboxWorker.js'
 
 async function main() {
   const app = await buildApp()
@@ -13,6 +14,9 @@ async function main() {
   })
   awards()
   setInterval(awards, 60 * 60_000)
+
+  // Посты подходов в телеграм-канал.
+  startOutboxWorker(app)
 }
 
 main().catch((err) => {

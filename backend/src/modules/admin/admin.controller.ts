@@ -1,14 +1,14 @@
 import type { FastifyRequest, FastifyReply, FastifyInstance } from 'fastify'
 import { Errors } from '../../common/http/errors.js'
 import { sendOk, sendCreated, sendNoContent } from '../../common/http/reply.js'
-import { storeAvatarUpload } from '../users/users.service.js'
+import { parseTelegramUsername, storeAvatarUpload } from '../users/users.service.js'
 
 function toUserDto(u: { id: number; fullName: string; avatarUrl: string | null; rating: number | null; status: string; bannedAt: Date | null; banReason: string | null; deletedAt: Date | null; roles: { role: { name: string } }[] }) {
   const role = u.roles[0]?.role.name ?? 'user'
   return { id: u.id, displayName: u.fullName, avatarUrl: u.avatarUrl, rating: u.rating, status: u.status, role, banReason: u.banReason }
 }
 
-function toUserDetailDto(u: { id: number; email: string; fullName: string; avatarUrl: string | null; rating: number | null; status: string; bannedAt: Date | null; banReason: string | null; deletedAt: Date | null; createdAt: Date; roles: { role: { name: string } }[] }) {
+function toUserDetailDto(u: { id: number; email: string; fullName: string; avatarUrl: string | null; telegramUsername: string | null; rating: number | null; status: string; bannedAt: Date | null; banReason: string | null; deletedAt: Date | null; createdAt: Date; roles: { role: { name: string } }[]; oauthIdentities: { provider: string }[] }) {
   const role = u.roles[0]?.role.name ?? 'user'
   return {
     id: u.id, email: u.email, displayName: u.fullName, avatarUrl: u.avatarUrl,
@@ -16,8 +16,16 @@ function toUserDetailDto(u: { id: number; email: string; fullName: string; avata
     bannedAt: u.bannedAt?.toISOString() ?? null,
     deletedAt: u.deletedAt?.toISOString() ?? null,
     createdAt: u.createdAt.toISOString(),
+    telegramUsername: u.telegramUsername,
+    /** Чем человек входит: по этому видно, за кого ник в Telegram придётся вписать руками. */
+    providers: u.oauthIdentities.map((i) => i.provider),
   }
 }
+
+const USER_DETAIL_INCLUDE = {
+  roles:           { include: { role: true } },
+  oauthIdentities: { select: { provider: true } },
+} as const
 
 export async function listUsers(this: FastifyInstance, request: FastifyRequest<{ Querystring: { status?: string; role?: string; q?: string; limit?: string; cursor?: string } }>, reply: FastifyReply) {
   const limit = Math.min(Math.max(parseInt(request.query.limit ?? '20', 10) || 20, 1), 100)
@@ -212,7 +220,7 @@ export async function getAdminUser(this: FastifyInstance, request: FastifyReques
   const id = parseInt(request.params.userId, 10)
   const u  = await this.prisma.user.findUnique({
     where:   { id },
-    include: { roles: { include: { role: true } } },
+    include: USER_DETAIL_INCLUDE,
   })
   if (!u) return Errors.USER_NOT_FOUND(reply)
   return sendOk(reply, toUserDetailDto(u))
@@ -228,9 +236,32 @@ export async function adminUploadUserAvatar(this: FastifyInstance, request: Fast
 
   const updated = await this.prisma.user.findUnique({
     where:   { id },
-    include: { roles: { include: { role: true } } },
+    include: USER_DETAIL_INCLUDE,
   })
   return sendOk(reply, toUserDetailDto(updated!))
+}
+
+/**
+ * PATCH /admin/users/:userId/telegram  { telegramUsername }
+ *
+ * Ник в Telegram за участника. Вошедшим через Telegram ник приходит сам, а вошедшие через
+ * Google в профиль заглядывают редко — и их видео выходили бы в канал под одним именем, хотя
+ * администратор знает каждого по группе.
+ */
+export async function adminSetTelegramUsername(this: FastifyInstance, request: FastifyRequest<{ Params: { userId: string }; Body: { telegramUsername?: string } }>, reply: FastifyReply) {
+  const id = parseInt(request.params.userId, 10)
+  const u  = await this.prisma.user.findUnique({ where: { id } })
+  if (!u || u.deletedAt) return Errors.USER_NOT_FOUND(reply)
+
+  const parsed = parseTelegramUsername(request.body?.telegramUsername ?? '')
+  if ('error' in parsed) return Errors.VALIDATION_ERROR(reply, parsed.error)
+
+  const updated = await this.prisma.user.update({
+    where:   { id },
+    data:    { telegramUsername: parsed.username },
+    include: USER_DETAIL_INCLUDE,
+  })
+  return sendOk(reply, toUserDetailDto(updated))
 }
 
 export async function getUserParticipations(this: FastifyInstance, request: FastifyRequest<{ Params: { userId: string }; Querystring: { limit?: string; cursor?: string } }>, reply: FastifyReply) {

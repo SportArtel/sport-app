@@ -44,7 +44,10 @@ export default function MoveSetForm({
     ['exercises', 'active'],
     async () => (await api.get('/exercises', { params: { limit: 100 } })).data,
   )
-  const options = (data?.items ?? []).filter((e) => e.isActive && e.id !== exerciseId)
+  // Между «Разным» и зачётными упражнениями не переносим: у одних результат словами, у других
+  // числом, и после переноса подход остался бы без результата. Сервер такой перенос тоже отвергнет.
+  const options = (data?.items ?? []).filter((e) =>
+    e.isActive && e.id !== exerciseId && (e.measurement === 'FREE') === (measurement === 'FREE'))
 
   const move = useMutation(
     async () => (await api.patch(`/me/workouts/${setId}`, { exerciseId: target!.id })).data as MoveResult,

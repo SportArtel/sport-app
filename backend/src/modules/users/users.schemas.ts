@@ -7,6 +7,8 @@ export const PatchMeBodySchema = {
     avatarUrl:   { type: 'string', maxLength: 2048 },
     city:        { type: 'string', maxLength: 128 },
     age:         { type: 'number', minimum: 5, maximum: 120 },
+    // С запасом на ссылку вида https://t.me/…: ник из неё достаёт parseTelegramUsername.
+    telegramUsername: { type: 'string', maxLength: 64 },
   },
   additionalProperties: false,
 } as const
@@ -21,8 +23,18 @@ export const UserProfileResponseSchema = {
     avatarUrl:   { type: ['string', 'null'] },
     city:        { type: ['string', 'null'] },
     age:         { type: ['number', 'null'] },
+    telegramUsername: { type: ['string', 'null'] },
     rating:      { type: ['number', 'null'] },
     createdAt:   { type: 'string' },
+  },
+} as const
+
+const MedalCountsSchema = {
+  type: 'object',
+  properties: {
+    gold:   { type: 'number' },
+    silver: { type: 'number' },
+    bronze: { type: 'number' },
   },
 } as const
 
@@ -33,6 +45,18 @@ export const PublicUserProfileResponseSchema = {
     displayName: { type: 'string' },
     avatarUrl:   { type: ['string', 'null'] },
     rating:      { type: ['number', 'null'] },
+    telegramUsername: { type: ['string', 'null'] },
+    // Вложенные поля перечислены целиком: Fastify отдаёт наружу только объявленное.
+    awards: {
+      type: ['object', 'null'],
+      properties: {
+        absolute:        MedalCountsSchema,
+        progress:        MedalCountsSchema,
+        teamCup:         { type: 'number' },
+        teamCupProgress: { type: 'number' },
+        clubCup:         { type: 'number' },
+      },
+    },
   },
 } as const
 

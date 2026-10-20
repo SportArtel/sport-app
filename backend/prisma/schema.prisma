@@ -74,6 +74,10 @@ enum AchievementCategory {
 enum Measurement {
   REPS
   MINUTES
+  /// «Разное»: что угодно, кроме зачётных упражнений. Упражнение и результат человек пишет
+  /// словами, поэтому сравнивать тут нечего — такие упражнения вне зачёта: без таблиц недели,
+  /// медалей, уровней и клубного счёта.
+  FREE
 }
 
 enum OutboxStatus {
@@ -87,20 +91,24 @@ enum OutboxStatus {
 // ---------------------------------------------------------------------------
 
 model User {
-  id           Int        @id @default(autoincrement())
-  email        String     @db.VarChar(255)
-  passwordHash String     @map("password_hash") @db.VarChar(255)
-  fullName     String     @map("full_name") @db.VarChar(255)
-  avatarUrl    String?    @map("avatar_url") @db.Text
-  city         String?    @map("city") @db.VarChar(128)
-  age          Int?       @map("age")
-  rating       Int?
-  status       UserStatus @default(active)
-  banReason    String?    @map("ban_reason") @db.Text
-  bannedAt     DateTime?  @map("banned_at") @db.Timestamptz
-  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz
-  deletedAt    DateTime?  @map("deleted_at") @db.Timestamptz
+  id               Int        @id @default(autoincrement())
+  email            String     @db.VarChar(255)
+  passwordHash     String     @map("password_hash") @db.VarChar(255)
+  fullName         String     @map("full_name") @db.VarChar(255)
+  avatarUrl        String?    @map("avatar_url") @db.Text
+  /// Ник в Telegram без «@» — им подписывается видео человека в телеграм-канале группы.
+  /// Вошедшим через Telegram он приходит при входе; остальным его вписывают в профиле — сами
+  /// или через администратора.
+  telegramUsername String?    @map("telegram_username") @db.VarChar(32)
+  city             String?    @map("city") @db.VarChar(128)
+  age              Int?       @map("age")
+  rating           Int?
+  status           UserStatus @default(active)
+  banReason        String?    @map("ban_reason") @db.Text
+  bannedAt         DateTime?  @map("banned_at") @db.Timestamptz
+  createdAt        DateTime   @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime   @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt        DateTime?  @map("deleted_at") @db.Timestamptz
 
   roles                UserRole[]
   participations       Participation[]
@@ -206,8 +214,12 @@ model WorkoutSet {
   exerciseId  Int      @map("exercise_id")
   /// Календарный день тренировки, без времени — по нему группируются подходы.
   performedOn DateTime @map("performed_on") @db.Date
+  /// У подхода из «Разного» (Measurement.FREE) числа нет — здесь ноль, а смысл в двух полях ниже.
   repetitions Int
   note        String?  @db.VarChar(200)
+  /// «Разное»: что за упражнение («планка») и результат словами («3 подхода по 20»).
+  freeName    String?  @map("free_name") @db.VarChar(80)
+  freeResult  String?  @map("free_result") @db.VarChar(80)
 
   videoUrl         String    @map("video_url") @db.Text
   videoDurationSec Int?      @map("video_duration_sec")
@@ -232,6 +244,17 @@ model WorkoutSet {
   /// Кто снял. Без внешнего ключа: администратора могут удалить, а след о снятии должен остаться.
   deletedById   Int?      @map("deleted_by_id")
   deletedReason String?   @map("deleted_reason") @db.VarChar(500)
+
+  /// Пост подхода в телеграм-канале: в каком чате и под каким номером. По ним пост правится
+  /// при переносе подхода и удаляется вместе с ним. Чат хранится рядом с номером, потому что
+  /// номер сообщения имеет смысл только внутри своего чата: смени канал в настройках — и по
+  /// старому номеру в новом канале удалилось бы чужое сообщение.
+  telegramChatId    String? @map("telegram_chat_id") @db.VarChar(64)
+  telegramMessageId Int?    @map("telegram_message_id")
+  /// Чем вышел пост: `video` — роликом (как есть или облегчённой копией), `frame` — кадром со
+  /// ссылкой на видео на сайте. Подпись у них разная, и при правке её нужно повторить; по
+  /// размеру файла это уже не восстановить — копия могла и не получиться.
+  telegramPostKind  String? @map("telegram_post_kind") @db.VarChar(8)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz

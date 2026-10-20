@@ -15,6 +15,7 @@ import RecapPage from '@/pages/RecapPage'
 import ClubsPage from '@/pages/ClubsPage'
 import ProofViewPage from '@/pages/ProofViewPage'
 import ProfilePage from '@/pages/ProfilePage'
+import UserPage from '@/pages/UserPage'
 import AdminLayout from '@/pages/admin/AdminLayout'
 import AdminDashboardPage from '@/pages/admin/AdminDashboardPage'
 import AdminUsersPage from '@/pages/admin/AdminUsersPage'
@@ -131,6 +132,10 @@ export default function App() {
         } />
         <Route path="/profile" element={
           <RequireOnboarded><ProfilePage /></RequireOnboarded>
+        } />
+        {/* Страница участника: на неё ведут имя в ленте, в «Топе» и под видео в телеграм-группе. */}
+        <Route path="/users/:userId" element={
+          <RequireOnboarded><UserPage /></RequireOnboarded>
         } />
 
         {/* Admin panel */}

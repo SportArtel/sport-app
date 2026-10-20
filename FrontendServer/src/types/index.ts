@@ -24,6 +24,8 @@ export interface UserProfile {
   avatarUrl: string | null
   city: string | null
   age: number | null
+  /** Ник в Telegram без «@» — им подписываются видео человека в телеграм-канале. */
+  telegramUsername: string | null
   rating: number
   createdAt: string
 }
@@ -49,9 +51,33 @@ export interface PublicUserProfile {
   }
 }
 
+/** Награды человека по лигам — для его страницы и своего профиля. */
+export interface AwardCounts {
+  absolute: { gold: number; silver: number; bronze: number }
+  progress: { gold: number; silver: number; bronze: number }
+  /** Кубки команды недели за «Абсолют» и за «Прогресс» — разные соревнования. */
+  teamCup: number
+  teamCupProgress: number
+  clubCup: number
+}
+
+/** Страница участника. У удалённого аккаунта наград и ника нет. */
+export interface UserPageProfile {
+  id: number
+  displayName: string
+  avatarUrl: string | null
+  rating: number | null
+  telegramUsername: string | null
+  awards: AwardCounts | null
+}
+
 // ─── Exercises ───────────────────────────────────────────────────────────────
 
-export type Measurement = 'REPS' | 'MINUTES'
+/**
+ * Чем меряется упражнение. FREE — «Разное»: что за упражнение и результат пишутся словами,
+ * и в зачёт недели такие подходы не идут.
+ */
+export type Measurement = 'REPS' | 'MINUTES' | 'FREE'
 
 export interface Exercise {
   id: number
@@ -63,10 +89,16 @@ export interface Exercise {
   measurement?: Measurement
 }
 
-/** Подпись единицы измерения — упражнения меряются по-разному. */
+/** Подпись единицы измерения — упражнения меряются по-разному. У «Разного» единицы нет. */
 export function unitLabel(m: Measurement | undefined, form: 'short' | 'long' = 'short'): string {
+  if (m === 'FREE') return ''
   if (m === 'MINUTES') return form === 'long' ? 'минут' : 'мин.'
   return form === 'long' ? 'повторений' : 'повт.'
+}
+
+/** Результат подхода из «Разного» словами: «планка — 3 подхода по 20». */
+export function freeResultLabel(s: { freeName: string | null; freeResult: string | null }): string {
+  return [s.freeName, s.freeResult].filter(Boolean).join(' — ')
 }
 
 // ─── Tournaments ─────────────────────────────────────────────────────────────
@@ -278,6 +310,10 @@ export interface AdminUserDetail {
   bannedAt: string | null
   deletedAt: string | null
   createdAt: string
+  /** Ник в Telegram без «@» — им подписываются видео участника в телеграм-канале. */
+  telegramUsername: string | null
+  /** Чем участник входит: 'google', 'telegram'. */
+  providers: string[]
 }
 
 export interface AdminUserParticipation {
@@ -383,6 +419,9 @@ export interface WorkoutSet {
   performedOn: string
   repetitions: number
   note: string | null
+  /** «Разное»: что за упражнение и результат словами. У зачётных упражнений — null. */
+  freeName: string | null
+  freeResult: string | null
   /** null, если видео обычного подхода уже удалено по сроку хранения. */
   videoUrl: string | null
   videoExpired: boolean
@@ -422,6 +461,8 @@ export interface WorkoutLog {
     best: number | null
     sets: number
   }
+  /** Телеграм-канал, куда уходят подходы. null — публикация выключена. */
+  telegramChannel: { url: string | null } | null
 }
 
 // ─── Лента событий ───────────────────────────────────────────────────────────
@@ -436,6 +477,9 @@ export interface FeedItem {
   exercise: { id: number; name: string; measurement: Measurement }
   repetitions: number
   note: string | null
+  /** «Разное»: что за упражнение и результат словами. У зачётных упражнений — null. */
+  freeName: string | null
+  freeResult: string | null
   /** null, если видео уже удалено по сроку хранения. */
   videoUrl: string | null
   videoExpired: boolean

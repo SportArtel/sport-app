@@ -149,8 +149,9 @@ export async function getClubWeek(prisma: PrismaClient, clubId: number, when: Da
       orderBy: { id: 'asc' },
       select:  { id: true, name: true },
     }),
+    // «Разное» вне зачёта, и колонки в клубном счёте у него нет.
     prisma.exercise.findMany({
-      where:   { isActive: true, deletedAt: null },
+      where:   { isActive: true, deletedAt: null, measurement: { not: 'FREE' } },
       orderBy: { id: 'asc' },
       select:  { id: true, name: true, measurement: true },
     }),
