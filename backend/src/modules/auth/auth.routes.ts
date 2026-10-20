@@ -6,12 +6,15 @@ import {
   TelegramCallbackQuerySchema,
   AuthTokenResponseSchema,
   RefreshResponseSchema,
+  HandoffBodySchema,
+  HandoffResponseSchema,
 } from './auth.schemas.js'
 import {
   oauthStart,
   googleCallback,
   telegramCallback,
   tokenRefresh,
+  authHandoff,
   logout,
   getMe,
 } from './auth.controller.js'
@@ -47,7 +50,17 @@ export default async function authRoutes(app: FastifyInstance) {
     handler: telegramCallback.bind(app),
   })
 
-  // POST /auth/token/refresh
+  // POST /auth/handoff  — приложение забирает сессию по коду из ссылки возврата
+  app.post(`${prefix}/handoff`, {
+    schema: {
+      tags:     ['auth'],
+      body:     HandoffBodySchema,
+      response: { 200: HandoffResponseSchema },
+    },
+    handler: authHandoff.bind(app),
+  })
+
+  // POST /auth/token/refresh  (refresh-токен — в cookie у сайта, в теле у приложения)
   app.post(`${prefix}/token/refresh`, {
     schema: {
       tags:     ['auth'],

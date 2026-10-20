@@ -125,6 +125,14 @@ export async function findActiveRefreshToken(
   })
 }
 
+export async function extendRefreshToken(
+  prisma: PrismaClient,
+  id: number,
+  expiresAt: Date,
+) {
+  return prisma.refreshToken.update({ where: { id }, data: { expiresAt } })
+}
+
 export async function revokeRefreshToken(
   prisma: PrismaClient,
   tokenHash: string,

@@ -5,6 +5,10 @@ export const OAuthStartQuerySchema = {
   properties: {
     redirect_uri: { type: 'string' },
     state:        { type: 'string' },
+    // 'app' — вход начат в android-приложении, и возвращать человека надо туда же.
+    client:       { type: 'string' },
+    // Отпечаток секрета приложения (PKCE): по нему отдаётся код входа.
+    challenge:    { type: 'string' },
   },
 } as const
 
@@ -54,5 +58,25 @@ export const RefreshResponseSchema = {
   properties: {
     accessToken:  { type: 'string' },
     expiresInSec: { type: 'number' },
+  },
+} as const
+
+export const HandoffBodySchema = {
+  type: 'object',
+  required: ['code', 'verifier'],
+  properties: {
+    code:     { type: 'string', minLength: 1, maxLength: 128 },
+    verifier: { type: 'string', minLength: 43, maxLength: 128 },
+  },
+} as const
+
+// Поля читает android-приложение: не переименовывать и не удалять (см. docs/android.md).
+export const HandoffResponseSchema = {
+  type: 'object',
+  properties: {
+    accessToken:  { type: 'string' },
+    refreshToken: { type: 'string' },
+    expiresInSec: { type: 'number' },
+    hint:         { type: 'string' },
   },
 } as const

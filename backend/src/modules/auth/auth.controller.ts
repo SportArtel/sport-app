@@ -12,7 +12,10 @@ import * as svc from './auth.service.js'
 
 export async function oauthStart(
   this: FastifyInstance,
-  request: FastifyRequest<{ Params: { provider: string }; Querystring: { redirect_uri?: string; state?: string } }>,
+  request: FastifyRequest<{
+    Params: { provider: string }
+    Querystring: { redirect_uri?: string; state?: string; client?: string; challenge?: string }
+  }>,
   reply: FastifyReply,
 ) {
   const { provider } = request.params
@@ -21,7 +24,17 @@ export async function oauthStart(
     return Errors.INVALID_PROVIDER(reply)
   }
 
-  const state = svc.generateState()
+  // Вход из приложения: страница входа открыта в браузере поверх него и передаёт сюда метку
+  // и отпечаток секрета приложения. Без отпечатка код входа отдать будет некому.
+  let state: string
+  if (request.query.client === 'app') {
+    if (!svc.isValidChallenge(request.query.challenge)) {
+      return Errors.VALIDATION_ERROR(reply, 'challenge is required for app login')
+    }
+    state = svc.generateAppState(request.query.challenge)
+  } else {
+    state = svc.generateState()
+  }
 
   // Store state in a short-lived signed cookie so we can verify on callback
   reply.setCookie(COOKIE_OAUTH_STATE, state, {
@@ -65,18 +78,27 @@ export async function googleCallback(
   reply: FastifyReply,
 ) {
   const { code, state } = request.query
+  const challenge = svc.appChallengeOf(state)
 
-  if (!code) return Errors.OAUTH_CODE_INVALID(reply)
+  // Отказ на экране Google тоже приходит сюда, только без кода. Вход из приложения возвращаем
+  // в приложение: иначе человек остался бы в браузере перед строкой JSON.
+  if (!code) {
+    return challenge ? reply.redirect(`${env.APP_DEEP_LINK}?error=oauth`) : Errors.OAUTH_CODE_INVALID(reply)
+  }
 
   // Validate state cookie
   const cookieState = request.cookies?.[COOKIE_OAUTH_STATE]
   if (cookieState && state && cookieState !== state) {
-    return Errors.OAUTH_CODE_INVALID(reply)
+    return challenge ? reply.redirect(`${env.APP_DEEP_LINK}?error=oauth`) : Errors.OAUTH_CODE_INVALID(reply)
   }
 
   try {
     const { user, accessToken, refreshTokenRaw, isNew, oauthName } =
       await svc.handleOAuthCallback(this, 'google', code)
+
+    if (challenge) {
+      return returnToApp(reply, { accessToken, refreshTokenRaw, hint: isNew ? oauthName : '', challenge })
+    }
 
     svc.setRefreshCookie(this, reply, refreshTokenRaw)
 
@@ -84,8 +106,9 @@ export async function googleCallback(
     if (isNew && oauthName) params.set('hint', oauthName)
     return reply.redirect(`${env.FRONTEND_URL}/auth/callback?${params.toString()}`)
   } catch (err) {
-    if (err instanceof svc.UserDeletedError)   return reply.redirect(`${env.FRONTEND_URL}/auth?error=deleted`)
-    if (err instanceof svc.OAuthExchangeError) return reply.redirect(`${env.FRONTEND_URL}/auth?error=oauth`)
+    const back = challenge ? env.APP_DEEP_LINK : `${env.FRONTEND_URL}/auth`
+    if (err instanceof svc.UserDeletedError)   return reply.redirect(`${back}?error=deleted`)
+    if (err instanceof svc.OAuthExchangeError) return reply.redirect(`${back}?error=oauth`)
     throw err
   }
 }
@@ -101,15 +124,21 @@ export async function telegramCallback(
   reply: FastifyReply,
 ) {
   const { state, ...telegramData } = request.query
+  const challenge = svc.appChallengeOf(state)
+  const back = challenge ? env.APP_DEEP_LINK : `${env.FRONTEND_URL}/auth`
 
   const cookieState = request.cookies?.[COOKIE_OAUTH_STATE]
   if (cookieState && state && cookieState !== state) {
-    return reply.redirect(`${env.FRONTEND_URL}/auth?error=telegram`)
+    return reply.redirect(`${back}?error=telegram`)
   }
 
   try {
     const { user, accessToken, refreshTokenRaw, isNew, oauthName } =
       await svc.handleTelegramCallback(this, telegramData)
+
+    if (challenge) {
+      return returnToApp(reply, { accessToken, refreshTokenRaw, hint: isNew ? oauthName : '', challenge })
+    }
 
     svc.setRefreshCookie(this, reply, refreshTokenRaw)
 
@@ -117,10 +146,60 @@ export async function telegramCallback(
     if (isNew && oauthName) params.set('hint', oauthName)
     return reply.redirect(`${env.FRONTEND_URL}/auth/callback?${params.toString()}`)
   } catch (err) {
-    if (err instanceof svc.UserDeletedError)   return reply.redirect(`${env.FRONTEND_URL}/auth?error=deleted`)
-    if (err instanceof svc.OAuthExchangeError) return reply.redirect(`${env.FRONTEND_URL}/auth?error=telegram`)
+    if (err instanceof svc.UserDeletedError)   return reply.redirect(`${back}?error=deleted`)
+    if (err instanceof svc.OAuthExchangeError) return reply.redirect(`${back}?error=telegram`)
     throw err
   }
+}
+
+/**
+ * Конец входа, начатого в приложении.
+ *
+ * Cookie с refresh-токеном досталась бы браузеру, в котором шёл вход, а сессия нужна
+ * приложению — хранилища у них разные. Поэтому наружу уходит разовый код, а токены приложение
+ * заберёт само (см. `authHandoff`).
+ */
+function returnToApp(
+  reply: FastifyReply,
+  session: { accessToken: string; refreshTokenRaw: string; hint: string; challenge: string },
+) {
+  const code = svc.createHandoff(session)
+  return reply.redirect(`${env.APP_DEEP_LINK}?code=${code}`)
+}
+
+// ---------------------------------------------------------------------------
+// POST /auth/handoff  { code, verifier }
+// ---------------------------------------------------------------------------
+
+/**
+ * Приложение забирает сессию по разовому коду из ссылки возврата.
+ *
+ * Токены уходят в теле ответа, а не в cookie: refresh-токен приложение хранит у себя и само
+ * присылает его при обновлении. `hint` — имя из аккаунта провайдера для анкеты нового участника.
+ */
+export async function authHandoff(
+  this: FastifyInstance,
+  request: FastifyRequest<{ Body: { code: string; verifier: string } }>,
+  reply: FastifyReply,
+) {
+  const session = svc.takeHandoff(request.body.code, request.body.verifier)
+  if (!session) return Errors.HANDOFF_INVALID(reply)
+
+  return sendOk(reply, {
+    accessToken:  session.accessToken,
+    refreshToken: session.refreshTokenRaw,
+    expiresInSec: env.JWT_ACCESS_TTL_SEC,
+    hint:         session.hint,
+  })
+}
+
+/**
+ * Refresh-токен запроса. Сайт держит его в httpOnly-cookie, приложение — у себя и присылает
+ * в теле: cookie у него нет, а браузер, в котором шёл вход, давно закрыт.
+ */
+function refreshTokenOf(request: FastifyRequest): string | undefined {
+  const fromBody = (request.body as { refreshToken?: unknown } | undefined)?.refreshToken
+  return request.cookies?.[COOKIE_REFRESH_TOKEN] ?? (typeof fromBody === 'string' && fromBody ? fromBody : undefined)
 }
 
 // ---------------------------------------------------------------------------
@@ -132,7 +211,7 @@ export async function tokenRefresh(
   request: FastifyRequest,
   reply: FastifyReply,
 ) {
-  const rawToken = request.cookies?.[COOKIE_REFRESH_TOKEN]
+  const rawToken = refreshTokenOf(request)
   if (!rawToken) return Errors.REFRESH_INVALID(reply)
 
   const hash   = svc.hashToken(rawToken)
@@ -142,6 +221,8 @@ export async function tokenRefresh(
 
   const user = stored.user
   if (user.deletedAt) return Errors.USER_DELETED(reply)
+
+  await svc.renewRefreshToken(this, reply, stored, rawToken, rawToken === request.cookies?.[COOKIE_REFRESH_TOKEN])
 
   const role        = user.roles[0]?.role.name ?? 'user'
   const accessToken = svc.buildAccessToken(this, user, role)
@@ -161,7 +242,7 @@ export async function logout(
   request: FastifyRequest,
   reply: FastifyReply,
 ) {
-  const rawToken = request.cookies?.[COOKIE_REFRESH_TOKEN]
+  const rawToken = refreshTokenOf(request)
 
   if (rawToken) {
     const hash = svc.hashToken(rawToken)

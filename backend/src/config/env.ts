@@ -30,4 +30,12 @@ export const env = {
   TELEGRAM_CHANNEL_ID: optional('TELEGRAM_CHANNEL_ID', ''),
 
   FRONTEND_URL: optional('FRONTEND_URL', 'http://localhost:3000'),
+
+  /**
+   * Куда возвращать человека, если вход начался в android-приложении.
+   *
+   * Собственная схема, а не адрес сайта: по ней браузер отдаёт управление обратно приложению,
+   * и для этого ничего не надо подтверждать на домене. Совпадает с applicationId приложения.
+   */
+  APP_DEEP_LINK: optional('APP_DEEP_LINK', 'org.duckdns.sportapp://auth'),
 }

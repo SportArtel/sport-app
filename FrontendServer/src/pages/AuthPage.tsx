@@ -12,6 +12,16 @@ declare global {
 export default function AuthPage() {
   const [searchParams] = useSearchParams()
   const error = searchParams.get('error')
+  /**
+   * Страницу открыло android-приложение — в браузере поверх себя.
+   *
+   * Отличие ровно одно: закончив вход, сервер вернёт человека в приложение, а не на сайт.
+   * challenge — отпечаток секрета, который приложение держит у себя: по нему сервер отдаст
+   * сессию только ему. Всё остальное — те же кнопки и тот же виджет телеграма.
+   */
+  const appParams = searchParams.get('client') === 'app'
+    ? { client: 'app', challenge: searchParams.get('challenge') ?? '' }
+    : undefined
 
   const [telegramState, setTelegramState] = useState<{ botUsername: string; state: string } | null>(null)
   const [loadingGoogle, setLoadingGoogle] = useState(false)
@@ -27,7 +37,7 @@ export default function AuthPage() {
   const handleGoogle = async () => {
     setLoadingGoogle(true)
     try {
-      const res = await api.get<{ authUrl: string; state: string }>('/auth/oauth/google/start')
+      const res = await api.get<{ authUrl: string; state: string }>('/auth/oauth/google/start', { params: appParams })
       window.location.href = res.data.authUrl
     } catch {
       setLoadingGoogle(false)
@@ -42,7 +52,7 @@ export default function AuthPage() {
     }
     setLoadingTelegram(true)
     try {
-      const res = await api.get<{ botUsername: string; state: string }>('/auth/oauth/telegram/start')
+      const res = await api.get<{ botUsername: string; state: string }>('/auth/oauth/telegram/start', { params: appParams })
       setTelegramState(res.data)
     } catch {
       // ignore
@@ -50,6 +60,18 @@ export default function AuthPage() {
       setLoadingTelegram(false)
     }
   }
+
+  // Приложение открывает страницу уже с выбранным способом входа: кнопку человек нажал там, и
+  // выбирать второй раз то же самое ему незачем. Google уводит сразу, у телеграма появляется
+  // его виджет — нажать на него браузер позволит только самому человеку.
+  const autoStarted = useRef(false)
+  useEffect(() => {
+    if (!appParams || autoStarted.current) return
+    autoStarted.current = true
+    const provider = searchParams.get('provider')
+    if (provider === 'google') void handleGoogle()
+    if (provider === 'telegram') void handleTelegram()
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Inject Telegram Login Widget script when botUsername is ready
   useEffect(() => {
@@ -99,7 +121,9 @@ export default function AuthPage() {
             Войдите в аккаунт
           </h2>
           <p className="text-xs sm:text-sm text-neutral-500 mb-6">
-            Выберите удобный способ входа
+            {appParams
+              ? 'Вход в приложение SportApp. Выберите способ — после входа вы вернётесь в приложение.'
+              : 'Выберите удобный способ входа'}
           </p>
 
           {errorMessage && (

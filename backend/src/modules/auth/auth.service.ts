@@ -143,6 +143,86 @@ export function generateState(): string {
 }
 
 // ---------------------------------------------------------------------------
+// Вход из android-приложения
+// ---------------------------------------------------------------------------
+
+/**
+ * Вход, начатый в приложении, помечается прямо в state.
+ *
+ * Метка едет к провайдеру и возвращается от него нетронутой — другого способа узнать в
+ * обработчике ответа, куда возвращать человека, нет: ответ приходит в браузер, а начинали
+ * вход в приложении, и общей у них не будет даже cookie.
+ *
+ * В той же метке едет challenge — отпечаток секрета, который приложение держит у себя
+ * (PKCE, RFC 7636). Ссылку `org.duckdns.sportapp://auth?code=…` может перехватить любое
+ * приложение, объявившее ту же схему, а обменять код на сессию сможет только владелец секрета.
+ */
+const APP_STATE_PREFIX = 'app.'
+/** SHA-256 в base64url без хвоста `=` — ровно 43 знака. */
+const CHALLENGE_RE = /^[A-Za-z0-9_-]{43}$/
+
+export function isValidChallenge(challenge: string | undefined): challenge is string {
+  return !!challenge && CHALLENGE_RE.test(challenge)
+}
+
+export function generateAppState(challenge: string): string {
+  return `${APP_STATE_PREFIX}${challenge}.${generateState()}`
+}
+
+/** challenge входа из приложения; null — вход начат на сайте. */
+export function appChallengeOf(state?: string): string | null {
+  if (!state?.startsWith(APP_STATE_PREFIX)) return null
+  const challenge = state.slice(APP_STATE_PREFIX.length).split('.')[0]
+  return CHALLENGE_RE.test(challenge) ? challenge : null
+}
+
+/**
+ * Сессия, ожидающая, когда приложение её заберёт.
+ *
+ * Вход заканчивается в браузере, а нужен в приложении, и переслать токены ссылкой нельзя:
+ * ссылка осядет в истории браузера вместе с ключами от аккаунта. Поэтому наружу уходит разовый
+ * код на две минуты, а токены остаются здесь и отдаются один раз — по запросу самого приложения.
+ *
+ * Хранится в памяти процесса намеренно. Запись живёт минуты: человек в этот момент стоит перед
+ * экраном и при перезапуске сервера просто войдёт ещё раз, а таблица в базе ради двух минут —
+ * это миграция, чистильщик и ещё одно место, где лежат ключи.
+ */
+type Handoff = {
+  accessToken: string
+  refreshTokenRaw: string
+  hint: string
+  challenge: string
+  expiresAt: number
+}
+
+const handoffs = new Map<string, Handoff>()
+const HANDOFF_TTL_MS = 2 * 60 * 1000
+
+export function createHandoff(data: Omit<Handoff, 'expiresAt'>): string {
+  // Заодно выметаем просроченные: таймер ради пары записей не нужен, а вход — единственный
+  // момент, когда сюда вообще заглядывают.
+  const now = Date.now()
+  for (const [key, value] of handoffs) if (value.expiresAt <= now) handoffs.delete(key)
+
+  const code = crypto.randomBytes(32).toString('hex')
+  handoffs.set(code, { ...data, expiresAt: now + HANDOFF_TTL_MS })
+  return code
+}
+
+/**
+ * Отдаёт сессию и тут же забывает её. Код сгорает при любом исходе, в том числе при неверном
+ * verifier: иначе к перехваченному коду можно было бы подбирать секрет.
+ */
+export function takeHandoff(code: string, verifier: string): Handoff | null {
+  const found = handoffs.get(code)
+  if (!found) return null
+  handoffs.delete(code)
+  if (found.expiresAt <= Date.now()) return null
+  const challenge = crypto.createHash('sha256').update(verifier).digest('base64url')
+  return challenge === found.challenge ? found : null
+}
+
+// ---------------------------------------------------------------------------
 // Core: handle OAuth callback → upsert user → issue tokens
 // ---------------------------------------------------------------------------
 
@@ -239,6 +319,34 @@ export async function createAndStoreRefreshToken(
   })
 
   return raw
+}
+
+/**
+ * Срок refresh-токена скользящий: месяц считается от последнего захода, а не от входа.
+ *
+ * Раньше токен жил ровно 30 дней со входа и не продлевался — через месяц выкидывало и того, кто
+ * заходит каждый день: на сайте его уводило на вход, а в приложении подход вставал с «сессия
+ * истекла». Теперь кто заходит хоть раз в месяц, не разлогинится никогда, а брошенная сессия
+ * (потерянный телефон, чужой компьютер) всё равно истечёт через месяц тишины.
+ *
+ * Продлеваем не чаще раза в сутки: токен обновляется каждые 15 минут, и писать в базу на каждое
+ * обновление незачем. Сайту продлеваем и cookie — иначе браузер выбросил бы её через месяц после
+ * входа, сколько бы ни продлевалась запись в базе. Приложение хранит токен у себя, ему хватает базы.
+ */
+const RENEW_AT_MOST_EVERY_MS = 24 * 60 * 60 * 1000
+
+export async function renewRefreshToken(
+  app: FastifyInstance,
+  reply: import('fastify').FastifyReply,
+  stored: { id: number; expiresAt: Date },
+  rawToken: string,
+  viaCookie: boolean,
+): Promise<void> {
+  const term = env.JWT_REFRESH_TTL_SEC * 1000
+  const now = Date.now()
+  if (stored.expiresAt.getTime() > now + term - RENEW_AT_MOST_EVERY_MS) return
+  await repo.extendRefreshToken(app.prisma, stored.id, new Date(now + term))
+  if (viaCookie) setRefreshCookie(app, reply, rawToken)
 }
 
 export function hashToken(raw: string): string {
