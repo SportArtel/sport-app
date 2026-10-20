@@ -2,6 +2,8 @@ import { useState, useEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { TrophyIcon, TelegramIcon, GoogleIcon } from '@/components/ui/Icons'
 import { api } from '@/lib/api'
+import { isNativeApp } from '@/lib/nativeVideo'
+import { startNativeLogin } from '@/lib/nativeAuth'
 
 declare global {
   interface Window {
@@ -12,6 +14,13 @@ declare global {
 export default function AuthPage() {
   const [searchParams] = useSearchParams()
   const error = searchParams.get('error')
+  /**
+   * Эту страницу открыли из приложения — в Chrome поверх него.
+   *
+   * Отличие ровно одно: закончив вход, сервер должен вернуть человека в приложение. Всё
+   * остальное — те же кнопки, тот же виджет телеграма, тот же код.
+   */
+  const forApp = searchParams.get('client') === 'app'
 
   const [telegramState, setTelegramState] = useState<{ botUsername: string; state: string } | null>(null)
   const [loadingGoogle, setLoadingGoogle] = useState(false)
@@ -27,7 +36,8 @@ export default function AuthPage() {
   const handleGoogle = async () => {
     setLoadingGoogle(true)
     try {
-      const res = await api.get<{ authUrl: string; state: string }>('/auth/oauth/google/start')
+      const res = await api.get<{ authUrl: string; state: string }>('/auth/oauth/google/start',
+        { params: forApp ? { client: 'app' } : undefined })
       window.location.href = res.data.authUrl
     } catch {
       setLoadingGoogle(false)
@@ -42,7 +52,8 @@ export default function AuthPage() {
     }
     setLoadingTelegram(true)
     try {
-      const res = await api.get<{ botUsername: string; state: string }>('/auth/oauth/telegram/start')
+      const res = await api.get<{ botUsername: string; state: string }>('/auth/oauth/telegram/start',
+        { params: forApp ? { client: 'app' } : undefined })
       setTelegramState(res.data)
     } catch {
       // ignore
@@ -108,6 +119,24 @@ export default function AuthPage() {
             </div>
           )}
 
+          {/* Внутри приложения вход идёт не здесь. Обе кнопки увели бы человека в тот же
+              WebView, а Google встроенным браузерам отвечает отказом и страницы не
+              показывает — поэтому приложение открывает эту же страницу в Chrome поверх себя,
+              и там уже работают обе кнопки. */}
+          {isNativeApp() ? (
+            <div className="space-y-3">
+              <button
+                onClick={() => void startNativeLogin()}
+                className="inline-flex items-center justify-center gap-3 w-full h-12 px-5 text-base font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2"
+              >
+                Войти
+              </button>
+              <p className="text-xs text-neutral-500 text-center">
+                Вход откроется в браузере — так требует Google. После входа вы вернётесь
+                в приложение.
+              </p>
+            </div>
+          ) : (
           <div className="space-y-3">
             <button
               onClick={handleTelegram}
@@ -127,6 +156,7 @@ export default function AuthPage() {
               {loadingGoogle ? 'Перенаправление...' : 'Войти через Google'}
             </button>
           </div>
+          )}
 
           {/* Telegram Login Widget */}
           {telegramState && (

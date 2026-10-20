@@ -5,6 +5,8 @@ export const OAuthStartQuerySchema = {
   properties: {
     redirect_uri: { type: 'string' },
     state:        { type: 'string' },
+    // 'app' — вход начат из android-приложения, и возвращать человека надо туда же.
+    client:       { type: 'string' },
   },
 } as const
 

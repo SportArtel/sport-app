@@ -1,0 +1,21 @@
+{
+  "name": "sport-android",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Android-оболочка сайта: веб-интерфейс как есть, нативные съёмка, сжатие и отправка видео.",
+  "scripts": {
+    "sync": "npm run build:web && cap sync android",
+    "build:web": "npm --prefix ../FrontendServer run build",
+    "apk": "npm run sync && cd android && ./gradlew assembleDebug",
+    "open": "cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/app": "^7.0.0",
+    "@capacitor/core": "^7.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.0.0",
+    "typescript": "5.9"
+  }
+}

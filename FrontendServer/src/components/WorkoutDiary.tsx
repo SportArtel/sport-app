@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from 'react-query'
-import { api, ensureFreshAccessToken } from '@/lib/api'
+import { api, ensureFreshAccessToken, getAccessToken } from '@/lib/api'
 import { DiaryChart, StatTile } from '@/components/charts/Charts'
 import WeekDeadline, { weekTimeLeft } from '@/components/WeekDeadline'
 import MoveSetForm, { moveNotice } from '@/components/MoveSetForm'
@@ -11,6 +11,11 @@ import {
   probeVideoFile, recommendedQuality, needsQualityChoice, QUALITY_LADDER, bitrateFor,
   type VideoQuality,
 } from '@/lib/videoCompress'
+import {
+  isNativeApp, pickNativeVideo, compressNativeVideo, cancelNativeCompress,
+  uploadNativeVideo, discardNativeVideo,
+  type NativePick, type NativeUploadResult,
+} from '@/lib/nativeVideo'
 import { reportClientEvent } from '@/lib/clientLog'
 
 const today = () => new Date().toISOString().slice(0, 10)
@@ -24,6 +29,22 @@ const today = () => new Date().toISOString().slice(0, 10)
  * должно быть названо, иначе оно читается как поломка.
  */
 type UploadPhase = 'idle' | 'uploading' | 'processing'
+
+/**
+ * Ролик, снятый приложением.
+ *
+ * Внутри android-приложения видео до страницы не доезжает вовсе: съёмкой, сжатием и отправкой
+ * занимается нативная часть, а сюда приходит ссылка на файл и его вес. В этом и смысл — File
+ * на сто с лишним мегабайт, затянутый в память вкладки, и был тем, на чём телефоны падали.
+ *
+ * В браузере этого состояния не бывает никогда: там по-прежнему File и всё, что вокруг него.
+ */
+type NativeClip = {
+  uri: string
+  size: number
+  originalSize: number
+  compressed: boolean
+}
 
 /**
  * Ход одной попытки отправки — то, что об этих двух шагах можно измерить с этой стороны.
@@ -185,6 +206,8 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
   const [date, setDate] = useState(today())
   const [note, setNote] = useState('')
   const [video, setVideo] = useState<File | null>(null)
+  // Ролик, который держит приложение. Одновременно с `video` не живёт: либо одно, либо другое.
+  const [clip, setClip] = useState<NativeClip | null>(null)
   const [progress, setProgress] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   // Сжатие идёт в реальном времени, поэтому у него свой индикатор: без него человек не
@@ -197,7 +220,12 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
   // заранее, иначе человек ждёт секунды и уходит со страницы на середине.
   const [clipSec, setClipSec] = useState<number | null>(null)
   // Длинный ролик ждёт решения о качестве: файл выбран, но кодировать ещё не начали.
-  const [pending, setPending] = useState<{ file: File; durationSec: number } | null>(null)
+  // Длинный ролик ждёт решения о качестве. Откуда он взялся, выбору безразлично — поэтому
+  // здесь не файл, а способ продолжить: в браузере это сжатие на канве, в приложении —
+  // нативный кодировщик.
+  const [pending, setPending] = useState<
+    { durationSec: number; start: (q: VideoQuality) => void } | null
+  >(null)
   // Подход, записанный не в то упражнение. Выбор нового раздела показываем поверх страницы:
   // жмут «перенести» в таблице, а она бывает на полтора экрана, и панель под ней осталась бы
   // за краем видимого.
@@ -206,20 +234,29 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
   const [quality, setQuality] = useState<VideoQuality>('480p')
   // Быстрый путь кодирует со скоростью процессора, запасной — со скоростью воспроизведения.
   // Разница в ожидании десятикратная, и обещать одно вместо другого нельзя.
-  const [compressPath, setCompressPath] = useState<'fast' | 'realtime' | null>(null)
+  const [compressPath, setCompressPath] = useState<'fast' | 'realtime' | 'native' | null>(null)
   // Сжатие предыдущего файла надо уметь прервать: оно идёт в реальном времени, и если человек
   // выбрал другой ролик, старая обработка не только жжёт батарею, но и перезапишет выбор.
   const compressRef = useRef<AbortController | null>(null)
   // Размер того, что человек снял, до всякого сжатия — по нему видно, справилось ли сжатие
   // вообще. В состоянии его держать незачем: на экран он не выводится.
   const originalSizeRef = useRef(0)
+  /**
+   * Номер текущего выбора ролика.
+   *
+   * Нативное сжатие прерывается не исключением, а ответом «отменено» — и ответ этот приходит
+   * уже после того, как человек выбрал следующий ролик. Без номера прерванная обработка
+   * успевает записать в состояние свой оригинал поверх нового выбора: на экране один ролик,
+   * на сервер уходит другой. В браузерной ветке ту же роль играет AbortController.
+   */
+  const clipGenRef = useRef(0)
   // Ход текущей попытки отправки, для диагностики обрыва и медленной сети.
   const attemptRef = useRef<UploadAttempt>(startAttempt())
 
   // Что происходило в момент, когда страница закрылась. Читаем из обработчика pagehide,
   // поэтому держим в ссылке, а не в замыкании эффекта.
   const liveRef = useRef({ phase, progress, squeeze, size: 0 })
-  liveRef.current = { phase, progress, squeeze, size: video?.size ?? 0 }
+  liveRef.current = { phase, progress, squeeze, size: video?.size ?? clip?.size ?? 0 }
 
   useEffect(() => {
     const onHide = () => {
@@ -250,6 +287,95 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
     }
   }, [])
 
+  /**
+   * Размер приложенного ролика и сам факт его наличия.
+   *
+   * Дальше форма не различает, откуда он взялся: проверки, подписи и кнопки одинаковы для
+   * файла из браузера и для ролика, который держит приложение. Разница ровно одна — что
+   * именно уходит на сервер, — и она целиком внутри `save`.
+   */
+  const attachedSize = video?.size ?? clip?.size ?? 0
+  const hasAttachment = !!video || !!clip
+
+  /** Полный адрес отправки: нативная часть живёт вне страницы и её происхождения не знает. */
+  const uploadUrl = () =>
+    new URL(`${api.defaults.baseURL ?? '/api/v1'}/me/workouts`, window.location.origin).toString()
+
+  /**
+   * Ошибка нативной отправки в том виде, в каком её отдал бы axios.
+   *
+   * Разбор ошибок и тексты для человека написаны один раз и читают `response.status` и
+   * `response.data`. Завести им вторую форму значило бы получить две разные диагностики
+   * одного и того же сбоя — и чинить потом обе.
+   */
+  const asRequestError = (res: NativeUploadResult) => {
+    const err: any = new Error(res.error || `HTTP ${res.status}`)
+    if (res.status > 0) {
+      let data: unknown = res.body
+      // Ответ мог прийти и не от нас: nginx отдаёт свой HTML, и разобрать его как JSON не выйдет.
+      try { data = JSON.parse(res.body) } catch { /* оставляем текстом */ }
+      err.response = { status: res.status, data }
+    }
+    err.code = res.status > 0 ? 'HTTP_ERROR' : 'NETWORK'
+    return err
+  }
+
+  /**
+   * Отправка силами приложения.
+   *
+   * Отличие от браузерной ветки одно, но ради него всё и затевалось: работа поставлена
+   * системе и доедет, даже если человек свернёт приложение или погасит экран. Именно здесь
+   * терялись подходы — вкладку с отправкой Android убивал на 99 %.
+   */
+  const sendWithApp = async (ready: NativeClip) => {
+    const attempt = startAttempt()
+    attemptRef.current = attempt
+    // Токен обновляем до отправки по той же причине, что и в браузере: подпись сервер
+    // проверяет по заголовкам, то есть до того, как придёт тело.
+    await ensureFreshAccessToken()
+
+    const send = () => {
+      // Шаг отсчитывается заново на каждой попытке: после протухшего токена отправка
+      // начинается с нуля, и оставить на экране «сервер обрабатывает» значило бы соврать.
+      setProgress(0)
+      setPhase('uploading')
+      return uploadNativeVideo({
+      uri: ready.uri,
+      url: uploadUrl(),
+      token: getAccessToken() ?? '',
+      filename: 'set.mp4',
+      fields: {
+        exerciseId: String(exerciseId),
+        repetitions: reps,
+        performedOn: date,
+        ...(note.trim() ? { note: note.trim() } : {}),
+      },
+      onProgress: (percent, sent) => {
+        attempt.loaded = sent
+        while (attempt.quarterMs.length < 3 && percent >= 25 * (attempt.quarterMs.length + 1)) {
+          attempt.quarterMs.push(Date.now() - attempt.startedAt)
+        }
+        setProgress(percent)
+        // Байты кончились — дальше сервер молча перекодирует, и это самая долгая часть.
+        if (percent >= 100) {
+          if (!attempt.sentAt) attempt.sentAt = Date.now()
+          setPhase('processing')
+        }
+      },
+      })
+    }
+
+    let res = await send()
+    // Токен живёт 15 минут, а отправка по мобильной сети бывает дольше. Файл никуда не делся,
+    // так что повтор стоит одного запроса — а не второй съёмки и второго кодирования.
+    if (!res.ok && res.status === 401) {
+      attempt.restarts += 1
+      await ensureFreshAccessToken()
+      res = await send()
+    }
+    if (!res.ok) throw asRequestError(res)
+  }
+
   const { data } = useQuery<WorkoutLog>(
     ['workouts', exerciseId],
     async () => (await api.get('/me/workouts', { params: { exerciseId, days: 180 } })).data,
@@ -258,6 +384,10 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
 
   const save = useMutation(
     async () => {
+      // В приложении отправкой занимается нативная часть. Ветка стоит здесь, а не выше, чтобы
+      // вокруг неё остались те же индикаторы, те же тексты ошибок и та же запись в лог.
+      if (clip) return sendWithApp(clip)
+
       const form = new FormData()
       form.append('exerciseId', String(exerciseId))
       form.append('repetitions', reps)
@@ -338,7 +468,10 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
           restarts: attempt.restarts,
           hiddenMs: attempt.hiddenMs, hiddenCount: attempt.hiddenCount,
         })
-        setReps(''); setNote(''); setVideo(null); setError(null); setVideoInfo(null)
+        // Сжатая копия своё отработала: сервер её принял, а место в кеше телефона не
+        // бесконечно.
+        if (clip?.compressed) void discardNativeVideo(clip.uri)
+        setReps(''); setNote(''); setVideo(null); setClip(null); setError(null); setVideoInfo(null)
         if (fileRef.current) fileRef.current.value = ''
         // Подтверждение держим на экране до следующего действия: человек только что смотрел
         // на два индикатора подряд и должен увидеть, чем всё кончилось, а не пустую форму.
@@ -355,12 +488,12 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
           percent: liveRef.current.progress ?? -1,
           // Что отправляли и что было до сжатия: один и тот же сбой на 380 МБ означает
           // разное, если это оригинал, который сжать не удалось, и если это результат сжатия.
-          sentBytes: video?.size ?? 0,
+          sentBytes: attachedSize,
           originalBytes: originalSizeRef.current,
           compressed: !!videoInfo && videoInfo.saved > 0,
           compressPath: compressPath ?? 'none',
           compressSkipReason: videoInfo?.reason ?? '',
-          type: video?.type ?? '',
+          type: video?.type ?? (clip ? 'video/mp4' : ''),
           // Дошло ли до сервера хоть что-то и за сколько. Четверти сюда не кладём: где именно
           // оборвалось, уже сказано в percent, а в строку лога влезает двадцать полей.
           uploadedBytes: attempt.loaded,
@@ -418,7 +551,8 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
   const pickFile = async (f: File) => {
     compressRef.current?.abort()
     compressRef.current = null
-    setError(null); setVideoInfo(null); setDone(false); setVideo(f)
+    clipGenRef.current += 1
+    setError(null); setVideoInfo(null); setDone(false); setVideo(f); setClip(null)
     setPending(null); setSqueeze(null)
     originalSizeRef.current = f.size
     // До всякой обработки: что этот браузер вообще умеет. Дальше по логу видно не только чем
@@ -432,7 +566,7 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
     setQuality(recommended)
 
     if (probe && needsQualityChoice(probe.durationSec)) {
-      setPending({ file: f, durationSec: probe.durationSec })
+      setPending({ durationSec: probe.durationSec, start: (q) => void runCompression(f, q) })
       return
     }
     void runCompression(f, recommended)
@@ -507,15 +641,121 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
     })
   }
 
+  /**
+   * Снять подход или выбрать готовый ролик средствами приложения.
+   *
+   * Отличие от браузерного выбора не в кнопке, а в том, что происходит дальше: файл остаётся
+   * лежать в телефоне, а на страницу приходит только ссылка и длительность. По длительности
+   * выбирается качество — ровно так же, как в браузере, той же лесенкой.
+   */
+  const pickWithApp = async (source: 'camera' | 'library') => {
+    const gen = ++clipGenRef.current
+    void cancelNativeCompress()
+    setError(null); setVideoInfo(null); setDone(false)
+    setVideo(null); setClip(null); setPending(null); setSqueeze(null)
+
+    let picked: NativePick
+    try {
+      picked = await pickNativeVideo(source)
+    } catch (e: any) {
+      setError('Не удалось получить видео. Попробуйте ещё раз.')
+      reportClientEvent('video_native_pick_failed', {
+        source, message: String(e?.message ?? e), code: String(e?.code ?? ''),
+      })
+      return
+    }
+    if (picked.cancelled) return
+    // Пока человек выбирал, он мог начать выбирать заново — и тот выбор уже главнее.
+    if (clipGenRef.current !== gen) return
+
+    originalSizeRef.current = picked.size
+    const durationSec = picked.durationMs / 1000
+    setClipSec(durationSec)
+    reportClientEvent('video_native_picked', {
+      source, size: picked.size, durationSec: Math.round(durationSec),
+      height: picked.displayHeight, rotation: picked.rotation, hasAudio: picked.hasAudio,
+    })
+
+    const recommended = recommendedQuality(durationSec)
+    setQuality(recommended)
+    if (needsQualityChoice(durationSec)) {
+      setPending({ durationSec, start: (q) => void compressWithApp(picked, q) })
+      return
+    }
+    void compressWithApp(picked, recommended)
+  }
+
+  /**
+   * Сжатие кодировщиком телефона.
+   *
+   * Здесь нет ни выбора пути, ни разведки возможностей браузера, ни защиты от засыпающей
+   * вкладки — всё это было нужно ровно потому, что в браузере кодировать нечем. Осталась
+   * одна развилка: получилось или нет. Не получилось — отправляем оригинал, подход человек
+   * уже снял, и терять его из-за чужого чипа нельзя.
+   */
+  const compressWithApp = async (picked: NativePick, chosen: VideoQuality) => {
+    const gen = clipGenRef.current
+    setPending(null)
+    setSqueeze(0)
+    setCompressPath('native')
+    const durationSec = picked.durationMs / 1000
+    const bitrate = bitrateFor(chosen, durationSec)
+    reportClientEvent('video_compress_started', {
+      path: 'native', size: picked.size, quality: chosen, bitrate,
+      durationSec: Math.round(durationSec), height: picked.displayHeight,
+    })
+
+    try {
+      const res = await compressNativeVideo(picked.uri, {
+        height: QUALITY_LADDER[chosen].height,
+        bitrate,
+        onProgress: (percent) => { if (clipGenRef.current === gen) setSqueeze(percent) },
+      })
+      // Этот ролик уже не тот, что на экране: его сжатие и оборвали, чтобы начать новое.
+      if (clipGenRef.current !== gen) return
+      setSqueeze(null)
+
+      // Отмена — не сбой: человек либо выбирает другой ролик (и тогда состояние уже занято
+      // им), либо решил не ждать. Во втором случае отправлять есть что — оригинал.
+      if (res.cancelled) {
+        setClip({ uri: picked.uri, size: picked.size, originalSize: picked.size, compressed: false })
+        setVideoInfo({ saved: 0, reason: 'сжатие пропущено' })
+        return
+      }
+
+      setClip({
+        uri: res.uri, size: res.size, originalSize: res.originalSize, compressed: res.compressed,
+      })
+      setVideoInfo(res.compressed
+        ? { saved: res.originalSize - res.size }
+        : { saved: 0, reason: res.reason })
+      reportClientEvent('video_compress_done', {
+        path: 'native', durationSec: Math.round(durationSec),
+        fromBytes: res.originalSize, toBytes: res.size,
+        shrankTimes: Math.round((res.originalSize / Math.max(1, res.size)) * 10) / 10,
+        elapsedMs: res.elapsedMs, pausedMs: 0,
+      })
+    } catch (e: any) {
+      if (clipGenRef.current !== gen) return
+      setSqueeze(null)
+      setClip({ uri: picked.uri, size: picked.size, originalSize: picked.size, compressed: false })
+      setVideoInfo({ saved: 0, reason: 'сжать не удалось' })
+      reportClientEvent('video_compress_fallback', {
+        path: 'native', reason: String(e?.message ?? e), code: String(e?.code ?? ''),
+        size: picked.size, pausedMs: 0,
+      })
+    }
+  }
+
   // Повтор после сбоя идёт этим же путём: иначе он обходил бы проверки и снова гнал на сервер
   // файл, который тот заведомо не примет.
   const startUpload = () => {
     setError(null); setDone(false)
     if (!reps || Number(reps) < 0) { setError('Введите количество повторений'); return }
-    if (!video) { setError('К подходу нужно приложить видео'); return }
-    if (video.size > MAX_UPLOAD_BYTES) {
+    if (!hasAttachment) { setError('К подходу нужно приложить видео'); return }
+    if (attachedSize > MAX_UPLOAD_BYTES) {
       setError(
-        `Видео весит ${formatSize(video.size)}, а сервер принимает до ${formatSize(MAX_UPLOAD_BYTES)}. ` +
+        `Видео весит ${formatSize(attachedSize)}, а сервер принимает до ${formatSize(MAX_UPLOAD_BYTES)}. ` +
         'Снимите ролик покороче — на один подход обычно хватает минуты — или дайте сжатию доработать до конца.',
       )
       return
@@ -526,16 +766,16 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
     // укладывался. Дело не в лимите сервера, а в мобильной сети: nginx ждёт ответа 300
     // секунд, и полгигабайта в это окно не проходят ни при каком терпении.
     const compressed = !!videoInfo && videoInfo.saved > 0
-    if (!compressed && video.size > MAX_UNCOMPRESSED_BYTES) {
+    if (!compressed && attachedSize > MAX_UNCOMPRESSED_BYTES) {
       setError(
-        `Видео весит ${formatSize(video.size)}, и сжать его не удалось${videoInfo?.reason ? ` (${videoInfo.reason})` : ''}. ` +
+        `Видео весит ${formatSize(attachedSize)}, и сжать его не удалось${videoInfo?.reason ? ` (${videoInfo.reason})` : ''}. ` +
         'Такой файл с телефона почти наверняка оборвётся на середине. Снимите ролик покороче — ' +
         'на один подход обычно хватает минуты — или выберите его заново, чтобы сжатие отработало.',
       )
       reportClientEvent('workout_upload_blocked_uncompressed', {
-        sentBytes: video.size, originalBytes: originalSizeRef.current,
+        sentBytes: attachedSize, originalBytes: originalSizeRef.current,
         reason: videoInfo?.reason ?? 'сжатие не запускалось',
-        type: video.type,
+        type: video?.type ?? 'video/mp4',
       })
       return
     }
@@ -559,10 +799,15 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
   const skipCompression = () => {
     compressRef.current?.abort()
     compressRef.current = null
+    // В приложении сжатие идёт в нативном кодировщике, и оборвать его можно только оттуда.
+    // Ответ на прерванный вызов придёт с пометкой «отменено», и оригинал встанет на место
+    // сжатой копии — тем же путём, каким это делает браузерная ветка.
+    if (isNativeApp()) void cancelNativeCompress()
     setSqueeze(null)
     setVideoInfo({ saved: 0, reason: 'сжатие пропущено' })
     reportClientEvent('video_compress_skipped', {
-      size: video?.size ?? 0, type: video?.type ?? '', percent: squeeze ?? -1,
+      path: compressPath ?? 'none', size: attachedSize || originalSizeRef.current,
+      type: video?.type ?? '', percent: squeeze ?? -1,
     })
   }
 
@@ -577,9 +822,9 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
    * ним обычную кнопку отправки и жмёт её — в логах двенадцать нажатий подряд за минуту, все
    * с одинаковым отказом. Кнопка обещала действие, которого не было.
    */
-  const cannotSend = !!video && (
-    video.size > MAX_UPLOAD_BYTES ||
-    (video.size > MAX_UNCOMPRESSED_BYTES && !(videoInfo && videoInfo.saved > 0))
+  const cannotSend = hasAttachment && (
+    attachedSize > MAX_UPLOAD_BYTES ||
+    (attachedSize > MAX_UNCOMPRESSED_BYTES && !(videoInfo && videoInfo.saved > 0))
   )
 
   return (
@@ -638,13 +883,28 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
             Видео <span className="text-red-500">*</span>
           </label>
           <div className="flex flex-wrap items-center gap-3">
-            <button type="button" onClick={() => fileRef.current?.click()}
-                    className="h-10 px-4 text-sm font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition">
-              {video ? 'Заменить видео' : 'Выбрать видео'}
-            </button>
-            {video && squeeze === null && progress === null && (
+            {/* В приложении съёмка и галерея разведены по двум кнопкам: системный выбор
+                файла там ни при чём, ролик берёт нативная часть и в страницу не отдаёт. */}
+            {isNativeApp() ? (
+              <>
+                <button type="button" onClick={() => void pickWithApp('camera')}
+                        className="h-10 px-4 text-sm font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition">
+                  {hasAttachment ? 'Снять заново' : 'Снять видео'}
+                </button>
+                <button type="button" onClick={() => void pickWithApp('library')}
+                        className="h-10 px-4 text-sm font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition">
+                  Из галереи
+                </button>
+              </>
+            ) : (
+              <button type="button" onClick={() => fileRef.current?.click()}
+                      className="h-10 px-4 text-sm font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition">
+                {video ? 'Заменить видео' : 'Выбрать видео'}
+              </button>
+            )}
+            {hasAttachment && squeeze === null && progress === null && (
               <span className="text-xs text-neutral-500">
-                {formatSize(video.size)}
+                {formatSize(attachedSize)}
                 {videoInfo && videoInfo.saved > 0 && (
                   <span className="text-emerald-700">
                     {' '}· сжато, сэкономлено {formatSize(videoInfo.saved)}
@@ -666,7 +926,9 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
               И второй раз — когда сжатие не сработало, независимо от веса файла. Такому
               человеку телеграм нужен не как совет на будущее, а прямо сейчас: его браузер
               сжимать не умеет и не научится, а узнал он об этом только что. */}
-          {(!video || videoInfo?.reason) && <TelegramTip tone="calm" />}
+          {/* В приложении обходной путь не нужен: сжимает кодировщик телефона, и «мой
+              браузер не умеет» тут случиться не может. */}
+          {!isNativeApp() && (!hasAttachment || videoInfo?.reason) && <TelegramTip tone="calm" />}
         </div>
 
         {/* Длинный ролик: спрашиваем качество до кодирования. Для зарядки на четверть часа
@@ -699,7 +961,7 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
               {QUALITY_LADDER[quality].hint}. Получится примерно{' '}
               {formatSize(bitrateFor(quality, pending.durationSec) * pending.durationSec / 8)}.
             </p>
-            <button type="button" onClick={() => void runCompression(pending.file, quality)}
+            <button type="button" onClick={() => pending.start(quality)}
                     className="h-10 px-4 text-sm font-medium rounded-lg bg-amber-600 text-white hover:bg-amber-700 transition">
               Сжать видео
             </button>
@@ -709,15 +971,15 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
         {/* Пауза между шагами. Сжатие запускается выбором файла, а отправка — кнопкой, потому
             что до неё человек ещё вводит повторения. Без этой подсказки после сжатия непонятно,
             закончилось ли что-то вообще и не потерялось ли видео. */}
-        {video && squeeze === null && progress === null && !done && !pending && (
+        {hasAttachment && squeeze === null && progress === null && !done && !pending && (
           cannotSend ? (
             <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5">
               <p className="text-sm font-medium text-red-900">
                 {/* Про сжатие говорим прямо: «слишком большое» на файле, который в предел
                     сервера укладывается, звучит как придирка, и человек жмёт отправку снова. */}
-                {video.size > MAX_UPLOAD_BYTES
-                  ? `Это видео слишком большое — ${formatSize(video.size)} при пределе ${formatSize(MAX_UPLOAD_BYTES)}.`
-                  : `Видео весит ${formatSize(video.size)}, и сжать его не удалось${videoInfo?.reason ? ` — ${videoInfo.reason}` : ''}.`}
+                {attachedSize > MAX_UPLOAD_BYTES
+                  ? `Это видео слишком большое — ${formatSize(attachedSize)} при пределе ${formatSize(MAX_UPLOAD_BYTES)}.`
+                  : `Видео весит ${formatSize(attachedSize)}, и сжать его не удалось${videoInfo?.reason ? ` — ${videoInfo.reason}` : ''}.`}
               </p>
               <p className="mt-0.5 text-xs text-red-800">
                 Отправить его не получится. Снимите ролик покороче — на один подход обычно хватает
@@ -726,12 +988,12 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
               {/* Здесь человек уже в тупике, и совет «дайте сжатию доработать» ему мог не
                   помочь ни разу: на его телефоне оно до конца и не доходит. Обходной путь
                   нужен ровно в этой точке, а не только на входе. */}
-              <div className="mt-1.5"><TelegramTip tone="alarm" /></div>
+              {!isNativeApp() && <div className="mt-1.5"><TelegramTip tone="alarm" /></div>}
             </div>
           ) : (
             <div className="mt-3 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2.5">
               <p className="text-sm text-neutral-800">
-                Видео готово к отправке — {formatSize(video.size)}
+                Видео готово к отправке — {formatSize(attachedSize)}
                 {videoInfo && videoInfo.saved > 0 && `, сжали и сэкономили ${formatSize(videoInfo.saved)}`}
                 {videoInfo?.reason && (videoInfo.saved > 0
                   ? `, ${videoInfo.reason}`
@@ -756,11 +1018,12 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
               <div className="h-full rounded-full bg-emerald-600 transition-all" style={{ width: `${squeeze}%` }} />
             </div>
             <p className="text-xs text-emerald-800">
-              Пожалуйста, не закрывайте браузер и не уходите со страницы — обработка идёт прямо
-              на телефоне
-              {compressPath === 'realtime' && clipSec
-                ? ` и займёт около ${humanDuration(clipSec)}: столько же, сколько длится ролик`
-                : ' и обычно заметно быстрее, чем длится сам ролик'}.
+              {compressPath === 'native'
+                ? 'Видео сжимает сам телефон — это занимает секунды даже на длинном ролике. '
+                : 'Пожалуйста, не закрывайте браузер и не уходите со страницы — обработка идёт прямо на телефоне'}
+              {compressPath !== 'native' && (compressPath === 'realtime' && clipSec
+                ? ` и займёт около ${humanDuration(clipSec)}: столько же, сколько длится ролик. `
+                : ' и обычно заметно быстрее, чем длится сам ролик. ')}
               Сама она видео не отправит: когда закончится, нажмите «Отправить видео на сервер» —
               и пойдёт шаг 2.
             </p>
@@ -795,7 +1058,10 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
                   'на любом телефоне, и проверяет, что картинка на месте. Обычно это до минуты, но если ' +
                   'в ту же минуту отправляет кто-то ещё — ваш ролик подождёт очереди. Пожалуйста, ' +
                   'не закрывайте страницу и дождитесь подтверждения.'
-                : 'Пожалуйста, не закрывайте браузер до конца отправки.'}
+                : isNativeApp()
+                  ? 'Отправка идёт в приложении и продолжится, даже если свернуть его или ' +
+                    'погасить экран — ход виден в шторке уведомлений.'
+                  : 'Пожалуйста, не закрывайте браузер до конца отправки.'}
             </p>
           </div>
         )}
@@ -825,11 +1091,11 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
               : phase === 'processing' ? 'Сервер обрабатывает…'
               : busy ? 'Отправляю…'
               : done ? 'Записать следующий подход'
-              : video ? 'Отправить видео на сервер'
+              : hasAttachment ? 'Отправить видео на сервер'
               : 'Записать новый подход'}
           </button>
           {/* Повтор без пересъёмки: файл после неудачной отправки остаётся выбранным. */}
-          {error && video && !busy && (
+          {error && hasAttachment && !busy && (
             <button type="button" onClick={startUpload}
                     className="h-10 px-4 text-sm font-medium rounded-lg bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50 transition">
               Повторить отправку

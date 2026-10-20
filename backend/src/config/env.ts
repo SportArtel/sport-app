@@ -25,4 +25,13 @@ export const env = {
   TELEGRAM_BOT_USERNAME: optional('TELEGRAM_BOT_USERNAME', ''),
 
   FRONTEND_URL: optional('FRONTEND_URL', 'http://localhost:3000'),
+
+  /**
+   * Куда возвращать человека, если вход начался из android-приложения.
+   *
+   * Собственная схема, а не адрес сайта: по ней Chrome отдаёт управление обратно приложению,
+   * и для этого ничего не надо подтверждать на домене. Приложение подхватывает ссылку,
+   * обменивает разовый код на сессию — и дальше живёт как обычная страница.
+   */
+  APP_DEEP_LINK: optional('APP_DEEP_LINK', 'org.duckdns.sportapp://auth'),
 }

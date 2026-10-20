@@ -135,6 +135,64 @@ function parseTelegramData(data: Record<string, string>): {
 // State management (opaque nonce stored in signed cookie)
 // ---------------------------------------------------------------------------
 
+/**
+ * Вход, начатый приложением, помечается прямо в state.
+ *
+ * Метка едет к провайдеру и возвращается от него нетронутой — другого способа узнать в
+ * обработчике ответа, куда возвращать человека, у нас нет: ответ приходит из браузера, а
+ * начинали вход в приложении, и общей у них не будет даже cookie.
+ */
+const APP_STATE_PREFIX = 'app.'
+
+export function markStateForApp(state: string): string {
+  return APP_STATE_PREFIX + state
+}
+
+export function isAppState(state?: string): boolean {
+  return !!state?.startsWith(APP_STATE_PREFIX)
+}
+
+/**
+ * Сессия, ожидающая, когда приложение её заберёт.
+ *
+ * Вход заканчивается в браузере, а нужен он в приложении, и просто переслать токены ссылкой
+ * нельзя: ссылка осядет в истории браузера вместе с ключами от аккаунта. Поэтому наружу
+ * уходит разовый код, живущий две минуты, а токены остаются здесь и отдаются один раз — уже
+ * по запросу самого приложения.
+ *
+ * Хранится в памяти процесса намеренно. Запись живёт минуты, переживать перезапуск ей незачем:
+ * человек в этот момент стоит перед экраном и повторит вход, а таблица в базе ради двух минут
+ * означала бы миграцию, чистильщика и ещё одно место, где протекают ключи.
+ */
+type Handoff = {
+  accessToken: string
+  refreshTokenRaw: string
+  hint: string
+  expiresAt: number
+}
+
+const handoffs = new Map<string, Handoff>()
+const HANDOFF_TTL_MS = 2 * 60 * 1000
+
+export function createHandoff(data: Omit<Handoff, 'expiresAt'>): string {
+  // Заодно выметаем просроченные: отдельный таймер ради пары записей заводить не из чего,
+  // а вход — единственный момент, когда сюда вообще заглядывают.
+  const now = Date.now()
+  for (const [key, value] of handoffs) if (value.expiresAt <= now) handoffs.delete(key)
+
+  const code = crypto.randomBytes(32).toString('hex')
+  handoffs.set(code, { ...data, expiresAt: now + HANDOFF_TTL_MS })
+  return code
+}
+
+/** Отдаёт сессию и тут же забывает её: код одноразовый. */
+export function takeHandoff(code: string): Handoff | null {
+  const found = handoffs.get(code)
+  if (!found) return null
+  handoffs.delete(code)
+  return found.expiresAt > Date.now() ? found : null
+}
+
 export function generateState(): string {
   return crypto.randomBytes(16).toString('hex')
 }

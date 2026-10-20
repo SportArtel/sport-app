@@ -12,7 +12,7 @@ import * as svc from './auth.service.js'
 
 export async function oauthStart(
   this: FastifyInstance,
-  request: FastifyRequest<{ Params: { provider: string }; Querystring: { redirect_uri?: string; state?: string } }>,
+  request: FastifyRequest<{ Params: { provider: string }; Querystring: { redirect_uri?: string; state?: string; client?: string } }>,
   reply: FastifyReply,
 ) {
   const { provider } = request.params
@@ -21,7 +21,11 @@ export async function oauthStart(
     return Errors.INVALID_PROVIDER(reply)
   }
 
-  const state = svc.generateState()
+  // Вход из приложения помечаем прямо в state: обработчик ответа провайдера по этой метке
+  // поймёт, что возвращать человека надо в приложение, а не на страницу сайта.
+  const state = request.query.client === 'app'
+    ? svc.markStateForApp(svc.generateState())
+    : svc.generateState()
 
   // Store state in a short-lived signed cookie so we can verify on callback
   reply.setCookie(COOKIE_OAUTH_STATE, state, {
@@ -78,14 +82,25 @@ export async function googleCallback(
     const { user, accessToken, refreshTokenRaw, isNew, oauthName } =
       await svc.handleOAuthCallback(this, 'google', code)
 
+    // Вход из приложения заканчивается не здесь. Cookie с refresh-токеном сейчас попала бы
+    // в браузер, которым открывали вход, — а нужна она в приложении, и хранилища у них разные.
+    // Поэтому наружу уходит разовый код, а сессию заберёт само приложение (см. `authHandoff`).
+    if (svc.isAppState(state)) {
+      const code = svc.createHandoff({
+        accessToken, refreshTokenRaw, hint: isNew && oauthName ? oauthName : '',
+      })
+      return reply.redirect(`${env.APP_DEEP_LINK}?code=${code}`)
+    }
+
     svc.setRefreshCookie(this, reply, refreshTokenRaw)
 
     const params = new URLSearchParams({ token: accessToken })
     if (isNew && oauthName) params.set('hint', oauthName)
     return reply.redirect(`${env.FRONTEND_URL}/auth/callback?${params.toString()}`)
   } catch (err) {
-    if (err instanceof svc.UserDeletedError)   return reply.redirect(`${env.FRONTEND_URL}/auth?error=deleted`)
-    if (err instanceof svc.OAuthExchangeError) return reply.redirect(`${env.FRONTEND_URL}/auth?error=oauth`)
+    const back = svc.isAppState(state) ? env.APP_DEEP_LINK : `${env.FRONTEND_URL}/auth`
+    if (err instanceof svc.UserDeletedError)   return reply.redirect(`${back}?error=deleted`)
+    if (err instanceof svc.OAuthExchangeError) return reply.redirect(`${back}?error=oauth`)
     throw err
   }
 }
@@ -106,10 +121,18 @@ export async function telegramCallback(
   if (cookieState && state && cookieState !== state) {
     return reply.redirect(`${env.FRONTEND_URL}/auth?error=telegram`)
   }
+  const fromApp = svc.isAppState(state)
 
   try {
     const { user, accessToken, refreshTokenRaw, isNew, oauthName } =
       await svc.handleTelegramCallback(this, telegramData)
+
+    if (fromApp) {
+      const code = svc.createHandoff({
+        accessToken, refreshTokenRaw, hint: isNew && oauthName ? oauthName : '',
+      })
+      return reply.redirect(`${env.APP_DEEP_LINK}?code=${code}`)
+    }
 
     svc.setRefreshCookie(this, reply, refreshTokenRaw)
 
@@ -117,10 +140,40 @@ export async function telegramCallback(
     if (isNew && oauthName) params.set('hint', oauthName)
     return reply.redirect(`${env.FRONTEND_URL}/auth/callback?${params.toString()}`)
   } catch (err) {
-    if (err instanceof svc.UserDeletedError)   return reply.redirect(`${env.FRONTEND_URL}/auth?error=deleted`)
-    if (err instanceof svc.OAuthExchangeError) return reply.redirect(`${env.FRONTEND_URL}/auth?error=telegram`)
+    const back = fromApp ? env.APP_DEEP_LINK : `${env.FRONTEND_URL}/auth`
+    if (err instanceof svc.UserDeletedError)   return reply.redirect(`${back}?error=deleted`)
+    if (err instanceof svc.OAuthExchangeError) return reply.redirect(`${back}?error=telegram`)
     throw err
   }
+}
+
+// ---------------------------------------------------------------------------
+// GET /auth/handoff?code=
+// ---------------------------------------------------------------------------
+
+/**
+ * Забрать сессию, оставленную входом из приложения.
+ *
+ * Зовёт это не приложение напрямую, а его же WebView — и в этом весь смысл. Cookie с
+ * refresh-токеном ставится тому, кто сделал запрос, поэтому поставить её надо изнутри
+ * страницы: тогда дальше всё работает ровно как в браузере, без второго механизма
+ * обновления токена и без ключей, живущих в нативном хранилище.
+ *
+ * Код одноразовый и живёт две минуты. Не подошёл — человек просто входит заново.
+ */
+export async function authHandoff(
+  this: FastifyInstance,
+  request: FastifyRequest<{ Querystring: { code?: string } }>,
+  reply: FastifyReply,
+) {
+  const session = request.query.code ? svc.takeHandoff(request.query.code) : null
+  if (!session) return reply.redirect(`${env.FRONTEND_URL}/auth?error=oauth`)
+
+  svc.setRefreshCookie(this, reply, session.refreshTokenRaw)
+
+  const params = new URLSearchParams({ token: session.accessToken })
+  if (session.hint) params.set('hint', session.hint)
+  return reply.redirect(`${env.FRONTEND_URL}/auth/callback?${params.toString()}`)
 }
 
 // ---------------------------------------------------------------------------

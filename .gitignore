@@ -22,3 +22,14 @@ memory/
 
 # OS
 *Zone.Identifier
+# Android: пересобираемое. Сам проект android/ в репозитории нужен — в нём живёт
+# нативный плагин и настройки сборки, — а результаты сборки и путь к SDK у каждого свои.
+.gradle/
+AndroidApp/android/build/
+AndroidApp/android/app/build/
+AndroidApp/android/capacitor-cordova-android-plugins/build/
+AndroidApp/android/local.properties
+# Сюда Capacitor копирует собранный фронт: это дубликат FrontendServer/dist.
+AndroidApp/android/app/src/main/assets/public/
+AndroidApp/android/app/src/main/assets/capacitor.config.json
+AndroidApp/android/app/src/main/assets/capacitor.plugins.json

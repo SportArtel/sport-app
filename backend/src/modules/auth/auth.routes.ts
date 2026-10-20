@@ -12,6 +12,7 @@ import {
   googleCallback,
   telegramCallback,
   tokenRefresh,
+  authHandoff,
   logout,
   getMe,
 } from './auth.controller.js'
@@ -45,6 +46,15 @@ export default async function authRoutes(app: FastifyInstance) {
       querystring: TelegramCallbackQuerySchema,
     },
     handler: telegramCallback.bind(app),
+  })
+
+  // GET /auth/handoff?code=  — возврат сессии в приложение после входа в браузере
+  app.get(`${prefix}/handoff`, {
+    schema: {
+      tags:        ['auth'],
+      querystring: { type: 'object', properties: { code: { type: 'string' } } },
+    },
+    handler: authHandoff.bind(app),
   })
 
   // POST /auth/token/refresh
