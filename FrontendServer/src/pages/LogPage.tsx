@@ -4,6 +4,7 @@ import { useQuery } from 'react-query'
 import MainLayout from '@/components/layout/MainLayout'
 import { api } from '@/lib/api'
 import WorkoutDiary from '@/components/WorkoutDiary'
+import { useAndroidRelease } from '@/pages/AppPage'
 import type { Exercise, PaginatedResponse } from '@/types'
 
 /**
@@ -12,6 +13,10 @@ import type { Exercise, PaginatedResponse } from '@/types'
  */
 export default function LogPage() {
   const [exerciseId, setExerciseId] = useState<number | null>(null)
+  // Приложение — тот самый выход для тех, у кого видео из браузера не уходит. Показываем его
+  // только на Android и только когда APK уже выложен: ссылка в никуда хуже, чем никакой.
+  const android = /Android/i.test(navigator.userAgent)
+  const { data: release } = useAndroidRelease(android)
 
   const { data: exercises, isLoading } = useQuery<PaginatedResponse<Exercise>>(
     ['exercises', 'active'],
@@ -45,6 +50,18 @@ export default function LogPage() {
       <p className="text-sm text-neutral-600 mb-5">
         Каждый подход отдельно, со своим видео. В зачёт недели идёт лучший результат.
       </p>
+
+      {android && release && (
+        <Link
+          to="/app"
+          className="block mb-5 rounded-xl border border-primary-200 bg-primary-50 px-4 py-3 hover:bg-primary-50/70 transition"
+        >
+          <p className="text-sm font-medium text-primary-900">Есть приложение для Android</p>
+          <p className="mt-0.5 text-xs text-primary-900">
+            Видео сжимается телефоном за секунды и уходит в фоне — даже если свернуть приложение. Скачать →
+          </p>
+        </Link>
+      )}
 
       {items.length > 1 && (
         <div className="flex flex-wrap gap-2 mb-5">

@@ -16,6 +16,7 @@ import ClubsPage from '@/pages/ClubsPage'
 import ProofViewPage from '@/pages/ProofViewPage'
 import ProfilePage from '@/pages/ProfilePage'
 import UserPage from '@/pages/UserPage'
+import AppPage from '@/pages/AppPage'
 import AdminLayout from '@/pages/admin/AdminLayout'
 import AdminDashboardPage from '@/pages/admin/AdminDashboardPage'
 import AdminUsersPage from '@/pages/admin/AdminUsersPage'
@@ -85,6 +86,8 @@ export default function App() {
         {/* Public */}
         <Route path="/auth" element={<AuthPage />} />
         <Route path="/auth/callback" element={<AuthCallbackPage />} />
+        {/* Скачать приложение для Android — без входа: ссылку пересылают в чат. */}
+        <Route path="/app" element={<AppPage />} />
 
         {/* Auth required but onboarding not required */}
         <Route path="/onboarding" element={

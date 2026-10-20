@@ -190,6 +190,14 @@ export default function HelpPage() {
             </dd>
           </div>
           <div>
+            <dt className="font-medium text-neutral-900">Есть приложение для телефона?</dt>
+            <dd className="text-neutral-600">
+              Для Android — да: <Link to="/app" className="text-primary-600 hover:underline">скачать
+              и как установить</Link>. В нём видео сжимается телефоном и отправляется в фоне, даже
+              со свёрнутым приложением. Для iPhone приложения нет — подходы записываются здесь.
+            </dd>
+          </div>
+          <div>
             <dt className="font-medium text-neutral-900">Где старые турниры?</dt>
             <dd className="text-neutral-600">
               В <Link to="/tournaments" className="text-primary-600 hover:underline">архиве</Link> —
