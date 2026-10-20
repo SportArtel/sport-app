@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Проверочная сборка (staging) ходит и на локальный сервер по http (-Psportapp.siteUrl=http://10.0.2.2:3101). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

@@ -1,0 +1,12 @@
+# Пересобираемое и у каждого своё: результаты сборки, кеши Gradle и Kotlin, путь к SDK.
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+
+# Ключ подписи в репозиторий не кладётся никогда — см. README.
+*.jks
+*.keystore

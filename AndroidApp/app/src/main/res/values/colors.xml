@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Те же, что на сайте: neutral-50 — фон страницы, sky-600 — фирменный цвет. -->
+    <color name="background">#FAFAFA</color>
+    <color name="ic_launcher_background">#0284C7</color>
+</resources>

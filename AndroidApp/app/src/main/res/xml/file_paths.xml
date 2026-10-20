@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Сюда камера пишет снятый для подхода ролик (Uploads.capturesDir). -->
+<paths>
+    <files-path name="captures" path="captures/" />
+</paths>
