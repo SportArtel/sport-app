@@ -58,6 +58,12 @@ export function telegramCopyPlan(durationSec: number): { height: number; videoBp
   return step ? { height: step.height, videoBps: Math.min(videoBps, COPY_MAX_VIDEO_BPS) } : null
 }
 
+/**
+ * Превью к ролику: Telegram берёт его не больше 320 px по стороне и легче 200 КБ. Кадр такого
+ * размера весит пару десятков килобайт, так что предел по весу ему не грозит.
+ */
+const THUMB_MAX_SIDE = 320
+
 /** Загрузка ролика на полсотни мегабайт идёт не секунды; остальным вызовам хватает полуминуты. */
 const UPLOAD_TIMEOUT_MS = 5 * 60_000
 const CALL_TIMEOUT_MS   = 30_000
@@ -297,6 +303,10 @@ export async function publishSet(prisma: PrismaClient, setId: number): Promise<s
     if ('path' in video) {
       kind = 'video'
       form.append('caption', setCaption(set, handle, null))
+      // Превью к ролику, загруженному ботом, Telegram сам не делает: без него пост в группе —
+      // тёмный прямоугольник, пока видео не скачается. Кадр из середины, как у поста-кадра.
+      // Не вышло — ролик уходит и так: из-за превью пост не задерживаем.
+      const thumb = await extractFrame(path, (set.videoDurationSec ?? 0) / 2, THUMB_MAX_SIDE).catch(() => null)
       try {
         form.append('supports_streaming', 'true')
         if (set.videoDurationSec) form.append('duration', String(set.videoDurationSec))
@@ -305,12 +315,17 @@ export async function publishSet(prisma: PrismaClient, setId: number): Promise<s
           form.append('width', String(size.width))
           form.append('height', String(size.height))
         }
+        if (thumb) {
+          form.append('thumbnail', 'attach://thumb')
+          form.append('thumb', new Blob([await readFile(thumb)], { type: 'image/jpeg' }), 'thumb.jpg')
+        }
         form.append('video', new Blob([await readFile(video.path)], { type: 'video/mp4' }), fileName)
         message = await call<TgMessage>('sendVideo', form, UPLOAD_TIMEOUT_MS)
       } finally {
         if (video.temp) await unlink(video.path).catch(() => {})
+        if (thumb) await unlink(thumb).catch(() => {})
       }
-      outcome = `video${video.note}`
+      outcome = `video${video.note}${thumb ? '' : ' without a thumbnail'}`
     } else {
       kind = 'frame'
       form.append('caption', setCaption(set, handle, publicUrl(set.videoUrl)))

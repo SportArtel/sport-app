@@ -412,13 +412,19 @@ export async function encodeLightCopy(
   }
 }
 
-/** Один кадр ролика в JPEG — обложка там, где само видео приложить нельзя. Файл удаляет вызывающий. */
-export async function extractFrame(path: string, atSec: number): Promise<string> {
+/**
+ * Один кадр ролика в JPEG — обложка там, где само видео приложить нельзя, или превью к нему.
+ * `maxSide` уменьшает кадр по длинной стороне. Файл удаляет вызывающий.
+ */
+export async function extractFrame(path: string, atSec: number, maxSide?: number): Promise<string> {
   const framePath = join(UPLOADS_DIR, `tmp_${randomUUID()}.jpg`)
   // -ss до -i: перемотка по ключевым кадрам, без декодирования всего, что до нужной секунды.
   await execFileAsync('ffmpeg', [
     '-ss', String(Math.max(0, atSec)),
     '-i', path,
+    ...(maxSide
+      ? ['-vf', `scale='min(${maxSide},iw)':'min(${maxSide},ih)':force_original_aspect_ratio=decrease`]
+      : []),
     '-frames:v', '1',
     '-q:v', '3',
     '-y',
