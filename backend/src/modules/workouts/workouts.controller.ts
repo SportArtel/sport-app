@@ -10,7 +10,7 @@ import {
 import { dayLabel, earliestSetDay, weekEndsAt, weekKey, weekLabel, weekOpenForSets, weekRange } from '../../services/week.service.js'
 import { reconcileAwardsSince } from '../../services/weeklyAwards.service.js'
 import {
-  queuePostRemoval, queueSetEdit, queueSetPost, telegramChannelUrl, telegramEnabled,
+  queuePostRemoval, queuePostsRefresh, queueSetPost, telegramChannelUrl, telegramEnabled,
 } from '../../services/telegram.service.js'
 
 /**
@@ -271,6 +271,9 @@ export async function createMyWorkoutSet(this: FastifyInstance, request: Fastify
     if (!free) await settleAwardsAround(this, request, exerciseId, performedOn)
 
     if (postToTelegram) await queueSetPost(this.prisma, request.log, saved.id)
+    // Отметки уже выложенных подходов могли смениться: этот, например, забрал у одного из них
+    // «лучший за неделю».
+    await queuePostsRefresh(this.prisma, request.log, saved)
 
     return sendCreated(reply, { ...toDto(saved), week })
   } catch (err) {
@@ -319,6 +322,7 @@ export async function deleteMyWorkoutSet(this: FastifyInstance, request: Fastify
   await deleteSetFiles(set)
   await this.prisma.workoutSet.delete({ where: { id } })
   await queuePostRemoval(this.prisma, request.log, set)
+  await queuePostsRefresh(this.prisma, request.log, set)
 
   // Удалили подход закрытой недели — медали за неё (и за следующие, потому что изменился
   // уровень) пересчитываются. Тихо: человек удалял своё, отчёт о чужих медалях ему незачем,
@@ -393,8 +397,10 @@ export async function moveMyWorkoutSet(
     { workoutSetId: id, fromExerciseId: set.exerciseId, toExerciseId: exerciseId },
     'Workout set moved to another exercise',
   )
-  // Подпись в канале называет упражнение — после переноса она бы врала.
-  await queueSetEdit(this.prisma, request.log, id)
+  // Подпись в канале называет упражнение — после переноса она бы врала. Отметки меняются в
+  // обоих упражнениях: из одного подход ушёл, в другое пришёл.
+  await queuePostsRefresh(this.prisma, request.log, set)
+  await queuePostsRefresh(this.prisma, request.log, moved)
 
   // По очереди, а не разом: оба пересчёта пишут в награды, и параллельный прогон по двум
   // упражнениям одной недели незачем сводить в гонку ради доли секунды.
@@ -503,6 +509,7 @@ export async function adminDeleteWorkoutSet(
   })
   // Видео на сайте стёрто — в канале его тоже быть не должно.
   await queuePostRemoval(this.prisma, request.log, set)
+  await queuePostsRefresh(this.prisma, request.log, set)
 
   // Медали закрытых недель пересчитываются здесь же, а не остаются на совести администратора:
   // снятый подход меняет и таблицу той недели, и уровень, с которым человек входит в

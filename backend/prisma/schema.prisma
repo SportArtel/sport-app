@@ -266,6 +266,10 @@ model WorkoutSet {
   /// Остальные сообщения альбома, если фото несколько. Подпись живёт в первом
   /// (telegramMessageId), а удалять пост надо целиком.
   telegramAlbumIds  Int[]   @default([]) @map("telegram_album_ids")
+  /// Подпись поста такой, какой её отправили последней. Отметки в ней («лучший за неделю»,
+  /// рекорд) меняются вслед за другими подходами человека, и пересчитываются подписи всех его
+  /// постов, которые перемена могла задеть, — а правится пост, только если подпись стала другой.
+  telegramCaption   String? @map("telegram_caption") @db.Text
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
