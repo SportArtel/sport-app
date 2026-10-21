@@ -222,7 +222,12 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
   // «Разное»: упражнение и результат пишутся словами, числа и зачёта там нет.
   const free = measurement === 'FREE'
   const [reps, setReps] = useState('')
-  const [date, setDate] = useState(today())
+  // День подхода — сегодняшний, пока человек сам не выбрал другой. Не день, когда открыли
+  // страницу: вкладку на телефоне не закрывают сутками, и запомненная при открытии дата назавтра
+  // записывала подход вчерашним днём — в дневнике один день выходил двойным, а следующий пустым.
+  const [pickedDate, setPickedDate] = useState<string | null>(null)
+  const [currentDay, setCurrentDay] = useState(today())
+  const date = pickedDate ?? currentDay
   const [note, setNote] = useState('')
   const [freeName, setFreeName] = useState('')
   const [freeResult, setFreeResult] = useState('')
@@ -271,6 +276,17 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
   // поэтому держим в ссылке, а не в замыкании эффекта.
   const liveRef = useRef({ phase, progress, squeeze, size: 0 })
   liveRef.current = { phase, progress, squeeze, size: video?.size ?? photos.reduce((a, f) => a + f.size, 0) }
+
+  // Вкладку вернули на экран назавтра или она простояла открытой за полночь — в поле уже новый день.
+  useEffect(() => {
+    const refresh = () => setCurrentDay(today())
+    document.addEventListener('visibilitychange', refresh)
+    const timer = setInterval(refresh, 60_000)
+    return () => {
+      document.removeEventListener('visibilitychange', refresh)
+      clearInterval(timer)
+    }
+  }, [])
 
   // Миниатюры выбранных фото: видно, то ли выбрано, ещё до отправки.
   useEffect(() => {
@@ -324,7 +340,8 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
       } else {
         form.append('repetitions', reps)
       }
-      form.append('performedOn', date)
+      // Сегодняшний день берём в момент отправки: поле могло ещё не успеть обновиться.
+      form.append('performedOn', pickedDate ?? today())
       if (note.trim()) form.append('note', note.trim())
       // До видео: поля после файла сервер уже не прочтёт — он берёт их вместе с файлом.
       if (data?.telegramChannel) form.append('postToTelegram', postToTelegram ? '1' : '0')
@@ -405,6 +422,8 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
           hiddenMs: attempt.hiddenMs, hiddenCount: attempt.hiddenCount,
         })
         setReps(''); setNote(''); setFreeName(''); setFreeResult(''); setVideo(null); setError(null); setVideoInfo(null)
+        // Дата, как и галочка, — про один подход: следующий снова пишется сегодняшним днём.
+        setPickedDate(null)
         setDoneToTelegram(!!data?.telegramChannel && postToTelegram)
         setDonePhotos(photos.length)
         setPhotos([])
@@ -730,7 +749,8 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
             {/* Раньше подход можно было записать на любую прошедшую дату. Теперь прошлые недели
                 заморожены: открыта идущая и ещё сутки — прошлая. Календарь не предлагает дни,
                 которые сервер всё равно отклонит. */}
-            <input type="date" value={date} min={week?.openFrom} max={today()} onChange={(e) => setDate(e.target.value)}
+            <input type="date" value={date} min={week?.openFrom} max={currentDay}
+                   onChange={(e) => setPickedDate(e.target.value && e.target.value !== today() ? e.target.value : null)}
                    title="Записать можно за идущую неделю, а за прошлую — ещё сутки после её закрытия"
                    className="h-10 rounded-lg border border-neutral-200 px-3 text-sm" />
           </div>
@@ -1049,7 +1069,10 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
       {!free && days.length > 0 && totals && (
         <>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <StatTile label="Тренировок за полгода" value={String(totals.trainings)} sub={`подходов: ${totals.sets}`} />
+            {/* С какого дня, а не «за полгода»: окно дневника — полгода, но записей в нём бывает
+                меньше, и «71 тренировка за полгода» читалась как пропущенная половина дней. */}
+            <StatTile label="Тренировок" value={String(totals.trainings)}
+                      sub={`подходов: ${totals.sets}, с ${new Date(days[0].date).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}`} />
             <StatTile label="Лучший подход" value={totals.best !== null ? String(totals.best) : '—'} />
             <StatTile label={`Всего ${unitLabel(measurement, 'long')}`} value={totals.volume.toLocaleString('ru-RU')} />
             <StatTile
