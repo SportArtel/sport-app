@@ -51,6 +51,16 @@ object Palette {
     val Amber800 = Color(0xFF92400E)
     val Amber900 = Color(0xFF78350F)
 
+    // Синие и красные — команды «Прогресса», как на сайте.
+    val Blue500 = Color(0xFF3B82F6)
+    val Blue600 = Color(0xFF2563EB)
+    val Blue700 = Color(0xFF1D4ED8)
+    val Red500 = Color(0xFFEF4444)
+
+    // Отметки ленты: «лучший за неделю» и «новый личный рекорд».
+    val Amber100 = Color(0xFFFEF3C7)
+    val Emerald100 = Color(0xFFD1FAE5)
+
     val Red50 = Color(0xFFFEF2F2)
     val Red200 = Color(0xFFFECACA)
     val Red300 = Color(0xFFFCA5A5)

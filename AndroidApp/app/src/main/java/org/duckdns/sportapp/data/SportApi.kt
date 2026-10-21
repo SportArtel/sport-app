@@ -7,6 +7,7 @@ import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.PATCH
 import retrofit2.http.POST
+import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
 import java.io.IOException
@@ -27,6 +28,29 @@ interface SportApi {
 
     @DELETE("me/workouts/{id}")
     suspend fun deleteSet(@Path("id") id: Int): Response<Unit>
+
+    /** Курсор — id последнего подхода страницы: подходы за один день по времени неразличимы. */
+    @GET("feed")
+    suspend fun feed(@Query("cursor") cursor: String? = null, @Query("limit") limit: Int = 20): FeedPage
+
+    @PUT("sets/{id}/reaction")
+    suspend fun react(@Path("id") setId: Int, @Body body: ReactionRequest): ReactionSummary
+
+    @GET("sets/{id}/comments")
+    suspend fun comments(@Path("id") setId: Int): CommentPage
+
+    @POST("sets/{id}/comments")
+    suspend fun addComment(@Path("id") setId: Int, @Body body: CommentRequest): SetComment
+
+    @DELETE("comments/{id}")
+    suspend fun deleteComment(@Path("id") id: Int): Response<Unit>
+
+    @POST("sets/{id}/report")
+    suspend fun report(@Path("id") setId: Int, @Body body: ReportRequest): Response<Unit>
+
+    /** offset — недели от текущей: -1 — прошлая. Дальше текущей сервер не пускает. */
+    @GET("stats/weekly")
+    suspend fun weekly(@Query("exerciseId") exerciseId: Int, @Query("offset") offset: Int = 0): WeeklyStandings
 
     @POST("auth/logout")
     suspend fun logout(@Body body: RefreshRequest): Response<Unit>

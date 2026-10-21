@@ -132,8 +132,9 @@ export default function AppPage() {
 
         <div className="mt-4 rounded-xl border border-neutral-200 bg-white shadow-sm p-5 sm:p-6 space-y-3 text-sm text-neutral-600">
           <p>
-            <span className="font-medium text-neutral-900">Что в приложении.</span> Запись подходов с видео
-            и ваш дневник. Лента, неделя, клубы и статистика — здесь, на сайте.
+            <span className="font-medium text-neutral-900">Что в приложении.</span> Запись подходов с видео,
+            ваш дневник, лента с реакциями и комментариями и таблица недели. Клубы, статистика и разбор
+            недели — здесь, на сайте.
           </p>
           <p>
             <span className="font-medium text-neutral-900">Обновления.</span> Когда выйдет новая версия,

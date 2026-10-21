@@ -9,6 +9,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -77,6 +78,13 @@ class AppContainer(val app: SportApp) {
     val uploadQueue = UploadQueue(app)
     val uploads = Uploads(app, uploadQueue)
 
+    /**
+     * Подход удалён. Удаляют его на одном экране, а виден он ещё и в ленте, дневнике и таблице
+     * недели — они перечитывают себя по этому сигналу, иначе удалённое стояло бы там до
+     * обновления руками.
+     */
+    val setRemoved = MutableSharedFlow<RemovedSet>(extraBufferCapacity = 8)
+
     fun start() {
         auth.onUser = { clientLog.userId = it?.id }
         scope.launch { auth.restore() }
@@ -99,6 +107,8 @@ class AppContainer(val app: SportApp) {
         url.startsWith("/") -> siteUrl + url
         else -> url
     }
+
+    data class RemovedSet(val setId: Int, val exerciseId: Int)
 
     private fun retrofit(client: OkHttpClient): Retrofit = Retrofit.Builder()
         .baseUrl(apiBase)

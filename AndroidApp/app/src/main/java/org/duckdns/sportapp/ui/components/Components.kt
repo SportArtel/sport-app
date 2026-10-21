@@ -51,13 +51,14 @@ import org.duckdns.sportapp.ui.theme.Palette
 fun AppCard(
     modifier: Modifier = Modifier,
     padding: PaddingValues = PaddingValues(16.dp),
+    borderColor: Color = Palette.Neutral200,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
         color = Color.White,
-        border = BorderStroke(1.dp, Palette.Neutral200),
+        border = BorderStroke(1.dp, borderColor),
         shadowElevation = 1.dp,
     ) {
         Column(Modifier.padding(padding), content = content)

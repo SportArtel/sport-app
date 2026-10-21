@@ -2,6 +2,7 @@ package org.duckdns.sportapp.ui
 
 import org.duckdns.sportapp.data.Measurement
 import org.duckdns.sportapp.data.WorkoutSet
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -76,6 +77,64 @@ object Format {
         return if (days > 0) "осталось $days дн. ${hours % 24} ч." else "осталось $hours ч."
     }
 
+    /**
+     * Сколько прошло: «только что», «5 мин. назад», «вчера», «20 окт.» — как в ленте сайта.
+     * `compact` — для комментариев: там без «назад», а старше суток — сразу дата.
+     */
+    fun ago(iso: String, compact: Boolean = false, now: Instant = Instant.now()): String {
+        val at = runCatching { Instant.parse(iso) }.getOrNull() ?: return ""
+        val minutes = Duration.between(at, now).toMinutes().coerceAtLeast(0)
+        val hours = minutes / 60
+        val days = hours / 24
+        val tail = if (compact) "" else " назад"
+        return when {
+            minutes < 1 -> "только что"
+            minutes < 60 -> "$minutes мин.$tail"
+            hours < 24 -> "$hours ч.$tail"
+            !compact && days == 1L -> "вчера"
+            !compact && days < 7 -> "$days дн. назад"
+            else -> shortDay(at.atZone(ZoneId.systemDefault()).toLocalDate())
+        }
+    }
+
+    /** День тренировки в карточке ленты: «сегодня», «вчера», «18 октября». */
+    fun feedDay(iso: String): String {
+        val date = runCatching { LocalDate.parse(iso) }.getOrNull() ?: return iso
+        val today = todayUtc()
+        return when (date) {
+            today -> "сегодня"
+            today.minusDays(1) -> "вчера"
+            else -> "${date.dayOfMonth} ${monthsGenitive[date.monthValue - 1]}"
+        }
+    }
+
+    /** Число, как его пишет сайт: целое — без дробной части, иначе до сотых, через точку. */
+    fun number(x: Double): String {
+        val text = String.format(Locale.ROOT, "%.2f", x).trimEnd('0').trimEnd('.')
+        return if (text == "-0") "0" else text
+    }
+
+    /** Прирост со знаком: «+3», «-0.5», «0». */
+    fun signed(x: Double): String = if (x > 0) "+${number(x)}" else number(x)
+
+    /** Ровно две цифры после точки — как в таблице недели на сайте: «+1.50», «12.00». */
+    fun fixed2(x: Double, sign: Boolean = false): String {
+        val text = String.format(Locale.ROOT, "%.2f", x)
+        return if (sign && x > 0) "+$text" else text
+    }
+
+    /** Счёт команды: целое — как есть, дробное — с двумя знаками («2», «+1.50»). */
+    fun score(x: Double): String {
+        val text = if (x == Math.rint(x)) x.toLong().toString() else fixed2(x)
+        return if (x > 0) "+$text" else text
+    }
+
+    /** Длина ролика: «0:45», «2:05». */
+    fun duration(seconds: Double): String {
+        val s = seconds.toInt().coerceAtLeast(0)
+        return "${s / 60}:${(s % 60).toString().padStart(2, '0')}"
+    }
+
     fun unit(measurement: Measurement, long: Boolean = false): String = when (measurement) {
         Measurement.FREE -> ""
         Measurement.MINUTES -> if (long) "минут" else "мин."
@@ -83,7 +142,10 @@ object Format {
     }
 
     /** «планка — 3 подхода по 20». */
-    fun freeResult(set: WorkoutSet): String = listOfNotNull(set.freeName, set.freeResult?.takeIf { it.isNotBlank() }).joinToString(" — ")
+    fun freeResult(set: WorkoutSet): String = freeResult(set.freeName, set.freeResult)
+
+    fun freeResult(name: String?, result: String?): String =
+        listOfNotNull(name, result?.takeIf { it.isNotBlank() }).joinToString(" — ")
 
     /** «3 подхода», «1 подход», «5 подходов». */
     fun sets(n: Int): String = "$n ${plural(n, "подход", "подхода", "подходов")}"

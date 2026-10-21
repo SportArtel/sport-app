@@ -53,10 +53,10 @@ fun VideoDialog(url: String, onClose: () -> Unit) {
     }
 }
 
-/** Фото подхода из «Разного» — листаются, как альбом в телеграме. */
+/** Фото подхода из «Разного» — листаются, как альбом в телеграме. `start` — то, на которое нажали. */
 @Composable
-fun PhotosDialog(urls: List<String>, onClose: () -> Unit) {
-    val pager = rememberPagerState { urls.size }
+fun PhotosDialog(urls: List<String>, onClose: () -> Unit, start: Int = 0) {
+    val pager = rememberPagerState(initialPage = start.coerceIn(0, (urls.size - 1).coerceAtLeast(0))) { urls.size }
     FullScreen(onClose) {
         HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
             AsyncImage(model = urls[page], contentDescription = "фото ${page + 1}", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())

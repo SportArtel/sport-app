@@ -4,6 +4,7 @@ import org.duckdns.sportapp.data.AndroidRelease
 import org.duckdns.sportapp.data.AppJson
 import org.duckdns.sportapp.data.Measurement
 import org.duckdns.sportapp.data.Pkce
+import org.duckdns.sportapp.data.Reaction
 import org.duckdns.sportapp.data.ReleaseChecker
 import org.duckdns.sportapp.data.WorkoutLog
 import org.duckdns.sportapp.ui.Format
@@ -69,6 +70,46 @@ class FormatTest {
     }
 
     @Test
+    fun feedTimesReadLikeSite() {
+        val now = java.time.Instant.parse("2026-10-21T12:00:00Z")
+        assertEquals("только что", Format.ago("2026-10-21T11:59:40.000Z", now = now))
+        assertEquals("5 мин. назад", Format.ago("2026-10-21T11:55:00.000Z", now = now))
+        assertEquals("3 ч. назад", Format.ago("2026-10-21T09:00:00Z", now = now))
+        assertEquals("вчера", Format.ago("2026-10-20T10:00:00Z", now = now))
+        assertEquals("4 дн. назад", Format.ago("2026-10-17T10:00:00Z", now = now))
+        // В комментариях — без «назад», а старше суток — сразу дата.
+        assertEquals("5 мин.", Format.ago("2026-10-21T11:55:00Z", compact = true, now = now))
+        assertTrue(Format.ago("2026-10-20T10:00:00Z", compact = true, now = now).endsWith("окт."))
+        assertEquals("", Format.ago("не время", now = now))
+
+        assertEquals("сегодня", Format.feedDay(Format.todayUtc().toString()))
+        assertEquals("вчера", Format.feedDay(Format.todayUtc().minusDays(1).toString()))
+        assertEquals("5 октября", Format.feedDay("2025-10-05"))
+    }
+
+    @Test
+    fun numbersReadLikeSite() {
+        // Отметка в ленте — как число в JS: «+3 к уровню 15», «-0.5 к уровню 12.33».
+        assertEquals("+3", Format.signed(3.0))
+        assertEquals("-0.5", Format.signed(-0.5))
+        assertEquals("0", Format.signed(0.0))
+        assertEquals("12.33", Format.number(12.33))
+        assertEquals("0", Format.number(-0.001))
+        // Таблица недели — всегда две цифры после точки.
+        assertEquals("+1.50", Format.fixed2(1.5, sign = true))
+        assertEquals("-0.25", Format.fixed2(-0.25, sign = true))
+        assertEquals("12.00", Format.fixed2(12.0))
+        // Табло команд — целое как есть, дробное с двумя знаками.
+        assertEquals("+2", Format.score(2.0))
+        assertEquals("+1.50", Format.score(1.5))
+        assertEquals("-0.33", Format.score(-0.33))
+        assertEquals("0", Format.score(0.0))
+
+        assertEquals("0:45", Format.duration(45.0))
+        assertEquals("2:05", Format.duration(125.4))
+    }
+
+    @Test
     fun pendingSetResultReadsLikeDiary() {
         fun set(m: Measurement, reps: Int? = null, name: String? = null, result: String? = null) = PendingSet(
             id = "x", exerciseId = 1, exerciseName = "Подтягивания", measurement = m, performedOn = "2026-10-20",
@@ -79,6 +120,37 @@ class FormatTest {
         assertEquals("20 мин.", set(Measurement.MINUTES, reps = 20).result)
         assertEquals("планка — 3 подхода по 20", set(Measurement.FREE, name = "планка", result = "3 подхода по 20").result)
         assertEquals("планка", set(Measurement.FREE, name = "планка", result = " ").result)
+    }
+}
+
+class ReactionTest {
+    private val item = AppJson.decodeFromString(
+        org.duckdns.sportapp.data.FeedItem.serializer(),
+        """{"id":1,"user":{"id":2},"exercise":{"id":3},"likes":3,"weak":1,"myReaction":null}""",
+    )
+
+    /** До ответа сервера счётчики меняются так же, как он их пересчитает (social.controller.ts). */
+    @Test
+    fun optimisticReactionMatchesServer() {
+        val liked = item.withReaction(Reaction.LIKE)
+        assertEquals(4 to 1, liked.likes to liked.weak)
+        assertEquals(Reaction.LIKE, liked.myReaction)
+
+        // Передумал: «хорошо» снимается, «слабовато» ставится.
+        val weak = liked.withReaction(Reaction.WEAK)
+        assertEquals(3 to 2, weak.likes to weak.weak)
+
+        // Повторное нажатие снимает реакцию.
+        val none = weak.withReaction(null)
+        assertEquals(3 to 1, none.likes to none.weak)
+        assertNull(none.myReaction)
+    }
+
+    @Test
+    fun countersNeverGoNegative() {
+        // Лента могла устареть: своя реакция есть, а счётчик уже ноль.
+        val stale = item.copy(likes = 0, myReaction = Reaction.LIKE)
+        assertEquals(0, stale.withReaction(null).likes)
     }
 }
 
@@ -118,6 +190,67 @@ class ApiCompatibilityTest {
         assertEquals(31, log.days.single().sets.single().id)
         assertEquals("2026-10-19", log.currentWeek.openFrom)
         assertNull(log.telegramChannel)
+    }
+
+    /** Ответ `GET /feed` в том виде, в каком его отдаёт сервер (feed.controller.ts). */
+    @Test
+    fun parsesFeedResponse() {
+        val json = """
+            {"items":[
+              {"id":42,"createdAt":"2026-10-21T08:15:00.000Z","performedOn":"2026-10-21",
+               "user":{"id":7,"displayName":"Алексей","avatarUrl":null},
+               "exercise":{"id":2,"name":"Подтягивания","measurement":"REPS"},
+               "repetitions":18,"note":"после бега","freeName":null,"freeResult":null,"mediaKind":"video","photoUrls":[],
+               "videoUrl":"/uploads/videos/42_a.mp4","videoExpired":false,"videoDurationSec":45,
+               "week":{"key":"2026-W43","label":"19–25 октября"},"weekBest":true,"record":"new","gain":2.67,"level":15.33,
+               "likes":3,"weak":0,"myReaction":"LIKE","comments":2,"isMine":false,"editable":false,"setsThatDay":2,"brandNew":true},
+              {"id":41,"createdAt":"2026-10-20T19:00:00.000Z","performedOn":"2026-10-20",
+               "user":{"id":3,"displayName":"Мария","avatarUrl":"/uploads/avatars/3.png"},
+               "exercise":{"id":9,"name":"Разное","measurement":"FREE"},
+               "repetitions":0,"note":null,"freeName":"планка","freeResult":"3 по 1 минуте","mediaKind":"photo",
+               "photoUrls":["/uploads/videos/41_a.jpg","/uploads/videos/41_b.jpg"],"videoUrl":"/uploads/videos/41_a.jpg",
+               "videoExpired":false,"videoDurationSec":null,"week":{"key":"2026-W43","label":"19–25 октября"},
+               "weekBest":false,"record":null,"gain":null,"level":null,
+               "likes":0,"weak":1,"myReaction":"FIRE","comments":0,"isMine":true,"editable":true,"setsThatDay":1}
+            ],"page":{"limit":20,"nextCursor":"41"}}
+        """.trimIndent()
+        val page = AppJson.decodeFromString(org.duckdns.sportapp.data.FeedPage.serializer(), json)
+        assertEquals("41", page.page.nextCursor)
+        val (video, photos) = page.items
+        assertEquals(45.0, video.videoDurationSec!!, 0.0)
+        assertEquals(2.67, video.gain!!, 0.0)
+        assertEquals(Reaction.LIKE, video.myReaction)
+        assertEquals("new", video.record)
+        assertEquals(Measurement.FREE, photos.exercise.measurement)
+        assertEquals(2, photos.photoUrls.size)
+        // Реакцию, которой приложение не знает, оно не показывает, а не падает на всей ленте.
+        assertNull(photos.myReaction)
+    }
+
+    /** Ответ `GET /stats/weekly` (weeklyStandings.service.ts) — с полями, которые приложение не читает. */
+    @Test
+    fun parsesWeeklyStandings() {
+        val json = """
+            {"exercise":{"id":2,"name":"Подтягивания","measurement":"REPS"},
+             "week":{"key":"2026-W43","label":"19–25 октября","from":"2026-10-19","to":"2026-10-25",
+                     "endsAt":"2026-10-25T23:59:59.999Z","isCurrent":true},
+             "absolute":[{"userId":7,"displayName":"Алексей","avatarUrl":null,"best":18,"sets":4,"volume":60,"level":15.33,
+                          "levelAfter":16.2,"gain":2.67,"weeksCounted":3,"team":0,"videoUrl":"/uploads/videos/42_a.mp4"}],
+             "progress":[{"userId":7,"displayName":"Алексей","avatarUrl":null,"best":18,"sets":4,"volume":60,"level":15.33,
+                          "levelAfter":16.2,"gain":2.67,"weeksCounted":3,"team":0,"videoUrl":null}],
+             "teams":[{"team":0,"name":"Синие","members":3,"total":50,"avgGain":1.5},
+                      {"team":1,"name":"Красные","members":3,"total":47,"avgGain":-0.25}],
+             "minTeamParticipants":4,
+             "assignment":[{"userId":7,"displayName":"Алексей","level":15.33,"sumBefore":[0,0],"countBefore":[0,0],"team":0,"reason":"count"}],
+             "clubs":[]}
+        """.trimIndent()
+        val s = AppJson.decodeFromString(org.duckdns.sportapp.data.WeeklyStandings.serializer(), json)
+        assertTrue(s.week.isCurrent)
+        assertEquals(18, s.absolute.single().best)
+        assertEquals(2.67, s.progress.single().gain, 0.0)
+        assertEquals(0, s.progress.single().team)
+        assertEquals(-0.25, s.teams[1].avgGain, 0.0)
+        assertEquals(4, s.minTeamParticipants)
     }
 
     @Test

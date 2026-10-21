@@ -97,6 +97,8 @@ class DiaryViewModel(private val container: AppContainer, private val exerciseId
         load()
         // Подход доехал — его место теперь в дневнике, а не в списке отправок.
         viewModelScope.launch { container.uploads.completed.filter { it == exerciseId }.collect { load() } }
+        // Удалили здесь или в ленте — дневник перечитывается в обоих случаях.
+        viewModelScope.launch { container.setRemoved.filter { it.exerciseId == exerciseId }.collect { load() } }
     }
 
     fun load() {
@@ -131,7 +133,7 @@ class DiaryViewModel(private val container: AppContainer, private val exerciseId
                 val response = container.api.deleteSet(set.id)
                 if (!response.isSuccessful) throw HttpException(response)
                 messages.value = "Подход удалён вместе с видео"
-                load()
+                container.setRemoved.emit(AppContainer.RemovedSet(set.id, exerciseId))
             } catch (e: Exception) {
                 messages.value = e.humanMessage("Не получилось удалить подход")
             }

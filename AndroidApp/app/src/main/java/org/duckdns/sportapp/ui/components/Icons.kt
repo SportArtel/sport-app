@@ -35,6 +35,10 @@ object AppIcons {
     val Play by lazy {
         outline("M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.347a1.125 1.125 0 0 1 0 1.972l-11.54 6.347a1.125 1.125 0 0 1-1.667-.986V5.653Z")
     }
+    val ListBullet by lazy {
+        outline("M8.25 6.75h12M8.25 12h12M8.25 17.25h12M3.75 6.75h.007v.008H3.75V6.75Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0ZM3.75 12h.007v.008H3.75V12Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm-.375 5.25h.007v.008H3.75v-.008Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z")
+    }
+    val PaperAirplane by lazy { outline("M6 12 3.269 3.125A59.769 59.769 0 0 1 21.485 12 59.768 59.768 0 0 1 3.27 20.875L5.999 12Zm0 0h7.5") }
     val ArrowLeft by lazy { outline("M10.5 19.5 3 12m0 0 7.5-7.5M3 12h18") }
     val Check by lazy { outline("m4.5 12.75 6 6 9-13.5", strokeWidth = 2f) }
     val ChevronRight by lazy { outline("m8.25 4.5 7.5 7.5-7.5 7.5") }
