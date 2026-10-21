@@ -64,8 +64,13 @@ export async function listFeed(this: FastifyInstance, request: FastifyRequest<{ 
   // нельзя вычислить по одной странице: тянем все подходы затронутых недель.
   const userIds     = [...new Set(page.map((r) => r.userId))]
   const exerciseIds = [...new Set(page.map((r) => r.exerciseId))]
-  const oldest = page[page.length - 1].performedOn
-  const newest = page[0].performedOn
+  // Границы — по дням тренировок, а не по первой и последней карточке: страница идёт в порядке
+  // записи, а прошлую неделю можно дописать ещё сутки после закрытия. Подход за воскресенье,
+  // записанный в понедельник, встаёт первым — и по нему диапазон обрывался на прошлой неделе,
+  // а у свежих подходов пропадали «лучший за неделю», рекорд и прирост.
+  const days   = page.map((r) => r.performedOn.getTime())
+  const oldest = new Date(Math.min(...days))
+  const newest = new Date(Math.max(...days))
 
   const neighbours = await this.prisma.workoutSet.findMany({
     where: {
