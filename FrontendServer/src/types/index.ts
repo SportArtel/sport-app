@@ -26,6 +26,11 @@ export interface UserProfile {
   age: number | null
   /** Ник в Telegram без «@» — им подписываются видео человека в телеграм-канале. */
   telegramUsername: string | null
+  /**
+   * Пишет ли бот группы человеку о реакциях и комментариях под постами его подходов, и ссылка,
+   * чтобы его подключить. null — публикация в Telegram выключена.
+   */
+  telegramNotify: { connected: boolean; connectUrl: string | null } | null
   rating: number
   createdAt: string
 }

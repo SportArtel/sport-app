@@ -12,6 +12,7 @@ import {
   type VideoQuality,
 } from '@/lib/videoCompress'
 import { reportClientEvent } from '@/lib/clientLog'
+import { useAuth } from '@/context/AuthContext'
 
 const today = () => new Date().toISOString().slice(0, 10)
 
@@ -218,6 +219,11 @@ function FreeSetsList({ days, onDelete }: { days: WorkoutDay[]; onDelete: (setId
  */
 export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: { exerciseId: number; exerciseName: string; measurement?: Measurement }) {
   const qc = useQueryClient()
+  const { user } = useAuth()
+  // Бот не подключён — о реакциях под постом человек не узнает. Сказать об этом уместнее всего,
+  // когда пост только что ушёл.
+  const notify = user?.telegramNotify
+  const connectBotUrl = notify && !notify.connected ? notify.connectUrl : null
   const fileRef = useRef<HTMLInputElement>(null)
   // «Разное»: упражнение и результат пишутся словами, числа и зачёта там нет.
   const free = measurement === 'FREE'
@@ -1005,6 +1011,15 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
                 ? 'Подход записан — он уже в вашем дневнике, появится в ленте и через минуту-другую в телеграм-канале.'
                 : 'Подход записан — он уже в вашем дневнике и появится в ленте.'}
             </p>
+            {doneToTelegram && connectBotUrl && (
+              <p className="mt-1.5 text-xs text-emerald-800">
+                Хотите узнавать о реакциях и комментариях под постом?{' '}
+                <a href={connectBotUrl} target="_blank" rel="noreferrer" className="font-medium underline underline-offset-2">
+                  Подключите бота
+                </a>{' '}
+                — он будет писать вам в Telegram.
+              </p>
+            )}
           </div>
         )}
 

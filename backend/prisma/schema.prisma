@@ -100,6 +100,10 @@ model User {
   /// Вошедшим через Telegram он приходит при входе; остальным его вписывают в профиле — сами
   /// или через администратора.
   telegramUsername String?    @map("telegram_username") @db.VarChar(32)
+  /// Личный чат человека с ботом группы: туда бот пишет о реакциях и комментариях под
+  /// постами его подходов. Пусто — бота не подключали или остановили. Первым бот написать
+  /// не может, поэтому чат появляется, только когда человек сам запустил бота.
+  telegramNotifyChatId String? @map("telegram_notify_chat_id") @db.VarChar(64)
   city             String?    @map("city") @db.VarChar(128)
   age              Int?       @map("age")
   rating           Int?

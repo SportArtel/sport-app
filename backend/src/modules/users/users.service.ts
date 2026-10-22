@@ -5,6 +5,7 @@ import { mkdir, unlink } from 'fs/promises'
 import { join, extname } from 'path'
 import { pipeline } from 'stream/promises'
 import { createWriteStream } from 'fs'
+import { telegramNotifyStatus } from '../../services/telegramFeedback.service.js'
 import * as repo from './users.repo.js'
 import type { UserRow } from './users.repo.js'
 
@@ -32,6 +33,7 @@ export function toOwnProfileDto(user: UserRow, role: string, rating: number) {
     city:        user.city,
     age:         user.age,
     telegramUsername: user.telegramUsername,
+    telegramNotify:   telegramNotifyStatus(user),
     rating,
     createdAt:   user.createdAt.toISOString(),
   }

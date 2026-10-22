@@ -24,6 +24,15 @@ export const UserProfileResponseSchema = {
     city:        { type: ['string', 'null'] },
     age:         { type: ['number', 'null'] },
     telegramUsername: { type: ['string', 'null'] },
+    // Пишет ли бот группы человеку о реакциях и комментариях под его постами. null —
+    // публикация в Telegram выключена.
+    telegramNotify: {
+      type: ['object', 'null'],
+      properties: {
+        connected:  { type: 'boolean' },
+        connectUrl: { type: ['string', 'null'] },
+      },
+    },
     rating:      { type: ['number', 'null'] },
     createdAt:   { type: 'string' },
   },

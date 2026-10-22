@@ -101,7 +101,7 @@ export class TelegramError extends Error {
 
 type TgMessage = { message_id: number; chat: { id: number } }
 
-async function call<T>(method: string, body: FormData | Record<string, unknown>, timeoutMs = CALL_TIMEOUT_MS): Promise<T> {
+export async function call<T>(method: string, body: FormData | Record<string, unknown>, timeoutMs = CALL_TIMEOUT_MS): Promise<T> {
   let res: Response
   try {
     res = await fetch(`${API}/bot${env.TELEGRAM_CHANNEL_BOT_TOKEN}/${method}`, {
@@ -157,12 +157,12 @@ function plural(n: number, one: string, few: string, many: string): string {
   return many
 }
 
-const escapeHtml = (s: string) =>
+export const escapeHtml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
 const utcDay = (d: Date) => d.toISOString().slice(0, 10)
 
-const publicUrl = (path: string) => `${env.FRONTEND_URL.replace(/\/+$/, '')}${path}`
+export const publicUrl = (path: string) => `${env.FRONTEND_URL.replace(/\/+$/, '')}${path}`
 
 /** «18 повторений», «5 минут». */
 function amount(n: number, measurement: string): string {
@@ -178,7 +178,7 @@ function userLink(userId: number, fullName: string): string {
 }
 
 /** «Подтягивания — 18 повторений»; у «Разного» — «Разное: планка — 3 подхода по 20». */
-function resultLine(set: SetForPost): string {
+export function resultLine(set: Pick<SetForPost, 'exercise' | 'repetitions' | 'freeName' | 'freeResult'>): string {
   const exercise = escapeHtml(set.exercise.name)
   if (set.exercise.measurement === 'FREE') {
     const what = escapeHtml(set.freeName ?? '')

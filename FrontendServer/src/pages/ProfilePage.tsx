@@ -1,9 +1,9 @@
-import { useState, useRef } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useMutation } from 'react-query'
 import MainLayout from '@/components/layout/MainLayout'
 import AwardsSummary, { countAwards } from '@/components/AwardsSummary'
-import { PencilIcon, CameraIcon } from '@/components/ui/Icons'
+import { PencilIcon, CameraIcon, TelegramIcon } from '@/components/ui/Icons'
 import { api, setAccessToken } from '@/lib/api'
 import { useAuth } from '@/context/AuthContext'
 import type { Achievement, UserProfile } from '@/types'
@@ -201,6 +201,63 @@ function DeleteModal({ onConfirm, onClose }: { onConfirm: () => void; onClose: (
   )
 }
 
+// ─── TelegramNotifyCard ───────────────────────────────────────────────────────
+
+/**
+ * Реакции и комментарии из группы — в личку.
+ *
+ * Посты подходов выкладывает бот, и Telegram сообщает об откликах на них ему, а не автору.
+ * Пересказать их автору бот может, только если тот сам его запустил: первым бот не пишет.
+ * Поэтому здесь не переключатель, а кнопка, которая открывает бота в Telegram.
+ */
+function TelegramNotifyCard({ status, onReturn }: {
+  status: NonNullable<UserProfile['telegramNotify']>
+  onReturn: () => void
+}) {
+  // Подключают в Telegram, а потом возвращаются на эту вкладку — тогда и проверяем, вышло ли.
+  useEffect(() => {
+    if (status.connected) return
+    const check = () => { if (document.visibilityState === 'visible') onReturn() }
+    document.addEventListener('visibilitychange', check)
+    return () => document.removeEventListener('visibilitychange', check)
+  }, [status.connected, onReturn])
+
+  return (
+    <div className="rounded-xl border border-neutral-200 bg-white shadow-sm p-5 sm:p-6 mb-6">
+      <h2 className="text-lg sm:text-xl font-semibold text-neutral-900 mb-2">Реакции и комментарии в Telegram</h2>
+      {status.connected ? (
+        <p className="text-sm text-neutral-600">
+          <span className="font-medium text-emerald-700">Бот подключён.</span> Он пишет вам в Telegram,
+          когда под постами ваших подходов ставят реакции или оставляют комментарии. Отключить —
+          команда /stop в чате с ботом.
+        </p>
+      ) : (
+        <>
+          <p className="text-sm text-neutral-600">
+            Посты ваших подходов в Telegram выкладывает бот, поэтому о реакциях и комментариях под
+            ними Telegram сообщает ему, а не вам. Подключите бота — и он будет писать вам о каждой
+            реакции и каждом комментарии.
+          </p>
+          {status.connectUrl && (
+            <>
+              <a
+                href={status.connectUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-4 inline-flex items-center justify-center gap-2 h-10 px-4 text-sm font-medium rounded-lg bg-primary-600 text-white hover:bg-primary-700 transition"
+              >
+                <TelegramIcon className="h-4 w-4" />
+                Подключить бота
+              </a>
+              <p className="mt-2 text-xs text-neutral-500">Откроется Telegram — нажмите там «Запустить».</p>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
 // ─── ProfilePage ──────────────────────────────────────────────────────────────
 
 export default function ProfilePage() {
@@ -354,6 +411,8 @@ export default function ProfilePage() {
 
         </div>
       </div>
+
+      {user.telegramNotify && <TelegramNotifyCard status={user.telegramNotify} onReturn={refetchAuth} />}
 
       {/* Достижения и награды */}
       <div className="rounded-xl border border-neutral-200 bg-white shadow-sm p-5 sm:p-6 mb-6">

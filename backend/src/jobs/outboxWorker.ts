@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import type { OutboxEvent, Prisma, PrismaClient } from '@prisma/client'
 import { telegramEnabled, telegramOutboxHandlers, TelegramError } from '../services/telegram.service.js'
+import { telegramFeedbackHandlers } from '../services/telegramFeedback.service.js'
 
 /**
  * Доставка событий из `outbox_events` во внешние сервисы. Сейчас это только телеграм-канал.
@@ -15,7 +16,7 @@ import { telegramEnabled, telegramOutboxHandlers, TelegramError } from '../servi
 
 type Handler = (prisma: PrismaClient, payload: Prisma.JsonValue) => Promise<string>
 
-const HANDLERS: Record<string, Handler> = { ...telegramOutboxHandlers }
+const HANDLERS: Record<string, Handler> = { ...telegramOutboxHandlers, ...telegramFeedbackHandlers }
 
 /** Проверка раз в несколько секунд: запрос по индексу (status, available_at) почти ничего не стоит. */
 const POLL_MS = 5_000

@@ -2,6 +2,7 @@ import { buildApp } from './app.js'
 import { env } from './config/env.js'
 import { runWeeklyAwards } from './jobs/weeklyAwards.job.js'
 import { startOutboxWorker } from './jobs/outboxWorker.js'
+import { startTelegramUpdates } from './jobs/telegramUpdates.js'
 import { queueWeekRecap } from './services/telegram.service.js'
 
 async function main() {
@@ -21,6 +22,8 @@ async function main() {
 
   // Посты подходов и итоги недели в телеграм-канал.
   startOutboxWorker(app)
+  // Реакции и комментарии под этими постами — их авторам в личку.
+  startTelegramUpdates(app)
 }
 
 main().catch((err) => {

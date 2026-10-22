@@ -5,6 +5,7 @@ export type UserRow = {
   fullName:    string
   avatarUrl:   string | null
   telegramUsername: string | null
+  telegramNotifyChatId: string | null
   city:        string | null
   age:         number | null
   rating:      number | null
