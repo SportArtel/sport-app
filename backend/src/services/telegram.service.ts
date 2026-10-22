@@ -456,6 +456,47 @@ async function editCaption(prisma: PrismaClient, set: SetForPost, caption: strin
 }
 
 /**
+ * Меняет ролик в уже выложенном посте, когда переделали сам файл подхода, — так HDR-ролики
+ * переводились в обычный цвет (scripts/convert-hdr-videos.ts). Пост остаётся на месте, с
+ * реакциями и комментариями.
+ */
+export async function replacePostVideo(prisma: PrismaClient, setId: number): Promise<string> {
+  const set = await prisma.workoutSet.findUnique({ where: { id: setId }, ...SET_FOR_POST })
+  if (!set || set.deletedAt || set.videoDeletedAt || !set.videoUrl) return 'skipped: set is gone'
+  if (!set.telegramChatId || !set.telegramMessageId || set.telegramPostKind !== 'video') return 'skipped: no video post'
+
+  const fileName = set.videoUrl.split('/').pop()!
+  const path     = videoFilePath(fileName)
+  const video    = await videoForPost(path, set.videoDurationSec)
+  if (!('path' in video)) return `skipped: ${video.reason}`
+
+  // Подпись передаём заново: без неё Telegram оставил бы новый ролик без подписи.
+  const marks   = (await setMarks(prisma, [set])).get(set.id)!
+  const caption = setCaption(set, await telegramHandle(prisma, set.user), null, marks)
+  const thumb   = await extractFrame(path, (set.videoDurationSec ?? 0) / 2, THUMB_MAX_SIDE).catch(() => null)
+  try {
+    const size = await probeVideoDimensions(video.path)
+    const form = new FormData()
+    form.append('chat_id', set.telegramChatId)
+    form.append('message_id', String(set.telegramMessageId))
+    form.append('media', JSON.stringify({
+      type: 'video', media: 'attach://video', caption, parse_mode: 'HTML', supports_streaming: true,
+      ...(set.videoDurationSec ? { duration: set.videoDurationSec } : {}),
+      ...(size ?? {}),
+      ...(thumb ? { thumbnail: 'attach://thumb' } : {}),
+    }))
+    form.append('video', new Blob([await readFile(video.path)], { type: 'video/mp4' }), fileName)
+    if (thumb) form.append('thumb', new Blob([await readFile(thumb)], { type: 'image/jpeg' }), 'thumb.jpg')
+    await call('editMessageMedia', form, UPLOAD_TIMEOUT_MS)
+  } finally {
+    if (video.temp) await unlink(video.path).catch(() => {})
+    if (thumb) await unlink(thumb).catch(() => {})
+  }
+  await prisma.workoutSet.updateMany({ where: { id: set.id }, data: { telegramCaption: caption } })
+  return `video replaced in message ${set.telegramMessageId}${video.note}`
+}
+
+/**
  * Убирает пост удалённого или снятого подхода.
  *
  * Сообщения старше 48 часов бот удалять не может. Тогда видео остаётся в канале, но подпись
