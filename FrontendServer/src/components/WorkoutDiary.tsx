@@ -249,9 +249,10 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
   const [videoInfo, setVideoInfo] = useState<{ saved: number; reason?: string } | null>(null)
   const [phase, setPhase] = useState<UploadPhase>('idle')
   const [done, setDone] = useState(false)
-  // Выбор про один подход, а не настройка: после отправки галочка встаёт обратно. Иначе
-  // снятая для разминки, она молча оставила бы без поста и зачётный подход за ней.
-  const [postToTelegram, setPostToTelegram] = useState(true)
+  // Галочка «выложить в канал» стоит так, как человек оставил её в прошлый раз: участники
+  // просили, чтобы она помнила их выбор. Прошлый выбор помнит сервер — он общий у сайта и
+  // приложения, — а здесь только то, что переставили сейчас.
+  const [postChoice, setPostChoice] = useState<boolean | null>(null)
   const [doneToTelegram, setDoneToTelegram] = useState(false)
   // Что ушло — видео или сколько фото: к моменту подтверждения выбранное уже сброшено.
   const [donePhotos, setDonePhotos] = useState(0)
@@ -335,6 +336,7 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
     async () => (await api.get('/me/workouts', { params: { exerciseId, days: 180 } })).data,
     { enabled: !!exerciseId },
   )
+  const postToTelegram = postChoice ?? data?.telegramChannel?.postToTelegram ?? true
 
   const save = useMutation(
     async () => {
@@ -428,12 +430,12 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
           hiddenMs: attempt.hiddenMs, hiddenCount: attempt.hiddenCount,
         })
         setReps(''); setNote(''); setFreeName(''); setFreeResult(''); setVideo(null); setError(null); setVideoInfo(null)
-        // Дата, как и галочка, — про один подход: следующий снова пишется сегодняшним днём.
+        // Дата — про один подход: следующий снова пишется сегодняшним днём. Галочка «выложить»
+        // остаётся как была: так её запомнил и сервер.
         setPickedDate(null)
         setDoneToTelegram(!!data?.telegramChannel && postToTelegram)
         setDonePhotos(photos.length)
         setPhotos([])
-        setPostToTelegram(true)
         if (fileRef.current) fileRef.current.value = ''
         // Подтверждение держим на экране до следующего действия: человек только что смотрел
         // на два индикатора подряд и должен увидеть, чем всё кончилось, а не пустую форму.
@@ -1029,7 +1031,7 @@ export default function WorkoutDiary({ exerciseId, exerciseName, measurement }: 
         {data?.telegramChannel && (
           <label className="mt-4 flex items-start gap-2.5 cursor-pointer">
             <input type="checkbox" checked={postToTelegram} disabled={busy}
-                   onChange={(e) => setPostToTelegram(e.target.checked)}
+                   onChange={(e) => setPostChoice(e.target.checked)}
                    className="mt-0.5 h-4 w-4 flex-shrink-0 accent-primary-600" />
             <span className="text-sm text-neutral-800">
               Выложить этот подход в{' '}

@@ -103,7 +103,11 @@ data class CurrentWeek(
 )
 
 @Serializable
-data class TelegramChannel(val url: String? = null)
+data class TelegramChannel(
+    val url: String? = null,
+    /** Как человек оставил галочку «выложить» в прошлый раз — здесь или на сайте. */
+    val postToTelegram: Boolean = true,
+)
 
 /** Кто и что — в ленте, комментариях и таблице недели одной формы. */
 @Serializable

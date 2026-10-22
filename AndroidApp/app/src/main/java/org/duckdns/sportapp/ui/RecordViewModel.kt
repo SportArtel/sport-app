@@ -40,6 +40,16 @@ data class Picked(val uri: Uri, val mime: String, val name: String, val size: Lo
     val isImage get() = mime.startsWith("image/")
 }
 
+/**
+ * Как человек оставил галочку «выложить в канал» в последнем подходе, который ещё едет.
+ *
+ * Сервер помнит её по дошедшим подходам, а эти новее: сжатие и отправка идут в фоне, и следующий
+ * подход в зале записывают раньше, чем доедет предыдущий. null — таких нет, и верно то, что
+ * помнит сервер.
+ */
+internal fun lastPostChoice(queue: List<PendingSet>, userId: Int?): Boolean? =
+    queue.filter { it.userId == userId && it.postToTelegram != null }.maxByOrNull { it.createdAt }?.postToTelegram
+
 class RecordViewModel(private val container: AppContainer, private val exerciseId: Int) : ViewModel() {
 
     data class UiState(
@@ -72,6 +82,7 @@ class RecordViewModel(private val container: AppContainer, private val exerciseI
     }
 
     private val app = container.app
+    private val userId get() = (container.auth.state.value as? AuthRepository.State.LoggedIn)?.user?.id
     private val _state = MutableStateFlow(UiState())
     val state = _state.asStateFlow()
 
@@ -98,7 +109,9 @@ class RecordViewModel(private val container: AppContainer, private val exerciseI
             // Неделя нужна только для подсказок — с какого дня можно записать и есть ли канал.
             // Без связи форма работает и так: день — сегодня, а отправка дождётся сети сама.
             val log = runCatching { container.api.workouts(exerciseId, days = 7) }.getOrNull()
-            _state.update { it.copy(loading = false, exercise = exercise, log = log, offline = log == null) }
+            // Галочка канала — как её оставили в прошлый раз, здесь или на сайте.
+            val post = lastPostChoice(container.uploadQueue.items.value, userId) ?: log?.telegramChannel?.postToTelegram ?: true
+            _state.update { it.copy(loading = false, exercise = exercise, log = log, offline = log == null, postToTelegram = post) }
         }
     }
 
@@ -200,7 +213,7 @@ class RecordViewModel(private val container: AppContainer, private val exerciseI
         }
         val set = PendingSet(
             id = UUID.randomUUID().toString(),
-            userId = (container.auth.state.value as? AuthRepository.State.LoggedIn)?.user?.id,
+            userId = userId,
             exerciseId = exercise.id,
             exerciseName = exercise.name,
             measurement = exercise.measurement,
@@ -209,7 +222,7 @@ class RecordViewModel(private val container: AppContainer, private val exerciseI
             freeName = if (s.free) s.freeName.trim() else null,
             freeResult = if (s.free) s.freeResult.trim().ifBlank { null } else null,
             note = if (s.free) null else s.note.trim().ifBlank { null },
-            // Галочка про один подход, а не настройка: следующий снова уйдёт в канал.
+            // Галочки на экране не было — поле не уходит, и сервер решит, как в прошлый раз.
             postToTelegram = s.log?.telegramChannel?.let { s.postToTelegram },
             media = s.media.map { PendingMedia(it.uri.toString(), it.mime, it.name, it.size, it.probe?.durationMs ?: 0) },
             quality = s.quality,

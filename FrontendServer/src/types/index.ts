@@ -470,8 +470,11 @@ export interface WorkoutLog {
     best: number | null
     sets: number
   }
-  /** Телеграм-канал, куда уходят подходы. null — публикация выключена. */
-  telegramChannel: { url: string | null } | null
+  /**
+   * Телеграм-канал, куда уходят подходы. null — публикация выключена.
+   * postToTelegram — как человек оставил галочку «выложить» в прошлый раз: так форма её и ставит.
+   */
+  telegramChannel: { url: string | null; postToTelegram: boolean } | null
 }
 
 // ─── Лента событий ───────────────────────────────────────────────────────────

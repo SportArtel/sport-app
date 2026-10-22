@@ -29,8 +29,8 @@ android {
         minSdk = 24
         targetSdk = 36
         // Поднимается с каждой выкладкой: по нему приложение узнаёт, что вышла новая версия.
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
 
         buildConfigField("String", "SITE_URL", "\"${siteUrl.trimEnd('/')}\"")
     }

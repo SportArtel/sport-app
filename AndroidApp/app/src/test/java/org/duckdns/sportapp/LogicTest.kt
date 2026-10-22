@@ -9,6 +9,7 @@ import org.duckdns.sportapp.data.ReleaseChecker
 import org.duckdns.sportapp.data.WorkoutLog
 import org.duckdns.sportapp.ui.Format
 import org.duckdns.sportapp.ui.Validation
+import org.duckdns.sportapp.ui.lastPostChoice
 import org.duckdns.sportapp.upload.PendingMedia
 import org.duckdns.sportapp.upload.PendingSet
 import org.junit.Assert.assertEquals
@@ -123,6 +124,32 @@ class FormatTest {
     }
 }
 
+/** Галочка «выложить в канал» открывается так, как её оставили в прошлый раз. */
+class PostChoiceTest {
+    private fun set(createdAt: Long, post: Boolean?, userId: Int = 7) = PendingSet(
+        id = "s$createdAt", userId = userId, exerciseId = 1, exerciseName = "Подтягивания", measurement = Measurement.REPS,
+        performedOn = "2026-10-22", repetitions = 10, postToTelegram = post,
+        media = listOf(PendingMedia("file:///x.mp4", "video/mp4", "x.mp4", 1)), createdAt = createdAt,
+    )
+
+    @Test
+    fun newestQueuedSetWins() {
+        // Всё доехало — верно то, что помнит сервер.
+        assertNull(lastPostChoice(emptyList(), userId = 7))
+        // Решает последний записанный, в каком бы порядке подходы ни лежали в очереди.
+        assertEquals(false, lastPostChoice(listOf(set(2, false), set(1, true)), userId = 7))
+        assertEquals(true, lastPostChoice(listOf(set(1, false), set(2, true)), userId = 7))
+    }
+
+    @Test
+    fun skipsSetsWithoutChoiceAndOtherAccounts() {
+        // Записан без связи: галочки на экране не было, выбора в нём нет.
+        assertEquals(false, lastPostChoice(listOf(set(1, false), set(2, null)), userId = 7))
+        // Подход другого аккаунта — не выбор этого человека.
+        assertNull(lastPostChoice(listOf(set(1, false, userId = 8)), userId = 7))
+    }
+}
+
 class ReactionTest {
     private val item = AppJson.decodeFromString(
         org.duckdns.sportapp.data.FeedItem.serializer(),
@@ -190,6 +217,16 @@ class ApiCompatibilityTest {
         assertEquals(31, log.days.single().sets.single().id)
         assertEquals("2026-10-19", log.currentWeek.openFrom)
         assertNull(log.telegramChannel)
+    }
+
+    /** Галочка канала — как её оставили в прошлый раз; сервер, который этого не присылает, — выкладывать. */
+    @Test
+    fun parsesRememberedTelegramChoice() {
+        val week = """"currentWeek":{"from":"2026-10-19","to":"2026-10-25","endsAt":"2026-10-25T23:59:59.999Z","openFrom":"2026-10-19"}"""
+        val remembered = AppJson.decodeFromString(WorkoutLog.serializer(), """{$week,"telegramChannel":{"url":null,"postToTelegram":false}}""")
+        assertEquals(false, remembered.telegramChannel?.postToTelegram)
+        val older = AppJson.decodeFromString(WorkoutLog.serializer(), """{$week,"telegramChannel":{"url":"https://t.me/x"}}""")
+        assertEquals(true, older.telegramChannel?.postToTelegram)
     }
 
     /** Ответ `GET /feed` в том виде, в каком его отдаёт сервер (feed.controller.ts). */

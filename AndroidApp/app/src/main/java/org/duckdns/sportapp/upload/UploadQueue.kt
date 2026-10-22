@@ -51,7 +51,10 @@ data class PendingSet(
     val freeName: String? = null,
     val freeResult: String? = null,
     val note: String? = null,
-    /** null — канала нет, и поле не отправляется вовсе. */
+    /**
+     * null — галочки на экране не было: канала нет или неделя не загрузилась. Тогда поле не
+     * отправляется, и сервер поступает так, как человек решил в прошлый раз.
+     */
     val postToTelegram: Boolean? = null,
     val media: List<PendingMedia>,
     val quality: VideoQuality = VideoQuality.Q480,

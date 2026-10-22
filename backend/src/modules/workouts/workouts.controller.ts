@@ -122,6 +122,7 @@ export async function listMyWorkouts(this: FastifyInstance, request: FastifyRequ
   const grouped = groupByDay(sets)
   const { from: weekFrom, to: weekTo } = weekRange(new Date())
   const thisWeek = counted.filter((s) => s.performedOn >= weekFrom && s.performedOn <= weekTo)
+  const me = await this.prisma.user.findUnique({ where: { id: payload.sub }, select: { postToTelegram: true } })
 
   return sendOk(reply, {
     days: grouped,
@@ -146,7 +147,11 @@ export async function listMyWorkouts(this: FastifyInstance, request: FastifyRequ
       sets:  thisWeek.length,
     },
     // Куда уходят подходы. null — публикация выключена, и форма о ней не спрашивает.
-    telegramChannel: telegramEnabled() ? { url: telegramChannelUrl() } : null,
+    // postToTelegram — как человек оставил галочку «выложить» в прошлый раз: так форма её и
+    // ставит (см. createMyWorkoutSet).
+    telegramChannel: telegramEnabled()
+      ? { url: telegramChannelUrl(), postToTelegram: me?.postToTelegram ?? true }
+      : null,
   })
 }
 
@@ -190,10 +195,12 @@ export async function createMyWorkoutSet(this: FastifyInstance, request: Fastify
   const fields = files[0].fields as Record<string, { value?: string } | undefined>
   const exerciseId  = parseInt(fields.exerciseId?.value ?? '', 10)
   const note        = fields.note?.value?.slice(0, 200) || null
-  // В телеграм-канал по умолчанию. Не выкладывать — решение человека о конкретном подходе
-  // (разминка, неудачный дубль), поэтому без поля, например из клиента, который о нём не
-  // знает, подход публикуется.
-  const postToTelegram = fields.postToTelegram?.value !== '0'
+  // Выкладывать ли подход в канал, решает галочка в форме. Как её оставили, запоминаем у
+  // человека, и форма открывается так же, как в прошлый раз: участники просили, чтобы галочка
+  // помнила их выбор. Без поля — клиент о нём не знает или не успел узнать, есть ли канал, —
+  // решает тот же прошлый выбор.
+  const postField      = fields.postToTelegram?.value
+  const postToTelegram = postField === undefined ? user.postToTelegram : postField !== '0'
 
   if (isNaN(exerciseId)) return Errors.VALIDATION_ERROR(reply, 'exerciseId is required')
 
@@ -218,6 +225,11 @@ export async function createMyWorkoutSet(this: FastifyInstance, request: Fastify
   }
   if (!free && (isNaN(repetitions) || repetitions < 0 || repetitions > MAX_REPS)) {
     return Errors.VALIDATION_ERROR(reply, `repetitions must be between 0 and ${MAX_REPS}`)
+  }
+
+  // Галочку переставили — следующий подход форма предложит уже так.
+  if (postToTelegram !== user.postToTelegram) {
+    await this.prisma.user.update({ where: { id: user.id }, data: { postToTelegram } })
   }
 
   // Сначала запись, потом файл: имя файла привязано к id подхода.
