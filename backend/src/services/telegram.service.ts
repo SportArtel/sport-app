@@ -190,19 +190,22 @@ function resultLine(set: SetForPost): string {
 /**
  * Отметки подхода — те же, что на карточке в ленте, и теми же словами. Цвета, которым они
  * различаются на сайте, в подписи нет, поэтому у главных отметок значок.
+ *
+ * Каждая отметка — своей строкой. Одной строкой через «·» они не влезали в ширину поста, и
+ * Telegram переносил их где придётся, разрывая отметку посередине.
  */
-function marksLine(marks: SetMarks): string | null {
-  const parts: string[] = []
-  if (marks.weekBest) parts.push('⭐ лучший за неделю')
-  if (marks.record === 'new') parts.push('🔥 новый личный рекорд')
-  if (marks.record === 'repeat') parts.push('🔁 повтор личного рекорда')
-  if (marks.gain !== null) parts.push(`${marks.gain > 0 ? `+${marks.gain}` : marks.gain} к уровню ${marks.level}`)
-  if (marks.setsThatDay > 1) parts.push(`подходов в этот день: ${marks.setsThatDay}`)
-  return parts.length > 0 ? parts.join(' · ') : null
+function marksLines(marks: SetMarks): string[] {
+  const lines: string[] = []
+  if (marks.weekBest) lines.push('⭐ лучший за неделю')
+  if (marks.record === 'new') lines.push('🔥 новый личный рекорд')
+  if (marks.record === 'repeat') lines.push('🔁 повтор личного рекорда')
+  if (marks.gain !== null) lines.push(`${marks.gain > 0 ? `+${marks.gain}` : marks.gain} к уровню ${marks.level}`)
+  if (marks.setsThatDay > 1) lines.push(`подходов в этот день: ${marks.setsThatDay}`)
+  return lines
 }
 
 /**
- * «Анатолий (@solo)» / «Подтягивания — 18 повторений» / «⭐ лучший за неделю · +2 к уровню 16».
+ * «Анатолий (@solo)» / «Подтягивания — 18 повторений» / «⭐ лучший за неделю» / «+2 к уровню 16».
  *
  * Сначала кто, потом что: в канале все посты от одного бота, и первая строка — единственное,
  * что отличает один подход от другого в списке чатов.
@@ -216,8 +219,7 @@ export function setCaption(set: SetForPost, handle: string | null, watchUrl: str
   ]
   // Записанный задним числом подход — с датой, иначе вчерашний результат читается как сегодняшний.
   if (utcDay(set.performedOn) !== utcDay(set.createdAt)) lines.push(`за ${dayLabel(set.performedOn)}`)
-  const marksText = marksLine(marks)
-  if (marksText) lines.push(marksText)
+  lines.push(...marksLines(marks))
   if (set.note) lines.push(`<i>«${escapeHtml(set.note)}»</i>`)
   if (watchUrl) lines.push('', `<a href="${escapeHtml(watchUrl)}">▶️ Смотреть видео на сайте</a>`)
   return lines.join('\n')
