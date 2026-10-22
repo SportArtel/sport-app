@@ -12,6 +12,7 @@ import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
@@ -112,9 +113,19 @@ class VideoTranscoder(private val context: Context) {
             val item = EditedMediaItem.Builder(MediaItem.fromUri(source))
                 .setEffects(Effects(emptyList(), listOf(Presentation.createForHeight(targetHeight))))
                 .build()
+            // HDR, в котором снимают флагманы, переводим в обычный цвет здесь же. Иначе Transformer
+            // его сохраняет и ради этого сам меняет h264 на hevc, сервер перекодирует ролик заново,
+            // а Telegram показывает такой ролик блёклым (подходы 275 и 276 с Galaxy S25 Ultra).
+            //
+            // Устаревший конструктор — тот же, что внутри start(EditedMediaItem): дорожки берутся
+            // из самого ролика. withAudioAndVideoFrom объявляет звук заранее, а ролик бывает немым.
+            @Suppress("DEPRECATION")
+            val composition = Composition.Builder(EditedMediaItemSequence.Builder(item).build())
+                .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
+                .build()
 
             try {
-                built.start(item, output.absolutePath)
+                built.start(composition, output.absolutePath)
             } catch (e: Exception) {
                 if (continuation.isActive) continuation.resumeWithException(Failed("ERR_TRANSCODE_START", e.message ?: "не удалось начать обработку"))
                 return@post

@@ -15,6 +15,29 @@ const UPLOADS_DIR = process.env.UPLOADS_DIR || '/opt/sport/uploads/videos'
 const MAX_HEIGHT = 480
 
 /**
+ * HDR-ролик → обычный цвет (SDR, BT.709), 8 бит.
+ *
+ * Флагманы снимают в HDR (HLG у Samsung и iPhone, PQ у HDR10), а как есть такой ролик правильно
+ * покажет не всякий проигрыватель. Браузер переводит его в обычный цвет сам, Telegram — нет: там
+ * подходы 275 и 276 с Galaxy S25 Ultra вышли блёклыми и засвеченными. Поэтому переводим один
+ * раз, здесь, и дальше у ролика везде один и тот же цвет.
+ *
+ * Из испробованных на тех же кадрах тон-маппингов живее всех mobius: hable затемняет картинку,
+ * а перевод без тон-маппинга выжигает небо добела.
+ */
+const HDR_TO_SDR =
+  'zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p'
+
+/** Передаточные функции HDR: HLG и PQ. */
+const HDR_TRANSFERS = new Set(['arib-std-b67', 'smpte2084'])
+
+/**
+ * Что играют все: 8 бит, 4:2:0. 10-битный h264 (High 10) многие телефоны и браузеры не играют
+ * вовсе, поэтому такой ролик перекодируется, даже если он уже h264 и невысокий.
+ */
+const PLAYABLE_PIX_FMTS = new Set(['yuv420p', 'yuvj420p'])
+
+/**
  * Меньше, чем proxy_read_timeout у nginx (300 с).
  *
  * При равных таймаутах гонку выигрывает как повезёт, и человек получает пустой 504 вместо
@@ -39,22 +62,36 @@ function enqueueFfmpeg<T>(task: () => Promise<T>): Promise<T> {
   return run
 }
 
-/** Кодек и высота входного файла — по ним решаем, можно ли обойтись без перекодирования. */
-async function probeVideo(path: string): Promise<{ codec: string; height: number }> {
+type VideoProbe = { codec: string; height: number; pixFmt: string; transfer: string }
+
+/** Кодек, высота и цвет входного файла — по ним решаем, можно ли обойтись без перекодирования. */
+async function probeVideo(path: string): Promise<VideoProbe> {
   try {
     const { stdout } = await execFileAsync('ffprobe', [
       '-v', 'error',
       '-select_streams', 'v:0',
-      '-show_entries', 'stream=codec_name,height',
-      '-of', 'default=noprint_wrappers=1:nokey=1',
+      '-show_entries', 'stream=codec_name,height,pix_fmt,color_transfer',
+      '-of', 'json',
       path,
     ])
-    const [codec = '', height = ''] = stdout.trim().split('\n')
-    return { codec: codec.trim(), height: parseInt(height, 10) || 0 }
+    const stream = (JSON.parse(stdout) as {
+      streams?: { codec_name?: string; height?: number; pix_fmt?: string; color_transfer?: string }[]
+    }).streams?.[0]
+    return {
+      codec:    stream?.codec_name ?? '',
+      height:   stream?.height ?? 0,
+      pixFmt:   stream?.pix_fmt ?? '',
+      transfer: stream?.color_transfer ?? '',
+    }
   } catch {
     // Не смогли определить — перекодируем, это всегда безопасный путь.
-    return { codec: '', height: 0 }
+    return { codec: '', height: 0, pixFmt: '', transfer: '' }
   }
+}
+
+/** Ролик в HDR — такой при записи переводится в обычный цвет (см. HDR_TO_SDR). */
+export async function isHdrVideo(path: string): Promise<boolean> {
+  return HDR_TRANSFERS.has((await probeVideo(path)).transfer)
 }
 
 /**
@@ -138,6 +175,8 @@ export type SavedVideo = {
     inputHeight: number
     /** Обошлись сменой контейнера или пришлось перекодировать целиком. */
     copied: boolean
+    /** Ролик пришёл в HDR и переведён в обычный цвет (см. HDR_TO_SDR). */
+    hdr: boolean
     /** Был ли звук в присланном файле. Немой ролик — повод посмотреть на сжатие в браузере. */
     hasAudio: boolean
     /** Сколько кадров получилось на выходе. Ноль сюда не доходит — такая обработка падает. */
@@ -191,9 +230,12 @@ export async function convertVideo(tmpPath: string, resultId: number, receiveMs:
 
     // Браузер уже мог сжать видео перед отправкой. Перекодировать его второй раз — значит
     // терять качество на ровном месте: именно от этого движение рассыпалось на квадраты.
-    // Готовому h264 не выше 720p меняем только контейнер и звук.
+    // Готовому h264 не выше 720p меняем только контейнер и звук. Кроме HDR и 10 бит: такой
+    // ролик играет не везде, и его перекодируем всегда.
     const [incoming, withAudio] = await Promise.all([probeVideo(tmpPath), hasAudioStream(tmpPath)])
+    const hdr = HDR_TRANSFERS.has(incoming.transfer)
     const canCopy = incoming.codec === 'h264' && incoming.height > 0 && incoming.height <= MAX_HEIGHT
+      && PLAYABLE_PIX_FMTS.has(incoming.pixFmt) && !hdr
 
     const ffmpegStartedAt = Date.now()
     await enqueueFfmpeg(() => execFileAsync('ffmpeg', canCopy
@@ -209,8 +251,11 @@ export async function convertVideo(tmpPath: string, resultId: number, receiveMs:
         ]
       : [
           '-i', tmpPath,
-          '-vf', `scale=-2:'min(${MAX_HEIGHT},ih)'`,
+          // Сначала уменьшаем: переводить цвет в 480p в разы дешевле, чем в 4K.
+          '-vf', `scale=-2:'min(${MAX_HEIGHT},ih)'${hdr ? `,${HDR_TO_SDR}` : ''}`,
           '-c:v', 'libx264',
+          // 8 бит, даже если прислали 10: см. PLAYABLE_PIX_FMTS.
+          '-pix_fmt', 'yuv420p',
           '-preset', 'fast',
           // CRF 21, а не 28: на 28 присланный без сжатия ролик заметно мылился, и это
           // единственное сжатие, которое он проходит.
@@ -256,6 +301,7 @@ export async function convertVideo(tmpPath: string, resultId: number, receiveMs:
         inputCodec:  incoming.codec,
         inputHeight: incoming.height,
         copied:      canCopy,
+        hdr,
         hasAudio:    withAudio,
         outputFrames,
         outputBytes,
