@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from 'crypto'
 import type { FastifyBaseLogger } from 'fastify'
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { env } from '../config/env.js'
-import { TelegramError, call, escapeHtml, publicUrl, resultLine, telegramEnabled } from './telegram.service.js'
+import { TelegramError, call, escapeHtml, publicUrl, resultLine, telegramEnabled, userLink } from './telegram.service.js'
 
 /**
  * Отклики из группы — реакции и комментарии под постами подходов — личным сообщением автору.
@@ -151,28 +151,32 @@ function userIdFromToken(token: string): number | null {
 
 /** Разбирает одно событие из getUpdates (см. jobs/telegramUpdates). */
 export async function handleUpdate(prisma: PrismaClient, log: FastifyBaseLogger, update: TgUpdate): Promise<void> {
-  if (update.message_reaction) return onReaction(prisma, update.message_reaction)
+  if (update.message_reaction) return onReaction(prisma, log, update.message_reaction)
   if (update.my_chat_member) return onBotStatus(prisma, log, update.my_chat_member)
 
   const message = update.message
   if (!message) return
   if (message.chat.type === 'private') return onPrivateMessage(prisma, log, message)
   // Ответ на пост — это и есть комментарий: веток обсуждения у группы нет.
-  if (message.reply_to_message) return onReply(prisma, message, message.reply_to_message.message_id)
+  if (message.reply_to_message) return onReply(prisma, log, message, message.reply_to_message.message_id)
 }
 
 /**
  * Реакция под постом. Пишем только о поставленной: снятую автор бы и не заметил, а «Иван
  * убрал ❤️» читалось бы как упрёк.
  */
-async function onReaction(prisma: PrismaClient, r: NonNullable<TgUpdate['message_reaction']>): Promise<void> {
+async function onReaction(
+  prisma: PrismaClient,
+  log: FastifyBaseLogger,
+  r: NonNullable<TgUpdate['message_reaction']>,
+): Promise<void> {
   const before = r.old_reaction.map(reactionKey)
   const added  = r.new_reaction.filter((x) => !before.includes(reactionKey(x)))
   const fromId = r.user?.id ?? r.actor_chat?.id
   const from   = r.user ? userName(r.user) : r.actor_chat?.title
   if (added.length === 0 || fromId === undefined || !from) return
 
-  const owner = await connectedOwner(prisma, r.chat.id, r.message_id)
+  const owner = await connectedOwner(prisma, log, r.chat.id, r.message_id, 'reaction')
   // Свою реакцию на свой пост пересказывать незачем.
   if (!owner || owner.chatId === String(fromId)) return
 
@@ -183,12 +187,12 @@ async function onReaction(prisma: PrismaClient, r: NonNullable<TgUpdate['message
   }, ['setId', 'fromId', 'icons'])
 }
 
-async function onReply(prisma: PrismaClient, message: TgMessage, postId: number): Promise<void> {
+async function onReply(prisma: PrismaClient, log: FastifyBaseLogger, message: TgMessage, postId: number): Promise<void> {
   const author = message.from
   // Анонимный администратор пишет от имени группы, и Telegram подставляет вместо него бота.
   if (!author || author.is_bot) return
 
-  const owner = await connectedOwner(prisma, message.chat.id, postId)
+  const owner = await connectedOwner(prisma, log, message.chat.id, postId, 'comment')
   if (!owner || owner.chatId === String(author.id)) return
 
   await queueOnce(prisma, EVENTS.comment, {
@@ -217,7 +221,7 @@ async function onPrivateMessage(prisma: PrismaClient, log: FastifyBaseLogger, me
       data:  { telegramNotifyChatId: chatId },
     })).count > 0
     if (linked) log.info({ userId, chatId }, 'Telegram notifications connected')
-    return say(chatId, linked ? CONNECTED : unknownText())
+    return say(chatId, linked ? await connectedText(prisma, userId) : unknownText())
   }
 
   const connected = await prisma.user.count({ where: { telegramNotifyChatId: chatId } })
@@ -245,9 +249,25 @@ async function onBotStatus(
   log.info({ chatId: u.chat.id }, 'Telegram notifications stopped: the bot was blocked')
 }
 
-const CONNECTED =
-  'Готово! Теперь я буду писать сюда, когда под постами ваших подходов в группе ставят ' +
-  'реакции или оставляют комментарии.\n\nНе нужно — отправьте /stop.'
+/**
+ * Ответ на подключение называет аккаунт на сайте. Аккаунтов у человека бывает несколько:
+ * скажем, вход через Google, которым он записывает подходы, и забытый вход через Telegram. На
+ * «Запустить» без ссылки с сайта бот узнаёт второй — и человек ждал бы откликов, которые на
+ * этот аккаунт не придут. Поэтому, если постов этого аккаунта в группе нет, бот так и говорит.
+ */
+async function connectedText(prisma: PrismaClient, userId: number): Promise<string> {
+  const [user, posts] = await Promise.all([
+    prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { fullName: true } }),
+    prisma.workoutSet.count({ where: { userId, deletedAt: null, telegramMessageId: { not: null } } }),
+  ])
+  const noPosts = posts > 0 ? '' :
+    '\n\nТолько постов с подходами этого аккаунта в группе пока нет. Если вы записываете ' +
+    'подходы, войдя на сайт по-другому — например, через Google, — откройте профиль под тем ' +
+    `входом и нажмите там «Подключить бота». <a href="${escapeHtml(publicUrl('/profile'))}">Открыть профиль</a>`
+  return `Готово! Подключил ваш аккаунт на сайте — ${userLink(userId, user.fullName)}. Теперь буду ` +
+    'писать сюда, когда под постами ваших подходов в группе ставят реакции или оставляют ' +
+    `комментарии.${noPosts}\n\nНе нужно — отправьте /stop.`
+}
 const STOPPED = 'Хорошо, больше не пишу. Передумаете — отправьте /start.'
 const HELP =
   'Я пишу сюда, когда под постами ваших подходов в группе ставят реакции или оставляют ' +
@@ -264,18 +284,32 @@ const unknownText = () =>
 /**
  * Чей подход выложен этим сообщением группы — если автор подключил бота. Пост из нескольких
  * фото — это несколько сообщений, и отклик может прийти под любым из них.
+ *
+ * Отклик под постом того, кто бота не подключил, пропадает, но след о нём остаётся в логе: по
+ * жалобе «бот молчит» видно, что Telegram отклик прислал и дело в подключении.
  */
-async function connectedOwner(prisma: PrismaClient, chatId: number, messageId: number) {
+async function connectedOwner(
+  prisma: PrismaClient,
+  log: FastifyBaseLogger,
+  chatId: number,
+  messageId: number,
+  what: 'reaction' | 'comment',
+) {
   const set = await prisma.workoutSet.findFirst({
     where: {
       telegramChatId: String(chatId),
       OR:             [{ telegramMessageId: messageId }, { telegramAlbumIds: { has: messageId } }],
       deletedAt:      null,
     },
-    select: { id: true, user: { select: { telegramNotifyChatId: true, deletedAt: true } } },
+    select: { id: true, userId: true, user: { select: { telegramNotifyChatId: true, deletedAt: true } } },
   })
-  const ownerChat = set?.user.telegramNotifyChatId
-  return set && ownerChat && !set.user.deletedAt ? { setId: set.id, chatId: ownerChat } : null
+  if (!set || set.user.deletedAt) return null
+  const ownerChat = set.user.telegramNotifyChatId
+  if (!ownerChat) {
+    log.info({ setId: set.id, userId: set.userId, what }, 'Telegram feedback skipped: the set owner has not connected the bot')
+    return null
+  }
+  return { setId: set.id, chatId: ownerChat }
 }
 
 /** Человек, который входит на сайт этим аккаунтом Telegram: его бот узнаёт и без ссылки. */

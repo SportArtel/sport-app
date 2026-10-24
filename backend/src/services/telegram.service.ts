@@ -173,7 +173,7 @@ function amount(n: number, measurement: string): string {
 }
 
 /** Имя человека — ссылкой на его страницу на сайте: там его аватарка, медали и все подходы. */
-function userLink(userId: number, fullName: string): string {
+export function userLink(userId: number, fullName: string): string {
   return `<a href="${escapeHtml(publicUrl(`/users/${userId}`))}">${escapeHtml(fullName.trim() || 'Участник')}</a>`
 }
 
