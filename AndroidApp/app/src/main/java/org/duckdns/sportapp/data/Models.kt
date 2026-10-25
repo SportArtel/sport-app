@@ -27,7 +27,17 @@ data class UserProfile(
     val city: String? = null,
     val age: Int? = null,
     val telegramUsername: String? = null,
+    /** Пишет ли бот группы человеку об откликах на его посты. null — публикация в Telegram выключена. */
+    val telegramNotify: TelegramNotify? = null,
 )
+
+/**
+ * Бот пересказывает автору в личку реакции и комментарии под постами его подходов. Первым
+ * написать бот не может: человек открывает его по [connectUrl] и нажимает «Запустить».
+ * Ссылки нет, пока сайт после запуска не дозвонился до Telegram.
+ */
+@Serializable
+data class TelegramNotify(val connected: Boolean = false, val connectUrl: String? = null)
 
 @Serializable
 data class PatchMeRequest(val displayName: String, val city: String? = null, val age: Int? = null)

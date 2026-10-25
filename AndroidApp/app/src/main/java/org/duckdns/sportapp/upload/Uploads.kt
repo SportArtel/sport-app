@@ -39,6 +39,7 @@ data class UploadItem(
 class Uploads(private val context: Context, private val queue: UploadQueue) {
 
     private val workManager by lazy { WorkManager.getInstance(context) }
+    private val notifications by lazy { UploadNotifications(context) }
 
     private val _completed = MutableSharedFlow<Int>(extraBufferCapacity = 8)
 
@@ -65,15 +66,25 @@ class Uploads(private val context: Context, private val queue: UploadQueue) {
      * отказ сжатия забывается: вдруг кодировщик был занят, и теперь ролик сожмётся.
      */
     suspend fun retry(id: String) {
+        queue.get(id)?.let(notifications::dismiss)
         queue.update(id) { it.copy(failure = null, prepared = it.prepared?.takeIf { p -> p.compressed }) }
         schedule(id)
     }
 
     suspend fun discard(id: String) {
         workManager.cancelUniqueWork(id)
-        queue.get(id)?.let(::deleteFiles)
+        queue.get(id)?.let {
+            deleteFiles(it)
+            notifications.dismiss(it)
+        }
         queue.remove(id)
     }
+
+    /**
+     * Неудачу увидели в приложении: подход с «Повторить» ждёт на экране, и уведомление о нём
+     * только висело бы в шторке и в счётчике на значке.
+     */
+    fun seen(set: PendingSet) = notifications.dismiss(set)
 
     /** Выход из аккаунта: недоехавшие подходы принадлежат ему, отправлять их от другого нельзя. */
     suspend fun discardAll() {

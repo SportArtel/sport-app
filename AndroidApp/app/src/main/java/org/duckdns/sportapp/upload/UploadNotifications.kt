@@ -17,8 +17,11 @@ import org.duckdns.sportapp.R
  * Уведомления об отправке.
  *
  * Ход — тихое уведомление в шторке: это цена за право работать в фоне, и заодно человек видит,
- * что подход едет, не открывая приложение. Итог — обычное: свернувший приложение должен узнать,
- * дошёл подход или нет.
+ * что подход едет, не открывая приложение. Неудача — обычное: подход ждёт в приложении, и без
+ * человека он не уедет. Об удаче уведомления нет: ход исчез без ошибки — значит, дошло, а сам
+ * подход виден в дневнике и в группе. Уведомление о каждом дошедшем подходе только копило
+ * счётчик на значке приложения (так было до версии 1.3; при обновлении Android убирает
+ * уведомления приложения сам, так что старые уйдут с установкой новой версии).
  */
 class UploadNotifications(private val context: Context) {
 
@@ -26,7 +29,8 @@ class UploadNotifications(private val context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(NotificationChannel(PROGRESS, "Отправка подходов", NotificationManager.IMPORTANCE_LOW))
-            manager.createNotificationChannel(NotificationChannel(RESULTS, "Итог отправки", NotificationManager.IMPORTANCE_DEFAULT))
+            // Канал прежний, «Итог отправки», — переименован: удач в нём больше нет.
+            manager.createNotificationChannel(NotificationChannel(RESULTS, "Ошибки отправки", NotificationManager.IMPORTANCE_DEFAULT))
         }
     }
 
@@ -48,20 +52,6 @@ class UploadNotifications(private val context: Context) {
             .build()
     }
 
-    fun done(set: PendingSet, toTelegram: Boolean) = post(
-        set,
-        NotificationCompat.Builder(context, RESULTS)
-            .setSmallIcon(R.drawable.ic_stat_done)
-            .setContentTitle("Подход записан")
-            .setContentText(
-                "${set.exerciseName} · ${set.result}" +
-                    if (toTelegram) " — уже в дневнике, скоро будет в телеграм-канале" else " — уже в дневнике",
-            )
-            .setAutoCancel(true)
-            .setContentIntent(openApp())
-            .build(),
-    )
-
     fun failed(set: PendingSet, message: String) = post(
         set,
         NotificationCompat.Builder(context, RESULTS)
@@ -73,6 +63,9 @@ class UploadNotifications(private val context: Context) {
             .setContentIntent(openApp())
             .build(),
     )
+
+    /** Неудачу увидели в приложении или подход убрали — в шторке она больше не нужна. */
+    fun dismiss(set: PendingSet) = NotificationManagerCompat.from(context).cancel(resultId(set))
 
     @SuppressLint("MissingPermission") // проверено через areNotificationsEnabled
     private fun post(set: PendingSet, notification: Notification) {

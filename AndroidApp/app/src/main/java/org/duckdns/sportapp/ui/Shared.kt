@@ -14,13 +14,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import org.duckdns.sportapp.data.ReleaseChecker
 import org.duckdns.sportapp.ui.components.AppCard
 import org.duckdns.sportapp.ui.components.AppIcons
@@ -44,6 +49,7 @@ import org.duckdns.sportapp.upload.formatSize
  */
 @Composable
 fun UploadCard(item: UploadItem, onRetry: () -> Unit, onDiscard: () -> Unit, showExercise: Boolean = false) {
+    val container = LocalContainer.current
     val set = item.set
     val title = (if (showExercise) "${set.exerciseName} · " else "") + set.result
     val photos = set.isPhoto
@@ -84,6 +90,7 @@ fun UploadCard(item: UploadItem, onRetry: () -> Unit, onDiscard: () -> Unit, sho
                 }
             }
             UploadPhase.Failed -> {
+                SeenEffect(set.id) { container.uploads.seen(set) }
                 Notice(Tone.Danger, "Подход не отправлен", body = item.message)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -94,6 +101,23 @@ fun UploadCard(item: UploadItem, onRetry: () -> Unit, onDiscard: () -> Unit, sho
         }
     }
 }
+
+/**
+ * Карточку увидели: её экран открыт и простоял так [SEEN_MS]. Под свёрнутым приложением экран
+ * тоже рисуется, но его никто не видит, а при запуске список упражнений мелькает перед дневником.
+ */
+@Composable
+private fun SeenEffect(key: Any, onSeen: () -> Unit) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(key) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            delay(SEEN_MS)
+            onSeen()
+        }
+    }
+}
+
+private const val SEEN_MS = 2_000L
 
 @Composable
 private fun Step(title: String, percent: Int?, right: String?, body: String, tone: Tone) {

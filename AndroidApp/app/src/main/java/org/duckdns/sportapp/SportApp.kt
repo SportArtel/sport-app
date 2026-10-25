@@ -16,6 +16,7 @@ import okhttp3.OkHttpClient
 import org.duckdns.sportapp.data.AppJson
 import org.duckdns.sportapp.data.AuthInterceptor
 import org.duckdns.sportapp.data.AuthRepository
+import org.duckdns.sportapp.data.BotHint
 import org.duckdns.sportapp.data.ClientLog
 import org.duckdns.sportapp.data.ExercisesRepository
 import org.duckdns.sportapp.data.PublicApi
@@ -72,6 +73,7 @@ class AppContainer(val app: SportApp) {
 
     val clientLog = ClientLog(app, http.plain, apiBase)
     val auth = AuthRepository(tokenStore, tokens, api, publicApi, siteUrl, scope)
+    val botHint = BotHint(settings, auth)
     val exercises = ExercisesRepository(api, java.io.File(app.filesDir, "exercises.json"))
     val releases = ReleaseChecker(publicApi)
 

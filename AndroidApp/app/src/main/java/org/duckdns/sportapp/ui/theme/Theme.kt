@@ -95,6 +95,8 @@ private val Colors = lightColorScheme(
     surfaceContainer = Color.White,
     surfaceContainerHigh = Color.White,
     surfaceContainerHighest = Palette.Neutral100,
+    // Кнопка на тёмной плашке внизу экрана (снекбар) — фирменный голубой, а не сиреневый Material.
+    inversePrimary = Palette.Primary200,
     outline = Palette.Neutral300,
     outlineVariant = Palette.Neutral200,
     error = Palette.Red600,

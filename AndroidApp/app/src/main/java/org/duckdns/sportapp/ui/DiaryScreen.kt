@@ -21,8 +21,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -36,11 +38,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -162,6 +168,21 @@ fun DiaryScreen(exerciseId: Int, onBack: () -> Unit, onRecord: () -> Unit, onPro
 
     LaunchedEffect(message) {
         message?.let { snackbar.showSnackbar(it); vm.messages.value = null }
+    }
+
+    // Подход только что ушёл в группу, а бот не подключён. Плашка уходит сама, и бывает она
+    // редко — когда именно, решает BotHint.
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(Unit) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val url = container.botHint.take() ?: return@repeatOnLifecycle
+            val result = snackbar.showSnackbar(
+                "О реакциях и комментариях под постом бот может писать вам в Telegram",
+                actionLabel = "Подключить", withDismissAction = true, duration = SnackbarDuration.Long,
+            )
+            if (result == SnackbarResult.ActionPerformed) openUrl(context, url)
+        }
     }
 
     val exercise = state.exercise

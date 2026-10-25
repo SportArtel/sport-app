@@ -2,10 +2,12 @@ package org.duckdns.sportapp
 
 import org.duckdns.sportapp.data.AndroidRelease
 import org.duckdns.sportapp.data.AppJson
+import org.duckdns.sportapp.data.BotHint
 import org.duckdns.sportapp.data.Measurement
 import org.duckdns.sportapp.data.Pkce
 import org.duckdns.sportapp.data.Reaction
 import org.duckdns.sportapp.data.ReleaseChecker
+import org.duckdns.sportapp.data.UserProfile
 import org.duckdns.sportapp.data.WorkoutLog
 import org.duckdns.sportapp.ui.Format
 import org.duckdns.sportapp.ui.Validation
@@ -13,6 +15,7 @@ import org.duckdns.sportapp.ui.lastPostChoice
 import org.duckdns.sportapp.upload.PendingMedia
 import org.duckdns.sportapp.upload.PendingSet
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -150,6 +153,29 @@ class PostChoiceTest {
     }
 }
 
+/** Подсказка про бота — не чаще раза в неделю и всего три раза. */
+class BotHintTest {
+    private val day = 24 * 60 * 60 * 1000L
+    private val now = 1_000 * day
+
+    @Test
+    fun firstTimeRightAway() {
+        assertTrue(BotHint.due(times = 0, lastAt = 0, now = now))
+    }
+
+    @Test
+    fun weekBetweenHints() {
+        assertFalse(BotHint.due(times = 1, lastAt = now - 6 * day, now = now))
+        assertTrue(BotHint.due(times = 1, lastAt = now - 7 * day, now = now))
+    }
+
+    @Test
+    fun stopsAfterThreeTimes() {
+        assertTrue(BotHint.due(times = 2, lastAt = now - 30 * day, now = now))
+        assertFalse(BotHint.due(times = 3, lastAt = now - 300 * day, now = now))
+    }
+}
+
 class ReactionTest {
     private val item = AppJson.decodeFromString(
         org.duckdns.sportapp.data.FeedItem.serializer(),
@@ -227,6 +253,22 @@ class ApiCompatibilityTest {
         assertEquals(false, remembered.telegramChannel?.postToTelegram)
         val older = AppJson.decodeFromString(WorkoutLog.serializer(), """{$week,"telegramChannel":{"url":"https://t.me/x"}}""")
         assertEquals(true, older.telegramChannel?.postToTelegram)
+    }
+
+    /** Бот группы в `GET /me` (users.service.ts); профиль, сохранённый версией 1.2, этого поля не знает. */
+    @Test
+    fun parsesBotStatusInProfile() {
+        val off = AppJson.decodeFromString(
+            UserProfile.serializer(),
+            """{"id":5,"displayName":"Анатолий","telegramNotify":{"connected":false,"connectUrl":"https://t.me/sport_846_bot?start=5_abc"}}""",
+        )
+        assertEquals(false, off.telegramNotify?.connected)
+        assertEquals("https://t.me/sport_846_bot?start=5_abc", off.telegramNotify?.connectUrl)
+        val noLinkYet = AppJson.decodeFromString(UserProfile.serializer(), """{"id":5,"telegramNotify":{"connected":true,"connectUrl":null}}""")
+        assertEquals(true, noLinkYet.telegramNotify?.connected)
+        assertNull(noLinkYet.telegramNotify?.connectUrl)
+        assertNull(AppJson.decodeFromString(UserProfile.serializer(), """{"id":5,"telegramNotify":null}""").telegramNotify)
+        assertNull(AppJson.decodeFromString(UserProfile.serializer(), """{"id":5,"displayName":"Анатолий"}""").telegramNotify)
     }
 
     /** Ответ `GET /feed` в том виде, в каком его отдаёт сервер (feed.controller.ts). */

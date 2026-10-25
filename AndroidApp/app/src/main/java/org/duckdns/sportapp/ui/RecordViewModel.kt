@@ -231,6 +231,7 @@ class RecordViewModel(private val container: AppContainer, private val exerciseI
         sent = true
         // Не в viewModelScope: экран закроется сразу, а постановка в очередь должна доехать.
         container.scope.launch { container.uploads.enqueue(set) }
+        if (set.postToTelegram == true) container.botHint.arm()
         return true
     }
 

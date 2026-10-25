@@ -354,7 +354,6 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         container.uploadQueue.remove(set.id)
         container.uploads.markCompleted(set.exerciseId)
         NotificationManagerCompat.from(applicationContext).cancel(UploadNotifications.progressId(set))
-        notifications.done(set, set.postToTelegram == true)
         val uploadMs = attempt.uploadMs()
         container.clientLog.report(
             "workout_upload_done",

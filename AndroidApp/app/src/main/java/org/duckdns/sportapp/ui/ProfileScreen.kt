@@ -29,12 +29,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import org.duckdns.sportapp.BuildConfig
 import org.duckdns.sportapp.data.AuthRepository
 import org.duckdns.sportapp.data.ReleaseChecker
+import org.duckdns.sportapp.data.TelegramNotify
 import org.duckdns.sportapp.ui.components.AppCard
 import org.duckdns.sportapp.ui.components.AppIcons
 import org.duckdns.sportapp.ui.components.AppTopBar
@@ -60,6 +64,11 @@ fun ProfileScreen(onBack: () -> Unit) {
     val user = (session as? AuthRepository.State.LoggedIn)?.user ?: return
     var confirmLogout by remember { mutableStateOf(false) }
 
+    // Бота подключают в Telegram и возвращаются сюда — тогда и проверяем, вышло ли.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (user.telegramNotify?.connected == false) scope.launch { container.auth.refreshProfile() }
+    }
+
     Scaffold(containerColor = Palette.Neutral50, topBar = { AppTopBar("Профиль", onBack = onBack) }) { padding ->
         Column(
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -79,6 +88,8 @@ fun ProfileScreen(onBack: () -> Unit) {
             }
 
             ReleaseBanner()
+
+            user.telegramNotify?.let { TelegramNotifyCard(it, onConnect = { url -> openUrl(context, url) }) }
 
             AppCard {
                 Text("Всё остальное — на сайте", style = MaterialTheme.typography.titleMedium, color = Palette.Neutral900)
@@ -145,5 +156,39 @@ fun ProfileScreen(onBack: () -> Unit) {
             dismissButton = { GhostButton("Отмена", { confirmLogout = false }) },
             containerColor = Color.White,
         )
+    }
+}
+
+/**
+ * Реакции и комментарии из группы — в личку, как карточка в профиле на сайте.
+ *
+ * Посты подходов выкладывает бот, и Telegram сообщает об откликах на них ему, а не автору.
+ * Пересказать их автору бот может, только если тот сам его запустил: первым бот не пишет.
+ * Поэтому здесь не переключатель, а кнопка, которая открывает бота в Telegram.
+ */
+@Composable
+private fun TelegramNotifyCard(status: TelegramNotify, onConnect: (String) -> Unit) {
+    AppCard {
+        Text("Реакции и комментарии в Telegram", style = MaterialTheme.typography.titleMedium, color = Palette.Neutral900)
+        Spacer(Modifier.height(4.dp))
+        if (status.connected) {
+            Text("Бот подключён", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium), color = Palette.Emerald700)
+            Hint(
+                "Он пишет вам в Telegram, когда под постами ваших подходов ставят реакции или оставляют " +
+                    "комментарии. Отключить — команда /stop в чате с ботом.",
+            )
+        } else {
+            Hint(
+                "Посты ваших подходов в Telegram выкладывает бот, поэтому о реакциях и комментариях под ними " +
+                    "Telegram сообщает ему, а не вам. Подключите бота — и он будет писать вам о каждой реакции " +
+                    "и каждом комментарии.",
+            )
+            status.connectUrl?.let { url ->
+                Spacer(Modifier.height(12.dp))
+                SecondaryButton("Подключить бота", { onConnect(url) }, icon = AppIcons.Telegram, iconTint = Palette.Primary600, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(6.dp))
+                Hint("Откроется Telegram — нажмите там «Запустить».")
+            }
+        }
     }
 }

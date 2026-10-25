@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.first
@@ -72,9 +73,11 @@ class TokenStore(private val context: Context) {
     }
 }
 
-/** Настройки, которые не секрет: последнее упражнение. */
+/** Настройки, которые не секрет: последнее упражнение, подсказка про бота. */
 class Settings(private val context: Context) {
     private val lastExerciseKey = intPreferencesKey("last_exercise")
+    private val botHintTimesKey = intPreferencesKey("bot_hint_times")
+    private val botHintAtKey = longPreferencesKey("bot_hint_at")
 
     val lastExerciseId = context.settingsStore.data.map { it[lastExerciseKey] }
 
@@ -82,7 +85,18 @@ class Settings(private val context: Context) {
         context.settingsStore.edit { it[lastExerciseKey] = id }
     }
 
-    /** Выход из аккаунта: «последнее упражнение» — его, а не телефона. */
+    /** Сколько раз подсказывали подключить бота и когда в последний раз — см. [BotHint]. */
+    suspend fun botHint(): Pair<Int, Long> =
+        context.settingsStore.data.first().let { (it[botHintTimesKey] ?: 0) to (it[botHintAtKey] ?: 0L) }
+
+    suspend fun markBotHint(at: Long) {
+        context.settingsStore.edit {
+            it[botHintTimesKey] = (it[botHintTimesKey] ?: 0) + 1
+            it[botHintAtKey] = at
+        }
+    }
+
+    /** Выход из аккаунта: «последнее упражнение» и подсказки — его, а не телефона. */
     suspend fun clear() {
         context.settingsStore.edit { it.clear() }
     }

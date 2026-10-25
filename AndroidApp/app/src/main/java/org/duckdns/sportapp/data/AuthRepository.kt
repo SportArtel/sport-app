@@ -121,6 +121,18 @@ class AuthRepository(
         }
     }
 
+    /**
+     * Свежий профиль: бота группы подключают в Telegram, на сайте или с другого телефона, а
+     * приложение помнит профиль с запуска. null — без связи; тогда остаётся прежний.
+     */
+    suspend fun refreshProfile(): UserProfile? {
+        if (_state.value !is State.LoggedIn) return null
+        val me = runCatching { api.me() }.getOrNull() ?: return null
+        store.saveProfile(me)
+        (_state.value as? State.LoggedIn)?.let { setState(it.copy(user = me)) }
+        return me
+    }
+
     /** Анкета нового участника — то же, что PATCH /me на сайте. */
     suspend fun saveProfile(name: String, city: String?, age: Int?) {
         val me = api.patchMe(PatchMeRequest(displayName = name, city = city, age = age))
