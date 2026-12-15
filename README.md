@@ -4,12 +4,14 @@ Web and Android apps for a small fitness community: participants record their se
 
 Live at [sport-app.duckdns.org](https://sport-app.duckdns.org). You sign in with Telegram or Google; the interface is in Russian.
 
+To see it in use without signing in, open the community's public Telegram group [@fizkultura_vmeste](https://t.me/fizkultura_vmeste): the bot posts participants' sets there with their videos.
+
 ## Features
 
 - **Video-verified sets.** A participant records a set on video. The video is compressed on the device and uploaded, and every result can be checked against its video.
 - **Weekly contests.** Standings are computed by calendar week from each participant's best set of the week. There are three standings: *Absolute* (personal results), *Progress* (growth against one's own level in previous weeks, with two teams assembled automatically) and clubs. Each week ends with awards and a recap.
 - **Community.** A feed of sets with reactions, comments and reports; clubs and sub-clubs; profiles and statistics.
-- **Telegram.** Sign-in with Telegram, notifications, and a separate bot that posts every new set to the community channel.
+- **Telegram.** Sign-in with Telegram, notifications, and a separate bot that posts new sets to the community group (a participant can untick a set, such as a warm-up).
 - **Android app.** A native app for recording and uploading sets. The upload runs in the background and survives a minimized app, a locked screen and a poor connection in the gym. The app also shows the feed and the weekly table.
 - **Administration.** Users, exercises, clubs and moderation.
 
